@@ -111,6 +111,7 @@
   "Open Conversation Window": "Open Conversation Window",
   "Store to Independent Conversation Page": "Store to Independent Conversation Page",
   "This conversation changed elsewhere. Reopen it before sending a request.": "This conversation changed elsewhere. Reopen it before sending a request.",
+  "Import canceled. Check provider addresses and API keys before importing a partial backup.": "Import canceled. Check provider addresses and API keys before importing a partial backup.",
   "Backup imported, but some old settings could not be removed.": "Backup imported, but some old settings could not be removed.",
   "Could not access local conversations": "Could not access local conversations",
   "Could not open conversation page": "Could not open conversation page",

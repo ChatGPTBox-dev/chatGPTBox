@@ -2,8 +2,12 @@ import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import Browser from 'webextension-polyfill'
 import { defaultApiModeIds, getUserConfig } from '../../../src/config/index.mjs'
+import { applyApiModeListEdit } from '../../../src/popup/api-mode-config-utils.mjs'
 import {
+  apiModeToModelName as modeNameToModelName,
   getApiModesFromConfig,
+  getUniquelySelectedApiModeIndex,
+  isApiModeSelected,
   modelNameToApiMode,
 } from '../../../src/utils/model-name-convert.mjs'
 import { resolveOpenAICompatibleRequest } from '../../../src/services/apis/provider-registry.mjs'
@@ -1915,13 +1919,15 @@ test('getUserConfig reruns a completed builtin ID migration for a new collision'
 })
 
 test('getUserConfig does not move a known builtin secret for a later custom collision', async () => {
+  const apiKey = crypto.randomUUID()
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 2,
     completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral'],
-    xaiApiKey: 'builtin-xai-secret',
-    providerSecrets: {
-      xai: 'builtin-xai-secret',
-    },
+    xaiApiKey: apiKey,
+    providerSecrets: { xai: apiKey },
+    customApiModes: [
+      { groupName: 'bingWebModelKeys', itemName: 'bingFree4', providerId: 'xai', apiKey },
+    ],
     customOpenAIProviders: [
       {
         id: 'xai',
@@ -1934,8 +1940,32 @@ test('getUserConfig does not move a known builtin secret for a later custom coll
   const config = await getUserConfig()
 
   assert.equal(config.customOpenAIProviders[0].id, 'xai-2')
-  assert.equal(config.providerSecrets.xai, 'builtin-xai-secret')
+  assert.equal(config.providerSecrets.xai, apiKey)
   assert.equal(Object.hasOwn(config.providerSecrets, 'xai-2'), false)
+})
+
+test('a matching endpoint alone cannot assign a retired key to a renamed proxy', async () => {
+  const builtin = crypto.randomUUID()
+  const apiKey = crypto.randomUUID()
+  const customUrl = 'https://proxy.example/v1/chat/completions'
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    xaiApiKey: builtin,
+    providerSecrets: { xai: builtin },
+    customOpenAIProviders: [{ id: 'xai', name: 'Proxy', baseUrl: 'https://proxy.example/v1' }],
+    customApiModes: [
+      {
+        groupName: 'bingWebModelKeys',
+        itemName: 'bingFree4',
+        providerId: 'xai',
+        apiKey,
+        customUrl,
+      },
+    ],
+  })
+  assert.deepEqual((await getUserConfig()).providerSecrets, { xai: builtin })
+  assert.deepEqual(await Browser.storage.local.get('unresolvedBingProviderSecrets'), {
+    unresolvedBingProviderSecrets: [{ providerId: 'xai', apiKey }],
+  })
 })
 
 test('getUserConfig reconnects modes only for a unique enabled legacy provider match', async () => {
@@ -2059,4 +2089,425 @@ test('getUserConfig normalizes providerSecrets when legacy data is not a plain o
   const storage = globalThis.__TEST_BROWSER_SHIM__.getStorage()
 
   assert.deepEqual(storage.providerSecrets, {})
+})
+
+test('getUserConfig maps retired Bing web keys onto a surviving web model', async () => {
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    modelName: 'bingFree4-arbitrary-suffix',
+    activeApiModes: [
+      'bingWebModelKeys-my-model',
+      'bingFree4',
+      'bingFreeSydney-fast',
+      'chatgptFree35',
+    ],
+    customApiModes: [
+      {
+        groupName: 'bingWebModelKeys',
+        itemName: 'bingFree4',
+        isCustom: true,
+        customName: 'fast',
+        customUrl: '',
+        apiKey: '',
+        providerId: '',
+        active: true,
+      },
+    ],
+  })
+
+  const config = await getUserConfig()
+
+  assert.equal(config.modelName, 'chatgptFree35')
+  assert.equal(
+    config.activeApiModes.some((modelName) => modelName.includes('bingFree')),
+    false,
+  )
+  assert.equal(
+    config.customApiModes.some((mode) => mode.groupName === 'bingWebModelKeys'),
+    false,
+  )
+  assert.equal(
+    config.customApiModes.some((mode) => mode.customName === 'fast'),
+    false,
+  )
+  assert.deepEqual(
+    [...new Set(getApiModesFromConfig(config, false).map(modeNameToModelName))],
+    ['chatgptFree35'],
+  )
+})
+
+test('getUserConfig remaps a custom mode stored under the retired Bing group', async () => {
+  const apiKey = crypto.randomUUID()
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    activeApiModes: [],
+    customApiModes: [
+      {
+        groupName: 'bingWebModelKeys',
+        itemName: 'custom',
+        isCustom: true,
+        customName: 'my-variant',
+        customUrl: 'https://proxy.example/v1/chat/completions',
+        apiKey,
+        providerId: 'proxy',
+        active: true,
+      },
+    ],
+  })
+
+  const config = await getUserConfig()
+
+  assert.equal(config.providerSecrets.proxy, undefined)
+  assert.deepEqual(await Browser.storage.local.get('unresolvedBingProviderSecrets'), {
+    unresolvedBingProviderSecrets: [{ providerId: 'proxy', apiKey }],
+  })
+  assert.deepEqual(config.customApiModes, [
+    {
+      groupName: 'chatgptWebModelKeys',
+      itemName: 'chatgptFree35',
+      isCustom: false,
+      customName: '',
+      customUrl: '',
+      apiKey: '',
+      providerId: '',
+      active: true,
+    },
+  ])
+  assert.deepEqual(getApiModesFromConfig(config, false).map(modeNameToModelName), ['chatgptFree35'])
+})
+
+test('getUserConfig collapses several retired rows into one active row', async () => {
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    activeApiModes: [],
+    customApiModes: [
+      {
+        groupName: 'bingWebModelKeys',
+        itemName: 'bingFree4',
+        isCustom: true,
+        customName: 'fast',
+        customUrl: '',
+        apiKey: '',
+        providerId: '',
+        active: false,
+      },
+      {
+        groupName: 'bingWebModelKeys',
+        itemName: 'bingFreeSydney',
+        isCustom: true,
+        customName: 'creative',
+        customUrl: '',
+        apiKey: '',
+        providerId: '',
+        active: true,
+      },
+    ],
+  })
+
+  const config = await getUserConfig()
+
+  assert.deepEqual(config.customApiModes, [
+    {
+      groupName: 'chatgptWebModelKeys',
+      itemName: 'chatgptFree35',
+      isCustom: false,
+      customName: '',
+      customUrl: '',
+      apiKey: '',
+      providerId: '',
+      active: true,
+    },
+  ])
+  assert.deepEqual(getApiModesFromConfig(config, false).map(modeNameToModelName), ['chatgptFree35'])
+
+  // The migrated config keeps its own default selection, so the selector is
+  // resolved against an explicit choice of the surviving row. A single
+  // surviving row is what makes the index unique; the duplicates produced -1.
+  const selectingConfig = { ...config, modelName: 'chatgptFree35', apiMode: null }
+  assert.equal(
+    getUniquelySelectedApiModeIndex(getApiModesFromConfig(selectingConfig, false), selectingConfig),
+    0,
+  )
+})
+
+test('getUserConfig archives unregistered keys and leaves a single selectable Web fallback', async () => {
+  const retired = {
+    groupName: 'bingWebModelKeys',
+    itemName: 'bingFreeSydney',
+    customUrl: 'https://example.com',
+    providerId: 'proxy',
+    apiKey: crypto.randomUUID(),
+  }
+  const selected = { ...retired, providerId: 'other', apiKey: crypto.randomUUID() }
+  const preset = { ...modelNameToApiMode('chatgptFree35'), active: false }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    activeApiModes: [],
+    modelName: 'bingFreeSydney',
+    apiMode: selected,
+    customApiModes: [retired, preset, { ...retired, providerId: 'third' }],
+    providerSecrets: { third: '' },
+  })
+  const config = await getUserConfig()
+  assert.deepEqual(config.providerSecrets, { third: '' })
+  const { unresolvedBingProviderSecrets } = await Browser.storage.local.get(null)
+  assert.deepEqual(unresolvedBingProviderSecrets, [
+    { providerId: 'other', apiKey: selected.apiKey },
+    { providerId: 'proxy', apiKey: retired.apiKey },
+  ])
+  assert.deepEqual(config.apiMode, modelNameToApiMode('chatgptFree35'))
+  const modes = getApiModesFromConfig(config, true)
+  assert.deepEqual(modes, [config.apiMode])
+  assert.equal(getUniquelySelectedApiModeIndex(modes, config), 0)
+  assert.deepEqual((await getUserConfig()).customApiModes, config.customApiModes)
+})
+
+test('enabled Bing rows and the selected mode take precedence over inactive keys', async () => {
+  const disabled = {
+    groupName: 'bingWebModelKeys',
+    itemName: 'bingFree4',
+    providerId: 'myproxy',
+    apiKey: crypto.randomUUID(),
+    active: false,
+  }
+  const enabled = { ...disabled, active: true, apiKey: crypto.randomUUID() }
+  const selected = { ...enabled, apiKey: crypto.randomUUID() }
+  for (const [apiMode, expected] of [
+    [null, enabled.apiKey],
+    [selected, selected.apiKey],
+  ]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      customOpenAIProviders: [{ id: 'MyProxy', name: 'My Proxy' }],
+      customApiModes: [disabled, enabled],
+      apiMode,
+      activeApiModes: [],
+    })
+    assert.deepEqual((await getUserConfig()).providerSecrets, { myproxy: expected })
+  }
+})
+
+test('retiring Bing preserves the Web preset name draft and the selected row', async () => {
+  const web = { ...modelNameToApiMode('chatgptFree35'), customName: 'unused' }
+  const other = modelNameToApiMode('claude2WebFree')
+  const retired = { groupName: 'bingWebModelKeys', itemName: 'bingFree4' }
+  for (const apiMode of [null, retired, web, other]) {
+    const unrelated = apiMode === other
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      modelName: apiMode?.itemName || 'bingFree4',
+      apiMode,
+      activeApiModes: [],
+      customApiModes: unrelated ? [web, { ...retired, active: false }, other] : [web, retired],
+    })
+    for (const config of [await getUserConfig(), await getUserConfig()]) {
+      const modes = getApiModesFromConfig(config, true)
+      assert.deepEqual(modes, unrelated ? [web, other] : [web])
+      assert.equal(isApiModeSelected(unrelated ? other : web, config), true)
+      assert.equal(getUniquelySelectedApiModeIndex(modes, config), unrelated ? 1 : 0)
+    }
+  }
+  const session = { apiMode: modelNameToApiMode('chatgptFree35') }
+  assert.equal(isApiModeSelected(web, session), false)
+  assert.equal(getUniquelySelectedApiModeIndex([web], session), 0)
+  assert.equal(getUniquelySelectedApiModeIndex([web], session, { sessionCompat: true }), 0)
+  const ambiguous = [web, { ...web, customName: 'another' }]
+  assert.equal(getUniquelySelectedApiModeIndex(ambiguous, session, { sessionCompat: true }), -1)
+})
+
+test('editing another Web preset does not change the selected row during or after migration', async () => {
+  const web = modelNameToApiMode('chatgptFree35')
+  const hidden = { ...web, customName: 'unused' }
+  const retired = { groupName: 'bingWebModelKeys', itemName: 'bingFree4' }
+  for (const apiMode of [web, hidden, retired, null]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      modelName: apiMode?.itemName || retired.itemName,
+      apiMode,
+      activeApiModes: [],
+      customApiModes: apiMode === retired || !apiMode ? [hidden, web, retired] : [hidden, web],
+    })
+    const config = await getUserConfig()
+    const rows = getApiModesFromConfig(config, true)
+    const selected = apiMode === hidden ? 0 : 1
+    assert.deepEqual(rows, [hidden, web])
+    assert.equal(getUniquelySelectedApiModeIndex(rows, config), selected)
+    for (const edit of [
+      { kind: 'replace', replacement: modelNameToApiMode('claude2WebFree') },
+      { kind: 'toggle', active: false },
+      { kind: 'remove' },
+    ]) {
+      const patch = applyApiModeListEdit(config, { ...edit, rows, index: 1 - selected })
+      assert.equal('apiMode' in patch, false)
+      assert.equal('modelName' in patch, false)
+    }
+  }
+})
+
+test('a retired selection follows the sole enabled Web preset without renaming other rows', async () => {
+  const disabled = { ...modelNameToApiMode('chatgptFree35'), active: false }
+  const enabled = { ...disabled, customName: 'unused', active: true }
+  const retired = { groupName: 'bingWebModelKeys', itemName: 'bingFree4' }
+  for (const selection of [{ apiMode: retired }, { modelName: retired.itemName }]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      ...selection,
+      activeApiModes: [],
+      customApiModes: [disabled, enabled, retired],
+    })
+    const config = await getUserConfig()
+    const rows = getApiModesFromConfig(config, false)
+    assert.deepEqual(rows, [disabled, enabled])
+    assert.equal(getUniquelySelectedApiModeIndex(rows, config), 1)
+    const patch = applyApiModeListEdit(config, { kind: 'remove', rows, index: 0 })
+    assert.equal('modelName' in patch, false)
+    assert.equal('apiMode' in patch, false)
+  }
+})
+
+test('a model-only Bing selection follows a Web preset enabled via activeApiModes', async () => {
+  const web = modelNameToApiMode('chatgptFree35')
+  const disabled = { ...web, active: false }
+  const hidden = { ...disabled, customName: 'unused' }
+  for (const activeId of ['bingFree4', 'chatgptFree35']) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      modelName: 'bingFree4',
+      activeApiModes: [activeId],
+      customApiModes: [disabled, hidden],
+    })
+    const config = await getUserConfig()
+    const rows = getApiModesFromConfig(config, false)
+    assert.deepEqual(rows, [web, disabled, hidden])
+    assert.equal(getUniquelySelectedApiModeIndex(rows, config), 0)
+    const patch = applyApiModeListEdit(config, { kind: 'remove', rows, index: 1 })
+    assert.equal('apiMode' in patch, false)
+    assert.equal('modelName' in patch, false)
+  }
+})
+
+test('a migrated Web selection follows the first preset added or enabled later', async () => {
+  const web = modelNameToApiMode('chatgptFree35')
+  const disabled = { ...web, customName: 'draft', customUrl: 'https://a.example', active: false }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    modelName: 'bingFree4',
+    activeApiModes: [],
+    customApiModes: [disabled],
+  })
+  const config = await getUserConfig()
+  const rows = getApiModesFromConfig(config, false)
+  assert.deepEqual(rows, [disabled])
+  assert.deepEqual(config.apiMode, web)
+  for (const edit of [
+    { kind: 'add', index: -1, replacement: web },
+    { kind: 'toggle', index: 0, active: true },
+  ]) {
+    const next = { ...config, ...applyApiModeListEdit(config, { ...edit, rows }) }
+    const updated = getApiModesFromConfig(next, false)
+    const index = updated.length - 1
+    assert.deepEqual(next.apiMode, updated[index])
+    const removed = applyApiModeListEdit(next, { kind: 'remove', rows: updated, index })
+    assert.equal(removed.apiMode, null)
+    assert.equal(removed.modelName, 'customModel')
+  }
+})
+
+test('a new fallback row preserves a Web draft stored only in the selection', async () => {
+  const web = {
+    ...modelNameToApiMode('chatgptFree35'),
+    customName: 'draft',
+    customUrl: 'https://saved.example',
+  }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    apiMode: web,
+    activeApiModes: [],
+    customApiModes: [{ groupName: 'bingWebModelKeys', itemName: 'bingFree4' }],
+  })
+  const config = await getUserConfig()
+  assert.deepEqual(config.apiMode, web)
+  assert.deepEqual(getApiModesFromConfig(config, true), [web])
+})
+
+test('an explicitly empty Web URL identifies the selected preset after enabling a peer', async () => {
+  const web = modelNameToApiMode('chatgptFree35')
+  const peer = { ...web, customUrl: 'https://b.example', active: false }
+  const replacement = modelNameToApiMode('claude2WebFree')
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    modelName: 'bingFree4',
+    activeApiModes: [],
+    customApiModes: [web, peer],
+  })
+  const config = await getUserConfig()
+  const rows = getApiModesFromConfig(config, false)
+  const edit = applyApiModeListEdit(config, { kind: 'toggle', rows, index: 1, active: true })
+  const updated = { ...config, ...edit }
+  const enabled = getApiModesFromConfig(updated, true)
+  assert.equal(getUniquelySelectedApiModeIndex(enabled, updated), 0)
+  assert.equal(getUniquelySelectedApiModeIndex([web, web], updated), -1)
+  const missing = { apiMode: { ...web, customUrl: undefined } }
+  assert.equal(getUniquelySelectedApiModeIndex(enabled, missing), -1)
+  for (const change of [
+    { kind: 'replace', replacement },
+    { kind: 'remove' },
+    { kind: 'toggle', active: false },
+  ]) {
+    const apply = (index) => applyApiModeListEdit(updated, { ...change, rows: enabled, index })
+    assert.deepEqual(apply(0).apiMode, change.replacement ?? null)
+    assert.equal('apiMode' in apply(1), false)
+  }
+})
+
+test('a migrated selection uses the only distinct Web preset among repeated URLs', async () => {
+  const web = modelNameToApiMode('chatgptFree35')
+  const first = { ...web, customUrl: 'https://a.example' }
+  const second = { ...first, customUrl: first.customUrl + '/' }
+  for (const unique of [web, { ...first, customName: 'draft' }]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      modelName: 'bingFree4',
+      activeApiModes: [],
+      customApiModes: [first, second, unique],
+    })
+    const config = await getUserConfig()
+    const rows = getApiModesFromConfig(config, true)
+    assert.equal(getUniquelySelectedApiModeIndex(rows, config), 2)
+    const remove = (index) => applyApiModeListEdit(config, { kind: 'remove', rows, index })
+    assert.equal('apiMode' in remove(0), false)
+    assert.equal(remove(2).apiMode, null)
+  }
+})
+
+test('enabling another Web preset keeps the migrated URL when editing a different row', async () => {
+  const web = { ...modelNameToApiMode('chatgptFree35'), customUrl: 'https://a.example' }
+  const other = { ...web, customUrl: 'https://b.example', active: false }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    modelName: 'bingFree4',
+    activeApiModes: [],
+    customApiModes: [web, other, { ...web, active: false }],
+  })
+  let config = await getUserConfig()
+  for (const index of [1, 2]) {
+    const rows = getApiModesFromConfig(config, false)
+    const change = applyApiModeListEdit(config, { kind: 'toggle', rows, index, active: true })
+    config = { ...config, ...change }
+    const updated = getApiModesFromConfig(config, false)
+    assert.deepEqual(config.apiMode, web)
+    // With both copies of the first URL enabled, neither copy is unique.
+    assert.equal(getUniquelySelectedApiModeIndex(updated, config), index === 1 ? 0 : -1)
+    const removed = applyApiModeListEdit(config, { kind: 'remove', rows: updated, index: 1 })
+    assert.equal('apiMode' in removed, false)
+    assert.equal('modelName' in removed, false)
+  }
+})
+
+test('a disabled row is not the replacement for a model-only Bing selection', async () => {
+  const web = modelNameToApiMode('chatgptFree35')
+  for (const mode of [web, { groupName: 'bingWebModelKeys', itemName: 'bingFree4' }]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      modelName: 'bingFree4',
+      activeApiModes: [],
+      customApiModes: [{ ...mode, active: false }],
+    })
+    const config = await getUserConfig()
+    const rows = getApiModesFromConfig(config, false)
+    assert.deepEqual(rows, [{ ...web, active: false }])
+    assert.deepEqual(config.apiMode, web)
+    const patch = applyApiModeListEdit(config, { kind: 'remove', rows, index: 0 })
+    assert.equal('apiMode' in patch, false)
+    assert.equal('modelName' in patch, false)
+  }
 })

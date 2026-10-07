@@ -1,8 +1,3 @@
-export const bingHeaderRewrites = {
-  origin: 'https://www.bing.com',
-  referer: 'https://www.bing.com/search?q=Bing+AI&showconv=1&FORM=hpcodx',
-}
-
 export const claudeHeaderRewrites = {
   origin: 'https://claude.ai',
   referer: 'https://claude.ai',
@@ -27,7 +22,7 @@ const rewriteHeaders = (headers, rewrites) => {
   return modified
 }
 
-const createHeaderRewriteListener = (label, rewrites, logModified) => (details) => {
+const rewriteClaudeHeaders = (details) => {
   // The browser hands out an array, so anything else means there is nothing
   // safe to rewrite; returning nothing leaves the request untouched instead of
   // handing the browser a requestHeaders value it would reject.
@@ -35,20 +30,14 @@ const createHeaderRewriteListener = (label, rewrites, logModified) => (details) 
     return undefined
   }
   try {
-    const modified = rewriteHeaders(details.requestHeaders, rewrites)
+    const modified = rewriteHeaders(details.requestHeaders, claudeHeaderRewrites)
     if (!modified) return undefined
-    if (logModified) {
-      console.debug(
-        `[background] Modified headers for ${label} (names only):`,
-        details.requestHeaders.map((header) => header?.name).filter(Boolean),
-      )
-    }
     return { requestHeaders: details.requestHeaders }
   } catch (error) {
     // Only the URL is logged: `details` carries the full request headers, whose
     // values must never reach the logs.
     console.error(
-      `[background] Error in ${label} onBeforeSendHeaders listener callback:`,
+      '[background] Error in Claude onBeforeSendHeaders listener callback:',
       error,
       details?.url,
     )
@@ -59,31 +48,14 @@ const createHeaderRewriteListener = (label, rewrites, logModified) => (details) 
 }
 
 /**
- * Register the blocking onBeforeSendHeaders header rewrite listeners for Bing
- * and Claude.
+ * Register the blocking Claude header rewrite listener on manifest v2.
  *
- * This project's manifest v2 grants `webRequestBlocking` and declares no DNR
- * rules. Its manifest v3 omits that permission and uses rules 1 and 3 in
- * rules.json to set Origin/Referer for Bing and Claude instead.
+ * Manifest v3 omits webRequestBlocking and uses rule 3 in rules.json.
+ * DNR also covers subdomains such as https://api.claude.ai/ and can add
+ * missing headers. This listener only rewrites existing headers.
  *
- * The two mechanisms have different coverage:
- * - DNR matches `requestDomains` on any scheme and on sub-domains, so rule 1
- *   also rewrites requests the manifest v2 filters never match, such as
- *   `https://sydney.bing.com/*` or `wss://www.bing.com/*`, and rule 3 likewise
- *   covers sub-domains such as `https://api.claude.ai/*` on manifest v3.
- * - DNR's `set` operation also adds a header when the request has none, while
- *   these listeners only rewrite the entries a request already carries.
- *
- * Both listeners log rewrite errors and return no modification on failure or
- * invalid header arrays, leaving the request to continue. Bing additionally
- * logs header names after successful rewrites; header values are not logged.
- *
- * `extraHeaders` is deliberately absent from the extraInfoSpec even though
- * Chromium hides `Origin`/`Referer` from `onBeforeSendHeaders` without it:
- * Firefox rejects the value outright ("Invalid enumeration value"), and these
- * listeners only register on manifest v2, which is what manifest.v2.json and
- * the Safari build (derived from the Firefox build) ship. Manifest v3 targets
- * are served by the DNR rules, which do rewrite the headers.
+ * Firefox rejects extraHeaders, so omit it on manifest v2 (including the
+ * Safari build derived from Firefox). Chromium uses the DNR rules instead.
  *
  * @param {object} webRequest the `Browser.webRequest` API object
  * @param {number} manifestVersion the active manifest version
@@ -97,16 +69,7 @@ export function registerBlockingHeaderListeners(webRequest, manifestVersion) {
   if (typeof onBeforeSendHeaders?.addListener !== 'function') return 0
 
   onBeforeSendHeaders.addListener(
-    createHeaderRewriteListener('Bing', bingHeaderRewrites, true),
-    {
-      urls: ['wss://sydney.bing.com/*', 'https://www.bing.com/*'],
-      types: ['xmlhttprequest', 'websocket'],
-    },
-    ['requestHeaders', 'blocking'],
-  )
-
-  onBeforeSendHeaders.addListener(
-    createHeaderRewriteListener('Claude', claudeHeaderRewrites, false),
+    rewriteClaudeHeaders,
     {
       urls: ['https://claude.ai/*'],
       types: ['xmlhttprequest'],
@@ -114,5 +77,5 @@ export function registerBlockingHeaderListeners(webRequest, manifestVersion) {
     ['requestHeaders', 'blocking'],
   )
 
-  return 2
+  return 1
 }

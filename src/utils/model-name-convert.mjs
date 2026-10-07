@@ -1,10 +1,5 @@
-import {
-  AlwaysCustomGroups,
-  defaultConfig,
-  ModelGroups,
-  ModelMode,
-  Models,
-} from '../config/index.mjs'
+import { AlwaysCustomGroups, defaultConfig, ModelGroups, Models } from '../config/index.mjs'
+import { isWebFallbackPreset } from '../config/model-key-migrations.mjs'
 import { hasDuplicateGeminiWebPreset, resolveGeminiWebPreset } from './gemini-web-preset.mjs'
 
 const GEMINI_WEB_DEFAULT_MODEL = 'bardWebFree'
@@ -46,9 +41,7 @@ export function modelNameToDesc(modelName, t, extraCustomModelName = '') {
     const presetPart = modelNameToPresetPart(modelName)
     const customPart = modelNameToCustomPart(modelName)
     if (presetPart in Models) {
-      if (customPart in ModelMode)
-        desc = `${t(Models[presetPart].desc)} (${t(ModelMode[customPart])})`
-      else desc = `${t(Models[presetPart].desc)} (${customPart})`
+      desc = `${t(Models[presetPart].desc)} (${customPart})`
     } else if (presetPart in ModelGroups) {
       const baseDesc =
         presetPart === 'azureOpenAiApiModelKeys'
@@ -152,17 +145,18 @@ export function apiModeToModelName(apiMode) {
   return apiMode.itemName
 }
 
+export function resolveOllamaPreset(modelName, config) {
+  if ((modelName === 'ollama' || modelName === 'ollamaModel') && config.ollamaModelName) {
+    return modelNameToApiMode('ollamaModel-' + config.ollamaModelName)
+  }
+}
+
 function resolveCanonicalActiveApiModeInfo(modelName, config) {
   let normalizedModelName = modelName
   if (normalizedModelName === 'azureOpenAi' && config.azureDeploymentName)
     normalizedModelName += '-' + config.azureDeploymentName
-  if (
-    (normalizedModelName === 'ollama' || normalizedModelName === 'ollamaModel') &&
-    config.ollamaModelName
-  ) {
-    normalizedModelName = 'ollamaModel-' + config.ollamaModelName
-  }
-  const normalizedApiMode = modelNameToApiMode(normalizedModelName)
+  const normalizedApiMode =
+    resolveOllamaPreset(normalizedModelName, config) || modelNameToApiMode(normalizedModelName)
   const canonicalModelName = normalizedApiMode
     ? apiModeToModelName(normalizedApiMode)
     : normalizedModelName
@@ -549,6 +543,18 @@ export function getUniquelySelectedApiModeIndex(
     const exact = (matches.length ? matches : selectedIndexes).filter((index) =>
       isApiModeSelected(apiModes[index], configOrSession, { sessionCompat }),
     )
+    // A saved Web preset can have a deliberately empty URL. Only break
+    // a name tie when the selection actually recorded that identity.
+    if (
+      exact.length > 1 &&
+      isWebFallbackPreset(selectedMode) &&
+      configOrSession.apiMode.customUrl === ''
+    ) {
+      const empty = exact.filter(
+        (index) => !normalizeProviderEndpointUrl(apiModes[index].customUrl),
+      )
+      if (empty.length === 1) return empty[0]
+    }
     return exact.length === 1 ? exact[0] : -1
   }
   if (selectedIndexes.length === 1) return selectedIndexes[0]
@@ -572,7 +578,7 @@ export function getUniquelySelectedApiModeIndex(
   return urlMatchedIndexes.length === 1 ? urlMatchedIndexes[0] : -1
 }
 
-// also match custom modelName, e.g. when modelName is bingFree4, configOrSession model is bingFree4-fast, it returns true
+// also match custom modelName, e.g. when modelName is chatgptFree35, configOrSession model is chatgptFree35-mySuffix, it returns true
 export function isUsingModelName(modelName, configOrSession) {
   let configOrSessionModelName = configOrSession.apiMode
     ? apiModeToModelName(configOrSession.apiMode)

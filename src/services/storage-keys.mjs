@@ -6,6 +6,16 @@ import {
 
 export const GEMINI_CONTINUATION_STORAGE_PREFIX = 'geminiWebContinuation:'
 export const LOCAL_SESSION_IMPORT_STORAGE_PREFIX = 'localSessionImport:'
+export const RETIRED_BING_STORAGE_KEYS = ['bingAccessToken', 'modelMode']
+// Changing a built-in address can change the owner of a pending key,
+// just like restoring the custom provider list or its credentials.
+export const PROVIDER_CONFIG_KEYS = [
+  'providerSecrets',
+  'customOpenAIProviders',
+  'customOpenAiApiUrl',
+  'ollamaEndpoint',
+  'customModelApiUrl',
+]
 export const STAGED_IMPORT_MAX_AGE = 60 * 60 * 1000
 
 export function getStagedImportTimestamp(key) {

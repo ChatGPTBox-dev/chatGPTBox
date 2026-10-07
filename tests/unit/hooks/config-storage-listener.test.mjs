@@ -108,6 +108,23 @@ test('internal backup and continuation keys are not merged into live UI configur
   assert.deepEqual(calls, [{ themeMode: 'dark' }])
 })
 
+test('Bing recovery keys stay out of open pages when storage changes', () => {
+  const recovery = [{ providerId: 'proxy', apiKey: crypto.randomUUID() }]
+  for (const ignoreSession of [true, false]) {
+    const { updates, setConfig } = collectUpdates()
+    const listener = createConfigStorageListener(setConfig, ignoreSession)
+    listener({ unresolvedBingProviderSecrets: { newValue: recovery } })
+    listener({ unresolvedBingProviderSecrets: { oldValue: recovery } })
+    assert.equal(updates.length, 0)
+    listener({
+      unresolvedBingProviderSecrets: { newValue: recovery },
+      themeMode: { newValue: 'dark' },
+    })
+    assert.equal(updates.length, 1)
+    assert.deepEqual(updates[0]({ themeMode: 'light' }), { themeMode: 'dark' })
+  }
+})
+
 test('internal keys do not bypass the session-only filtering policy', () => {
   const sessions = [{ id: 'session-1' }]
   const changes = {

@@ -87,7 +87,7 @@
 - 📱 モバイル機器のサポート。
 - 📓 右クリックメニューで任意のページを要約。 (<kbd>Alt</kbd>+<kbd>B</kbd>)
 - 📖 独立した会話ページ。 (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>)
-- 🔗 複数の API をサポート（無料および Plus ユーザー向け Web API、GPT-3.5、GPT-4、Claude、New Bing、Moonshot、セルフホスト、Azure など）。
+- 🔗 複数の API をサポート（無料および Plus ユーザー向け Web API、GPT-3.5、GPT-4、Claude、Moonshot、セルフホスト、Azure など）。
 - 📦 よく使われる様々なウェブサイト（Reddit、Quora、YouTube、GitHub、GitLab、StackOverflow、Zhihu、Bilibili）の統合。 ([wimdenherder](https://github.com/wimdenherder) にインスパイアされました)
 - 🔍 すべての主要検索エンジンと統合し、追加のサイトをサポートするためのカスタムクエリ。
 - 🧰 選択ツールと右クリックメニューで、翻訳、要約、推敲、感情分析、段落分割、コード説明、クエリーなど、さまざまなタスクを実行できます。

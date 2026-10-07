@@ -1,14 +1,13 @@
 import { v4 as uuidv4 } from 'uuid'
 import { defaults } from 'lodash-es'
 import Browser from 'webextension-polyfill'
+import { getProviderById, getStoredProviderChatUrl } from '../services/apis/provider-registry.mjs'
 import { isMobile } from '../utils/is-mobile.mjs'
 import {
   getApiModesFromConfig,
   isInApiModeGroup,
-  modelNameToDesc,
   reconcileMaterializedApiModeDefaults,
 } from '../utils/model-name-convert.mjs'
-import { t } from 'i18next'
 import {
   LEGACY_API_KEY_FIELD_BY_PROVIDER_ID,
   LEGACY_SECRET_KEY_TO_PROVIDER_ID,
@@ -16,8 +15,14 @@ import {
 } from './openai-provider-mappings.mjs'
 import {
   canonicalizeApiMode,
+  canonicalizeApiModeSettings,
   canonicalizeModelKey,
   canonicalizeModelKeyArray,
+  getRetiredBingModesWithKeys,
+  hasActiveBingModel,
+  isWebFallbackPreset,
+  mergeUnresolvedBingProviderSecrets,
+  withWebPresetIdentity,
 } from './model-key-migrations.mjs'
 import { getNavigatorLanguage, resolvePreferredLanguageKey } from './language-data.mjs'
 
@@ -35,13 +40,6 @@ export const ThemeMode = {
   auto: 'Auto',
 }
 
-export const ModelMode = {
-  balanced: 'Balanced',
-  creative: 'Creative',
-  precise: 'Precise',
-  fast: 'Fast',
-}
-
 // Provider IDs added after custom providers became configurable need one-time secret migration.
 const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral'])
 
@@ -53,7 +51,6 @@ export const chatgptWebModelKeys = [
   'chatgptPlus4Browsing',
   'chatgptPlus4Mobile',
 ]
-export const bingWebModelKeys = ['bingFree4', 'bingFreeSydney']
 export const bardWebModelKeys = ['bardWebFree']
 export const claudeWebModelKeys = ['claude2WebFree']
 export const moonshotWebModelKeys = [
@@ -274,10 +271,6 @@ export const ModelGroups = {
     value: moonshotWebModelKeys,
     desc: 'Kimi.Moonshot (Web)',
   },
-  bingWebModelKeys: {
-    value: bingWebModelKeys,
-    desc: 'Bing (Web)',
-  },
   bardWebModelKeys: {
     value: bardWebModelKeys,
     desc: 'Gemini (Web)',
@@ -469,9 +462,6 @@ export const Models = {
     value: 'claude-haiku-5-5',
     desc: 'Anthropic (Claude Haiku 5.5)',
   },
-
-  bingFree4: { value: '', desc: 'Bing (Web, GPT-4)' },
-  bingFreeSydney: { value: '', desc: 'Bing (Web, GPT-4, Sydney)' },
 
   moonshotWebFree: { value: 'k2', desc: 'Kimi.Moonshot (Web k2, 128K)' },
   moonshotWebFreeK15: { value: 'k1.5', desc: 'Kimi.Moonshot (Web k1.5, 128k)' },
@@ -965,17 +955,6 @@ export const Models = {
   },
 }
 
-for (const modelName in Models) {
-  if (isUsingMultiModeModel({ modelName }))
-    for (const mode in ModelMode) {
-      const key = `${modelName}-${mode}`
-      Models[key] = {
-        value: mode,
-        desc: modelNameToDesc(key, t),
-      }
-    }
-}
-
 /**
  * @typedef {typeof defaultConfig} UserConfig
  */
@@ -1041,9 +1020,6 @@ export const defaultConfig = {
   nvidiaNimApiKey: '',
 
   customApiKey: '',
-
-  /** @type {keyof ModelMode}*/
-  modelMode: 'balanced',
 
   customModelApiUrl: 'http://localhost:8000/v1/chat/completions',
   customModelName: 'gpt-4.1',
@@ -1128,7 +1104,6 @@ export const defaultConfig = {
   ],
   accessToken: '',
   tokenSavedOn: 0,
-  bingAccessToken: '',
   notificationJumpBackTabId: 0,
   chatgptTabId: 0,
   chatgptArkoseReqUrl: '',
@@ -1190,14 +1165,6 @@ export function isUsingClaudeWebModel(configOrSession) {
 
 export function isUsingMoonshotWebModel(configOrSession) {
   return isInApiModeGroup(moonshotWebModelKeys, configOrSession)
-}
-
-export function isUsingBingWebModel(configOrSession) {
-  return isInApiModeGroup(bingWebModelKeys, configOrSession)
-}
-
-export function isUsingMultiModeModel(configOrSession) {
-  return isInApiModeGroup(bingWebModelKeys, configOrSession)
 }
 
 export function isUsingGeminiWebModel(configOrSession) {
@@ -1293,6 +1260,15 @@ function normalizeProviderId(value) {
 
 function normalizeEndpointUrlForCompare(value) {
   return normalizeText(value).replace(/\/+$/, '')
+}
+
+// A slash at the end of a query belongs to the parameter value.
+function normalizeChatUrl(value) {
+  const url = normalizeText(value)
+  const end = url.search(/[?#]/)
+  return end < 0
+    ? normalizeEndpointUrlForCompare(url)
+    : normalizeEndpointUrlForCompare(url.slice(0, end)) + url.slice(end)
 }
 
 function ensureLeadingSlash(value, fallback = '') {
@@ -1420,7 +1396,123 @@ function normalizeCustomProviderForStorage(provider, index, providerIdSet) {
   }
 }
 
-function migrateUserConfig(options) {
+function getNonCustomProviderId(mode) {
+  return (
+    API_MODE_GROUP_TO_PROVIDER_ID[normalizeText(mode.groupName)] || normalizeText(mode.providerId)
+  )
+}
+
+// For a newly reserved ID, check which slot each proxy would use
+// before merging the profiles. A distinct raw key stays with its
+// proxy. A raw clear wins when several proxies share the ID or the
+// normalized slot is also explicitly cleared.
+function hasBuiltinSlotValue({ providerSecrets, customOpenAIProviders }, providerId, value) {
+  if (!Object.hasOwn(providerSecrets ?? {}, providerId)) return false
+  if (normalizeText(providerSecrets[providerId]) !== value) return false
+  if (!NEWLY_RESERVED_BUILTIN_PROVIDER_IDS.has(providerId)) return true
+  if (!Array.isArray(customOpenAIProviders)) return true
+  const rawIds = customOpenAIProviders
+    .map((provider) => normalizeText(provider?.id))
+    .filter((raw) => normalizeProviderId(raw) === providerId)
+  return rawIds.every(
+    (raw) =>
+      raw !== providerId &&
+      Object.hasOwn(providerSecrets, raw) &&
+      (!value || rawIds.length > 1 || normalizeText(providerSecrets[raw])),
+  )
+}
+
+// Check the original profiles before merging the key maps or migrating
+// inline keys. The last copy of a builtin key can be on an old mode.
+function mayBeBuiltinProviderKey(profile, providerId, apiKey) {
+  // A builtin clear in this profile overrides stale inline keys here.
+  if (hasBuiltinSlotValue(profile, providerId, '')) return false
+  const legacyKey = LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId]
+  const matches = (row) => {
+    if (normalizeText(row?.apiKey) !== apiKey) return false
+    const mode = canonicalizeApiMode(row)
+    if (!mode.apiKey || mode.groupName === 'customApiModelKeys') return false
+    // Older selections can route by model name alone. Without a clear
+    // owner, keep the key for recovery instead of assigning it to a proxy.
+    const owner = normalizeProviderId(getNonCustomProviderId(mode))
+    return !owner || owner === providerId
+  }
+  return (
+    normalizeText(profile[legacyKey]) === apiKey ||
+    hasBuiltinSlotValue(profile, providerId, apiKey) ||
+    matches(profile.apiMode) ||
+    (Array.isArray(profile.customApiModes) && profile.customApiModes.some(matches))
+  )
+}
+
+// A partial restore can mix a new address with an old proxy or mode.
+// Reject ambiguous bindings before either profile is written to storage.
+function hasAmbiguousProviderRestore(device, backup, options, id) {
+  const replacesProviders =
+    Array.isArray(backup.customApiModes) &&
+    Array.isArray(backup.customOpenAIProviders) &&
+    isPlainObject(backup.providerSecrets)
+  if (replacesProviders && Array.isArray(backup.sessions)) return false
+
+  // Even an unregistered ID can fall back to the default key at a pinned URL.
+  const pinned = (mode) =>
+    id === 'legacy-custom-default' &&
+    mode?.groupName === 'customApiModelKeys' &&
+    !!normalizeText(mode.customUrl)
+  if (
+    Array.isArray(options.sessions) &&
+    options.sessions.some((session) => pinned(session?.apiMode))
+  )
+    return true
+
+  if (replacesProviders) return false
+
+  const shadowsBuiltin = ({ customOpenAIProviders, providerSecrets }) =>
+    Array.isArray(customOpenAIProviders) &&
+    customOpenAIProviders.some(
+      (provider) =>
+        normalizeProviderId(provider?.id) === id ||
+        ((Object.hasOwn(providerSecrets ?? {}, normalizeText(provider?.id)) ||
+          Object.hasOwn(providerSecrets ?? {}, normalizeProviderId(provider?.id))) &&
+          Array.isArray(provider?.legacyProviderIds) &&
+          provider.legacyProviderIds.some((alias) => normalizeProviderId(alias) === id)),
+    )
+  if (shadowsBuiltin(device) || shadowsBuiltin(backup)) return true
+
+  const ambiguous = (mode) => {
+    if (mode?.groupName !== 'customApiModelKeys') return false
+    if (pinned(mode)) return true
+    const providerId = normalizeProviderId(mode.providerId) || 'legacy-custom-default'
+    if (providerId !== id) return false
+    const key = normalizeText(mode.apiKey)
+    return (
+      !!normalizeText(mode.customUrl) ||
+      (!!key &&
+        Object.hasOwn(device.providerSecrets ?? {}, id) &&
+        normalizeText(device.providerSecrets[id]) !== key)
+    )
+  }
+  return (
+    (!Object.hasOwn(backup, 'apiMode') && ambiguous(options.apiMode)) ||
+    (!Object.hasOwn(backup, 'customApiModes') &&
+      Array.isArray(options.customApiModes) &&
+      options.customApiModes.some(ambiguous))
+  )
+}
+
+function migrateUserConfig(
+  options,
+  retiredModes = getRetiredBingModesWithKeys(options),
+  {
+    deviceModes = [],
+    deviceOwners,
+    retainsSecrets = false,
+    replacesProviders,
+    sourceProfiles = [options],
+    backupOwnsKey,
+    displacedTargets,
+  } = {},
+) {
   const migrated = { ...options }
   let dirty = false
   const storageKeysToRemove = []
@@ -1457,6 +1549,39 @@ function migrateUserConfig(options) {
   const providerSecrets = hasProviderSecretsRecord ? { ...migrated.providerSecrets } : {}
   if (!hasProviderSecretsRecord) {
     dirty = true
+  }
+  // Separate inherited keys from values explicitly supplied by the backup
+  // before legacy fields can refill the provider map. A custom alias can
+  // share the ID, so compare the built-in's own request URLs.
+  const changedBuiltins = new Set()
+  if (deviceOwners && deviceModes.length) {
+    const [device, backup] = sourceProfiles
+    for (const mode of deviceModes) {
+      const id = normalizeProviderId(mode.providerId)
+      if (!Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, id)) continue
+      const field = LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[id]
+      const original = getStoredProviderChatUrl(device, getProviderById(device, id))
+      const restored = getStoredProviderChatUrl(options, getProviderById(options, id))
+      if (normalizeChatUrl(original) === normalizeChatUrl(restored)) continue
+
+      if (hasAmbiguousProviderRestore(device, backup, options, id)) {
+        const error = new Error('Ambiguous provider restore')
+        error.code = 'AMBIGUOUS_PROVIDER_RESTORE'
+        throw error
+      }
+
+      changedBuiltins.add(id)
+      const key = normalizeText(mode.apiKey)
+      const shared = normalizeText(device.providerSecrets?.[id]) === key
+      if (retainsSecrets && shared) {
+        delete providerSecrets[id]
+        dirty = true
+      }
+      if (!Object.hasOwn(backup, field) && (shared || normalizeText(migrated[field]) === key)) {
+        migrated[field] = ''
+        dirty = true
+      }
+    }
   }
   const providerSecretSnapshot = { ...providerSecrets }
   for (const [legacyKey, providerId] of Object.entries(LEGACY_SECRET_KEY_TO_PROVIDER_ID)) {
@@ -1544,7 +1669,13 @@ function migrateUserConfig(options) {
   if (!Array.isArray(migrated.customOpenAIProviders)) dirty = true
   const hasCanonicalProviderIdCollision = (providerId) =>
     normalizedProviderResults.filter(({ originalId }) => originalId === providerId).length > 1
-  const resolveRenamedProviderId = (providerId, providerIdRaw, customUrl) => {
+  const resolveRenamedProviderId = (
+    providerId,
+    providerIdRaw,
+    customUrl,
+    getUrl = getProviderChatCompletionsUrlForCompare,
+    normalizeUrl = normalizeEndpointUrlForCompare,
+  ) => {
     const providerIdCandidates = normalizedProviderResults.filter(
       ({ originalId }) => originalId === providerId,
     )
@@ -1556,13 +1687,10 @@ function migrateUserConfig(options) {
       if (rawIdMatches.length === 1) {
         return rawIdMatches[0].provider.id
       }
-      const normalizedCustomUrl = normalizeEndpointUrlForCompare(customUrl)
+      const normalizedCustomUrl = normalizeUrl(customUrl)
       if (normalizedCustomUrl) {
         const matchingProviderIds = providerIdCandidates
-          .filter(
-            ({ provider }) =>
-              getProviderChatCompletionsUrlForCompare(provider) === normalizedCustomUrl,
-          )
+          .filter(({ provider }) => getUrl(provider) === normalizedCustomUrl)
           .map(({ provider }) => provider.id)
         if (matchingProviderIds.length === 1) {
           return matchingProviderIds[0]
@@ -1612,6 +1740,8 @@ function migrateUserConfig(options) {
 
   const rawProviderSecretIdsToDelete = new Set()
   const builtinProviderSecretIdsToDelete = new Map()
+  const assignedSecretSources = new Map()
+  const movedBuiltinClears = new Set()
   for (const {
     oldId: oldProviderId,
     oldRawId: oldRawProviderId,
@@ -1642,8 +1772,10 @@ function migrateUserConfig(options) {
     const builtinLegacySecret = builtinLegacyKey ? normalizeText(migrated[builtinLegacyKey]) : ''
     const normalizedSecretBelongsToBuiltin =
       isPendingBuiltinProviderIdMigration &&
-      builtinLegacySecret &&
-      builtinLegacySecret === normalizeText(normalizedIdSecret)
+      normalizedSecretValue &&
+      (builtinLegacySecret === normalizedSecretValue ||
+        (retainsSecrets &&
+          deviceModes.some((mode) => deviceOwners?.get(mode)?.builtinSlot === oldProviderId)))
     if (hasDistinctRawId && hasRawIdSecret && !unchangedProviderIds.has(oldProviderId)) {
       rawProviderSecretIdsToDelete.add(oldRawProviderId)
     }
@@ -1656,8 +1788,7 @@ function migrateUserConfig(options) {
     ) {
       rawProviderSecretIdsToDelete.add(oldProviderId)
     }
-    let hasOldSecret = false
-    let oldSecret
+    let secretSource
     let usesNormalizedBuiltinSecretSlot = false
     if (
       hasDistinctRawId &&
@@ -1668,11 +1799,10 @@ function migrateUserConfig(options) {
         normalizedSecretBelongsToBuiltin ||
         rawSecretValue)
     ) {
-      hasOldSecret = true
-      oldSecret =
+      secretSource =
         !usesBuiltinSecretSlot && rawIdSecret === '' && hasNormalizedIdSecret
-          ? normalizedIdSecret
-          : rawIdSecret
+          ? oldProviderId
+          : oldRawProviderId
     } else if (
       isPendingBuiltinProviderIdMigration &&
       hasNormalizedIdSecret &&
@@ -1680,24 +1810,28 @@ function migrateUserConfig(options) {
       (!hasMultipleProviderIdRenames || !hasUniqueCanonicalRawIdOwner || !hasDistinctRawId) &&
       (normalizedSecretValue || !rawSecretValue)
     ) {
-      hasOldSecret = true
-      oldSecret = normalizedIdSecret
+      secretSource = oldProviderId
       usesNormalizedBuiltinSecretSlot = true
+      // If the proxy has its own empty raw slot, both clears count.
+      if (!normalizedSecretValue && (!hasDistinctRawId || !hasRawIdSecret)) {
+        movedBuiltinClears.add(oldProviderId)
+      }
     } else if (
       !usesBuiltinSecretSlot &&
       (!hasMultipleProviderIdRenames || !hasDistinctRawId) &&
       (hasRawIdSecret || hasNormalizedIdSecret)
     ) {
-      hasOldSecret = true
-      oldSecret =
+      secretSource =
         hasRawIdSecret && rawIdSecret !== ''
-          ? rawIdSecret
+          ? oldRawProviderId
           : hasNormalizedIdSecret
-          ? normalizedIdSecret
-          : rawIdSecret
+          ? oldProviderId
+          : oldRawProviderId
     }
+    if (secretSource) assignedSecretSources.set(newProviderId, secretSource)
+    const oldSecret = providerSecretSnapshot[secretSource]
     if (
-      hasOldSecret &&
+      secretSource &&
       (!Object.hasOwn(providerSecrets, newProviderId) ||
         providerSecrets[newProviderId] !== oldSecret)
     ) {
@@ -1780,6 +1914,12 @@ function migrateUserConfig(options) {
       builtinProviderIds.has(rawProviderId) || activeCustomProviderIds.has(rawProviderId)
     if (shouldPreferDistinctRawSecret || !Object.hasOwn(providerSecrets, normalizedProviderId)) {
       providerSecrets[normalizedProviderId] = rawSecret
+      // A previous rename may already have populated this raw slot.
+      // Track its original source through the second copy as well.
+      const source = shouldPreferDistinctRawSecret
+        ? rawProviderId
+        : assignedSecretSources.get(rawProviderId) || rawProviderId
+      assignedSecretSources.set(normalizedProviderId, source)
       dirty = true
     }
     if (!shouldPreserveRawSecretSlot) {
@@ -1788,8 +1928,50 @@ function migrateUserConfig(options) {
     }
   }
 
-  let customApiModes = Array.isArray(migrated.customApiModes)
-    ? migrated.customApiModes.map((apiMode) => canonicalizeApiMode({ ...apiMode }))
+  // Bind retired keys to the URL used for requests. Keep the legacy
+  // comparison for unrelated mode migrations.
+  const getChatUrl = (provider) => normalizeChatUrl(getStoredProviderChatUrl(options, provider))
+  const retiredBingModes = [...retiredModes, ...deviceModes].map((mode, index) => {
+    const providerId = normalizeText(mode.providerId)
+    const id = normalizeProviderId(providerId)
+    const renamed =
+      id && resolveRenamedProviderId(id, providerId, mode.customUrl, getChatUrl, normalizeChatUrl)
+    return {
+      providerId,
+      id,
+      renamed,
+      apiKey: normalizeText(mode.apiKey),
+      mode,
+      fromDevice: index >= retiredModes.length,
+    }
+  })
+  // In xai -> xai-2 -> xai-2-2, both XAI-2 and xai-2 belong to the
+  // displaced provider. Only a key or clear assigned by the first
+  // rename can stay in the intermediate slot. The lookup excludes
+  // providers that kept their original ID.
+  const displacedProviderIds = new Set()
+  // Include old aliases, even when only the row's URL can identify the
+  // provider later. The displaced slot still belongs to its prior owner.
+  const retiredIds = new Set(retiredBingModes.map(({ id }) => id))
+  for (const { id, legacyProviderIds } of customOpenAIProviders) {
+    if (!providerIdRenameLookup.has(id) || !legacyProviderIds?.some((old) => retiredIds.has(old)))
+      continue
+    displacedProviderIds.add(id)
+    if (!assignedSecretSources.has(id)) delete providerSecrets[id]
+  }
+  // Resolve raw names and builtin collisions before removing a displaced
+  // key. Otherwise a second spelling can take its place on the new URL.
+  for (const [id, value] of displacedTargets || []) {
+    if (normalizeText(providerSecrets[id]) !== value) continue
+    const legacyKey = LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[id]
+    const builtinKey = legacyKey && normalizeText(migrated[legacyKey])
+    if (builtinKey) providerSecrets[id] = builtinKey
+    else delete providerSecrets[id]
+    dirty = true
+  }
+  const canonicalModes = canonicalizeApiModeSettings(options)
+  let customApiModes = Array.isArray(canonicalModes.customApiModes)
+    ? canonicalModes.customApiModes.map((apiMode) => ({ ...apiMode }))
     : []
   if (!Array.isArray(migrated.customApiModes)) dirty = true
 
@@ -1852,12 +2034,39 @@ function migrateUserConfig(options) {
       ),
       apiKey: normalizeText(apiMode?.apiKey),
     })
-  const isProviderSecretCompatibleForCustomMode = (modeApiKey, providerSecret) => {
-    const effectiveModeKey = normalizeText(modeApiKey) || getLegacyCustomProviderSecret()
+  const matchesCustomMode = (mode, provider) => {
+    const url = normalizeEndpointUrlForCompare(mode.customUrl)
+    if (normalizeEndpointUrlForCompare(provider.chatCompletionsUrl) !== url) return false
+    const providerSecret = normalizeText(providerSecrets[provider.id])
+    const effectiveModeKey = normalizeText(mode.apiKey) || getLegacyCustomProviderSecret()
     if (effectiveModeKey) {
       return !providerSecret || providerSecret === effectiveModeKey
     }
-    return !providerSecret
+    if (!providerSecret) return true
+    // On a repeated modes-only restore, the backup itself must establish
+    // the same ID, endpoint and key. A shared URL alone is insufficient.
+    const backup = sourceProfiles[1]
+    if (
+      provider.enabled === false ||
+      !backup ||
+      !backupOwnsKey ||
+      Object.hasOwn(backup, 'customOpenAIProviders') ||
+      Object.hasOwn(backup, 'providerSecrets')
+    )
+      return false
+    const endpoint = getChatUrl(provider)
+    return (
+      retiredModes.some(
+        (row) => row.providerId === provider.id && normalizeText(row.apiKey) === providerSecret,
+      ) &&
+      normalizeChatUrl(mode.customUrl) === endpoint &&
+      backupOwnsKey(
+        provider.id,
+        endpoint,
+        providerSecret,
+        getCustomModeMigrationSignature(mode, false),
+      )
+    )
   }
   const materializeCustomProviderForMode = (targetProviderId, preferredName) => {
     customProviderCounter += 1
@@ -1906,22 +2115,37 @@ function migrateUserConfig(options) {
     dirty = true
     return providerId
   }
-  const promoteCustomModeApiKeyToProvider = (apiMode, apiModeKey) => {
-    const targetProviderId = normalizeProviderId(apiMode.providerId) || 'legacy-custom-default'
-    const targetsUnresolvedReservedBuiltin =
+  const recoveryCandidates = []
+  const promoteModeKey = (apiMode, apiModeKey, field) => {
+    const custom = apiMode.groupName === 'customApiModelKeys'
+    const targetProviderId = custom
+      ? normalizeProviderId(apiMode.providerId) || 'legacy-custom-default'
+      : getNonCustomProviderId(apiMode)
+    if (!targetProviderId) return ''
+    // A retained mode can hold the only copy of the old endpoint's key.
+    if (changedBuiltins.has(targetProviderId) && !Object.hasOwn(sourceProfiles[1], field)) {
+      if (hasBuiltinSlotValue(sourceProfiles[0], targetProviderId, '')) return targetProviderId
+      recoveryCandidates.push({
+        providerId: targetProviderId,
+        apiKey: apiModeKey,
+        sources: [targetProviderId],
+      })
+      return targetProviderId
+    }
+    if (
+      custom &&
       NEWLY_RESERVED_BUILTIN_PROVIDER_IDS.has(targetProviderId) &&
       !customOpenAIProviders.some((provider) => provider.id === targetProviderId)
-    if (targetsUnresolvedReservedBuiltin) return ''
+    )
+      return ''
 
-    const existingProviderSecret = normalizeText(providerSecrets[targetProviderId])
     if (!hasOwnProviderSecret(targetProviderId)) {
       providerSecrets[targetProviderId] = apiModeKey
       dirty = true
       return targetProviderId
     }
-    if (existingProviderSecret === apiModeKey) {
+    if (!custom || normalizeText(providerSecrets[targetProviderId]) === apiModeKey)
       return targetProviderId
-    }
     const reassignedProviderId = materializeCustomProviderForMode(
       targetProviderId,
       apiMode.customName,
@@ -1934,18 +2158,9 @@ function migrateUserConfig(options) {
     if (!apiMode || typeof apiMode !== 'object') continue
     if (apiMode.groupName !== 'customApiModelKeys') {
       const nonCustomApiModeKey = normalizeText(apiMode.apiKey)
-      if (nonCustomApiModeKey) {
-        const targetProviderId =
-          API_MODE_GROUP_TO_PROVIDER_ID[normalizeText(apiMode.groupName)] ||
-          normalizeText(apiMode.providerId)
-        if (targetProviderId) {
-          if (!hasOwnProviderSecret(targetProviderId)) {
-            providerSecrets[targetProviderId] = nonCustomApiModeKey
-            dirty = true
-          }
-          apiMode.apiKey = ''
-          customApiModesDirty = true
-        }
+      if (nonCustomApiModeKey && promoteModeKey(apiMode, nonCustomApiModeKey, 'customApiModes')) {
+        apiMode.apiKey = ''
+        customApiModesDirty = true
       }
       if (normalizeText(apiMode.providerId)) {
         apiMode.providerId = ''
@@ -1976,15 +2191,8 @@ function migrateUserConfig(options) {
 
     if (!normalizeText(apiMode.providerId)) {
       const customUrl = normalizeText(apiMode.customUrl)
-      const normalizedCustomUrl = normalizeEndpointUrlForCompare(customUrl)
       if (customUrl) {
-        const apiModeKeyForMatch = normalizeText(apiMode.apiKey)
-        let provider = customOpenAIProviders.find((item) => {
-          if (normalizeEndpointUrlForCompare(item.chatCompletionsUrl) !== normalizedCustomUrl)
-            return false
-          const existingSecret = normalizeText(providerSecrets[item.id])
-          return isProviderSecretCompatibleForCustomMode(apiModeKeyForMatch, existingSecret)
-        })
+        let provider = customOpenAIProviders.find((item) => matchesCustomMode(apiMode, item))
         if (!provider) {
           customProviderCounter += 1
           const preferredId =
@@ -2018,7 +2226,7 @@ function migrateUserConfig(options) {
 
     const apiModeKey = normalizeText(apiMode.apiKey)
     if (apiModeKey) {
-      const promotedProviderId = promoteCustomModeApiKeyToProvider(apiMode, apiModeKey)
+      const promotedProviderId = promoteModeKey(apiMode, apiModeKey, 'customApiModes')
       if (promotedProviderId) {
         if (normalizeText(apiMode.providerId) !== promotedProviderId) {
           const previousProviderId = apiMode.providerId
@@ -2062,8 +2270,8 @@ function migrateUserConfig(options) {
   }
   backfillPendingLegacyCustomUrlProviderSecrets()
 
-  if (migrated.apiMode && typeof migrated.apiMode === 'object') {
-    const selectedApiMode = canonicalizeApiMode({ ...migrated.apiMode })
+  if (canonicalModes.apiMode && typeof canonicalModes.apiMode === 'object') {
+    const selectedApiMode = { ...canonicalModes.apiMode }
     let selectedApiModeDirty = JSON.stringify(selectedApiMode) !== JSON.stringify(migrated.apiMode)
     const selectedIsCustom = selectedApiMode.groupName === 'customApiModelKeys'
     let selectedProviderIdAssignedFromLegacyCustomUrl = false
@@ -2127,15 +2335,10 @@ function migrateUserConfig(options) {
 
     if (selectedIsCustom && !normalizeText(selectedApiMode.providerId)) {
       const customUrl = normalizeText(selectedApiMode.customUrl)
-      const normalizedCustomUrl = normalizeEndpointUrlForCompare(customUrl)
       if (customUrl) {
-        const selectedApiModeKeyForMatch = normalizeText(selectedApiMode.apiKey)
-        let provider = customOpenAIProviders.find((item) => {
-          if (normalizeEndpointUrlForCompare(item.chatCompletionsUrl) !== normalizedCustomUrl)
-            return false
-          const existingSecret = normalizeText(providerSecrets[item.id])
-          return isProviderSecretCompatibleForCustomMode(selectedApiModeKeyForMatch, existingSecret)
-        })
+        let provider = customOpenAIProviders.find((item) =>
+          matchesCustomMode(selectedApiMode, item),
+        )
         if (!provider) {
           customProviderCounter += 1
           const preferredId =
@@ -2174,8 +2377,7 @@ function migrateUserConfig(options) {
     const selectedApiModeKey = normalizeText(selectedApiMode.apiKey)
     const selectedTargetProviderId = selectedIsCustom
       ? normalizeText(selectedApiMode.providerId) || 'legacy-custom-default'
-      : API_MODE_GROUP_TO_PROVIDER_ID[normalizeText(selectedApiMode.groupName)] ||
-        normalizeText(selectedApiMode.providerId)
+      : getNonCustomProviderId(selectedApiMode)
     if (
       selectedIsCustom &&
       selectedProviderIdAssignedFromLegacyCustomUrl &&
@@ -2194,10 +2396,7 @@ function migrateUserConfig(options) {
         addLegacyProviderId(selectedApiMode, previousSelectedProviderId)
         selectedApiModeDirty = true
       }
-      const targetProviderId = selectedIsCustom
-        ? promoteCustomModeApiKeyToProvider(selectedApiMode, selectedApiModeKey)
-        : API_MODE_GROUP_TO_PROVIDER_ID[normalizeText(selectedApiMode.groupName)] ||
-          normalizeText(selectedApiMode.providerId)
+      const targetProviderId = promoteModeKey(selectedApiMode, selectedApiModeKey, 'apiMode')
       if (targetProviderId && normalizeText(selectedApiMode.providerId) !== targetProviderId) {
         const previousSelectedProviderId = selectedApiMode.providerId
         selectedApiMode.providerId = targetProviderId
@@ -2205,10 +2404,6 @@ function migrateUserConfig(options) {
           addLegacyProviderId(selectedApiMode, previousSelectedProviderId)
         }
         selectedApiModeDirty = true
-      }
-      if (targetProviderId && !selectedIsCustom && !hasOwnProviderSecret(targetProviderId)) {
-        providerSecrets[targetProviderId] = selectedApiModeKey
-        dirty = true
       }
       if (targetProviderId) {
         selectedApiMode.apiKey = ''
@@ -2222,10 +2417,342 @@ function migrateUserConfig(options) {
       selectedApiModeDirty = true
     }
 
+    if (
+      selectedIsCustom &&
+      !migratedCustomModeProviderIdsByCanonicalSignature.has(
+        originalSelectedCanonicalCustomModeSignature,
+      )
+    )
+      migratedCustomModeProviderIdsByCanonicalSignature.set(
+        originalSelectedCanonicalCustomModeSignature,
+        selectedApiMode.providerId,
+      )
     if (selectedApiModeDirty) {
       migrated.apiMode = selectedApiMode
       dirty = true
     }
+  }
+
+  // Resolve each old row before merging. Two providers may have shared an
+  // ID that now belongs to a builtin. Never guess which one owns a key.
+  const hasLiveKey = ({ sources, apiKey }) =>
+    sources.some((raw) => normalizeText(providerSecrets[raw]) === apiKey)
+  const bingModeOwners = new Map()
+  // A raw device slot can have the same ID as a builtin but belong to
+  // a proxy. Compare the provider that actually received it in each pass.
+  const boundSlots = new Map()
+  if (deviceModes.length) {
+    const rawIds = new Map(
+      normalizedProviderResults.map(({ provider, originalRawId }) => [provider.id, originalRawId]),
+    )
+    for (const provider of customOpenAIProviders) {
+      const slot = assignedSecretSources.get(provider.id) || provider.id
+      const value = normalizeText(providerSecretSnapshot[slot])
+      if (!value || normalizeText(providerSecrets[provider.id]) !== value) continue
+      // Duplicate providers can share the same source in a legacy profile.
+      if (!boundSlots.has(slot)) boundSlots.set(slot, new Map())
+      boundSlots.get(slot).set(provider.id, {
+        // A provider created from a mode has only its assigned ID.
+        rawId: rawIds.get(provider.id) ?? provider.id,
+        url: getChatUrl(provider),
+      })
+    }
+  }
+  for (const row of retiredBingModes) {
+    const { providerId, apiKey, id, mode, fromDevice } = row
+    // Without an ID there is no live slot to check, even if a URL matches.
+    if (!providerId) {
+      recoveryCandidates.push({ providerId, apiKey, sources: [] })
+      continue
+    }
+    // Partial restores can leave a value or an explicit clear under an
+    // older spelling, even after a provider rename. When two providers
+    // share an ID, a different spelling may belong to the other one.
+    const collision = hasCanonicalProviderIdCollision(id)
+    const url = normalizeChatUrl(mode.customUrl)
+    // A reserved ID can also be a proxy's old name. Its clear does
+    // not belong to a key explicitly tied to the builtin endpoint.
+    const builtin = builtinProviderIds.has(id)
+    const backup = !fromDevice && sourceProfiles[1]
+    const current =
+      builtin || (fromDevice && !collision && !row.renamed) ? getProviderById(options, id) : null
+    const builtinMatch = builtin && id === providerId && url && getChatUrl(current) === url
+    const renamed = builtinMatch ? undefined : row.renamed
+    const registered = !collision && !renamed ? current : null
+    const aliases = renamed
+      ? []
+      : customOpenAIProviders.filter((provider) => provider.legacyProviderIds?.includes(id))
+    // A disabled or shared alias cannot restore a connection. Its URL
+    // can still identify the owner of a saved key or an explicit clear.
+    const matches =
+      url && !collision ? aliases.filter((provider) => getChatUrl(provider) === url) : []
+    // A different provider can still use the old ID. A URL identifies
+    // an alias only when the direct provider does not match it as well.
+    const direct = customOpenAIProviders.find((provider) => provider.id === id) || registered
+    const directMatch = direct && url && getChatUrl(direct) === url
+    const ownerId = renamed || (matches.length === 1 && !directMatch ? matches[0].id : undefined)
+    const owner = normalizedProviderResults.find(({ provider }) => provider.id === ownerId)
+    const slots = Object.keys(providerSecretSnapshot).filter((raw) => {
+      // A legacy ID can point to a provider renamed again on this import.
+      // Its exact pre-rename slot still belongs to it, including a clear.
+      if (raw && raw === owner?.originalRawId) return true
+      if (!id) return raw === providerId
+      const canonical = normalizeProviderId(raw)
+      if (canonical !== id && canonical !== ownerId && canonical !== owner?.originalId) return false
+      const otherOwner = normalizedProviderResults.some(
+        ({ originalRawId }) => originalRawId === raw,
+      )
+      if (builtinMatch && otherOwner && raw !== providerId) return false
+      if (canonical !== id) {
+        if (otherOwner) return false
+        if (canonical === ownerId) return !displacedProviderIds.has(ownerId)
+        // A prior alias can point to a provider renamed again here.
+        // Its normalized slot follows it only if the rename used it.
+        if (assignedSecretSources.get(ownerId) === raw) return true
+        // An unclaimed spelling of a shared ID is ambiguous both before
+        // and after a rename, regardless of which provider kept the ID.
+        return hasCanonicalProviderIdCollision(canonical)
+      }
+      // A direct provider owns its own slot, but a retired mode can
+      // still have an exact clear under a separate, unclaimed spelling.
+      if (!renamed && direct && ownerId) return raw === providerId && raw !== id && !otherOwner
+      if (!collision) return true
+      // An ambiguous row can only claim its own spelling. Otherwise
+      // a clear shared by other providers could discard its only key.
+      if (!renamed) return raw === providerId
+      if (otherOwner) return false
+      if (raw === id && unchangedProviderIds.has(id)) return renamed === id
+      return true
+    })
+    const target = ownerId || id
+    const provider = owner?.provider || direct
+    const endpoint = getChatUrl(provider)
+    const matchesUrl = url && url === endpoint
+    const conflictingUrl =
+      url &&
+      !matchesUrl &&
+      (endpoint || (aliases.length && !matches.length && aliases.every(getChatUrl)))
+    const deviceOwner = deviceOwners?.get(mode)
+    const deviceClear = deviceOwner?.cleared.length
+    // When importing a new registry without a key map, a device clear
+    // inferred from spelling alone can belong to a different endpoint.
+    if (deviceClear) {
+      const source = normalizedProviderResults.find(({ provider }) => provider.id === target)
+      if (
+        fromDevice ||
+        !matchesUrl ||
+        deviceOwner.matchesUrl ||
+        deviceOwner.cleared.includes(providerId) ||
+        deviceOwner.cleared.includes(source?.originalRawId)
+      )
+        continue
+    }
+    // After a previous rename, the direct ID belongs to the builtin.
+    const legacyAlias = renamed && providerId === id && !legacyCustomProviderIds.has(id)
+    const hasBuiltinKey = (source) => mayBeBuiltinProviderKey(source, id, apiKey)
+    const cleared = slots.filter((raw) => {
+      if (normalizeText(providerSecretSnapshot[raw])) return false
+      if (raw === providerId) {
+        // The imported and device key maps are never merged. Only the
+        // other profile or the builtin URL can distinguish a builtin
+        // key from a stale inline key next to the proxy's own clear.
+        if (movedBuiltinClears.has(raw)) {
+          const other = sourceProfiles.find(
+            (source) => source.providerSecrets !== options.providerSecrets,
+          )
+          return !builtinMatch && !(other && hasBuiltinKey(other))
+        }
+        return !legacyAlias || !matchesUrl
+      }
+      // Spelling alone cannot extend a clear to another endpoint.
+      if (conflictingUrl)
+        return providerId === owner?.originalRawId && assignedSecretSources.get(ownerId) === raw
+      // A proxy can be cleared under its original, normalized or new ID.
+      // None of those clears applies to an independent builtin key.
+      if (
+        owner &&
+        (raw === owner.originalRawId ||
+          raw === ownerId ||
+          assignedSecretSources.get(ownerId) === raw)
+      ) {
+        if (!builtin || providerId !== id) return true
+        if (Object.hasOwn(providerSecretSnapshot, id) && !normalizeText(providerSecretSnapshot[id]))
+          return true
+        if (
+          raw === owner.originalRawId &&
+          owner.originalId === id &&
+          !matchesUrl &&
+          hasOwnProviderSecret(id)
+        )
+          return false
+        return !sourceProfiles.some(hasBuiltinKey)
+      }
+      if (
+        raw === id &&
+        builtin &&
+        ((matchesUrl && (owner || matches.length)) || providerId === owner?.originalRawId)
+      )
+        return false
+      // A third spelling shared by multiple providers cannot identify
+      // which one was cleared. Keep the old key for recovery only.
+      return !hasCanonicalProviderIdCollision(normalizeProviderId(raw))
+    })
+    // A partial backup can omit a provider or a builtin URL override.
+    // An ID alone cannot authorize a key at a device-only endpoint.
+    const unverifiedEndpoint =
+      backup &&
+      !url &&
+      endpoint &&
+      (builtin
+        ? normalizeChatUrl(getStoredProviderChatUrl(backup, getProviderById(backup, id))) !==
+          endpoint
+        : (!Object.hasOwn(backup, 'customOpenAIProviders') || !activeCustomProviderIds.has(id)) &&
+          !backupOwnsKey(id, endpoint, apiKey))
+    // A later provider-only restore can reuse a renamed ID at another
+    // URL. Keep a retired key live only under its original exact ID.
+    const recoveryOnly =
+      !provider ||
+      deviceClear ||
+      unverifiedEndpoint ||
+      target !== providerId ||
+      hasOwnProviderSecret(target) ||
+      slots.length ||
+      (aliases.length > 0 && (!directMatch || matches.length > 0)) ||
+      (provider && url && !matchesUrl) ||
+      (collision && (!renamed || !matchesUrl))
+    // A registry-only import can retain a device key if the same unique
+    // provider still serves the same endpoint. The retired row's own URL
+    // cannot establish that the provider was registered on the device.
+    // A legacy mode can create a provider during migration. Its raw
+    // registry has no entry for the newly assigned ID.
+    const generated = direct && !activeCustomProviderIds.has(id) && !builtin
+    const registeredUrl = (generated || registered?.id === providerId) && !ownerId ? endpoint : ''
+    if (fromDevice && !deviceOwners) {
+      // Both passes use the same row objects, even if several pending
+      // rows share an ID. Remember the device endpoint before the restore.
+      // A reserved ID can identify several live proxies before migration.
+      // Even an ambiguous row must not release their keys to a new URL.
+      const bindings = [...boundSlots.keys()].filter(
+        (raw) =>
+          boundSlots.get(raw).has(target) ||
+          raw === providerId ||
+          raw === id ||
+          (collision && normalizeProviderId(raw) === id),
+      )
+      const boundValues = bindings.map((raw) => normalizeText(providerSecretSnapshot[raw]))
+      // A duplicate can overwrite the normalized slot with an identical
+      // value from a different spelling, even for an ambiguous row.
+      const destinations = new Set(bindings.flatMap((raw) => [...boundSlots.get(raw).keys()]))
+      // A key can already use its assigned ID even when the registry
+      // still names the original provider. Check both and its old aliases.
+      const boundIds = new Set([id, ...bindings.map(normalizeProviderId), ...destinations])
+      for (const provider of customOpenAIProviders) {
+        if (!destinations.has(provider.id)) continue
+        for (const legacyId of provider.legacyProviderIds || []) boundIds.add(legacyId)
+      }
+      bingModeOwners.set(mode, {
+        bindings,
+        // A later registry can start using another spelling of this
+        // provider's ID. Check it only when it supplies the same key.
+        aliases: bindings.length
+          ? Object.keys(providerSecretSnapshot).filter((raw) => {
+              if (raw === id || boundSlots.has(raw) || !boundIds.has(normalizeProviderId(raw)))
+                return false
+              const value = normalizeText(providerSecretSnapshot[raw])
+              return value === apiKey || boundValues.includes(value)
+            })
+          : [],
+        // A separate normalized builtin key stays on the builtin even if
+        // the backup changes the spelling of the proxy's original ID.
+        builtinSlot:
+          bindings.some((raw) => raw !== id) &&
+          builtin &&
+          hasOwnProviderSecret(id) &&
+          normalizeText(providerSecrets[id]) === normalizeText(providerSecretSnapshot[id])
+            ? id
+            : undefined,
+        // A superseded spelling can copy either the retired key or the
+        // live one. It does not establish a second owner for that key.
+        superseded: [...new Set([...slots, ...destinations])].filter((raw) => {
+          const value = normalizeText(providerSecretSnapshot[raw])
+          return (
+            value &&
+            !boundSlots.has(raw) &&
+            (value === apiKey || boundValues.includes(value)) &&
+            (destinations.has(raw) || normalizeText(providerSecrets[raw]) !== value)
+          )
+        }),
+        generated,
+        cleared,
+        matchesUrl,
+        endpoint: endpoint || url,
+        builtinOnly: builtin && !!registered && !aliases.length,
+        registeredUrl: recoveryOnly ? '' : registeredUrl,
+      })
+      continue
+    }
+    // A clear imported for a different endpoint cannot erase a displaced
+    // device key. It still prevents using the key for the new endpoint.
+    const changedEndpoint =
+      fromDevice &&
+      !matchesUrl &&
+      deviceOwner?.endpoint &&
+      endpoint &&
+      deviceOwner.endpoint !== endpoint
+    // Honor a retained clear on a newly renamed ID when the builtin
+    // was its only owner. A previous alias can have a separate key.
+    if (
+      retainsSecrets &&
+      deviceOwner?.builtinOnly &&
+      owner?.originalRawId === id &&
+      cleared.includes(id)
+    )
+      continue
+    if (!retainsSecrets && cleared.length && !changedEndpoint) continue
+    // Only a surviving slot proves that the key is still available.
+    // Normalization can remove a raw slot and the legacy fields below
+    // will be updated from the live keys.
+    const sources = [target, ...slots]
+    if (builtin) sources.push(id)
+    const candidate = { providerId, apiKey, sources }
+    if (hasLiveKey(candidate)) continue
+    const sameProvider =
+      retainsSecrets &&
+      ((!replacesProviders && !generated && !deviceOwner?.generated) ||
+        (registeredUrl && registeredUrl === deviceOwner?.registeredUrl))
+    if (recoveryOnly || (fromDevice && !sameProvider)) {
+      recoveryCandidates.push(candidate)
+    } else {
+      providerSecrets[target] = apiKey
+      dirty = true
+    }
+  }
+
+  // After resolving replacements, keep an explicit clear. A missing slot
+  // would let a resumed conversation supply its own key at the new URL.
+  for (const id of changedBuiltins) {
+    if (!hasOwnProviderSecret(id)) {
+      providerSecrets[id] = ''
+      dirty = true
+    }
+  }
+
+  // A later row can confirm a key under another spelling or a former ID.
+  // Check the same slots in the final map, leaving saved recovery data alone.
+  const unresolvedBingProviderSecrets = recoveryCandidates
+    .filter((candidate) => !hasLiveKey(candidate))
+    .map(({ providerId, apiKey }) => ({ providerId, apiKey }))
+
+  // A distinct value under the normalized spelling can be displaced
+  // when the raw spelling supplied the provider's live key.
+  for (const providerId of displacedProviderIds) {
+    const apiKey = normalizeText(providerSecretSnapshot[providerId])
+    if (!apiKey || apiKey === normalizeText(providerSecrets[providerId])) continue
+    const moved = providerIdRenames.some(
+      ({ oldId, newId }) =>
+        oldId === providerId && normalizeText(providerSecrets[newId]) === apiKey,
+    )
+    if (!moved) unresolvedBingProviderSecrets.push({ providerId, apiKey })
   }
 
   const currentDefaultIds = canonicalizeModelKeyArray([...defaultApiModeIds])
@@ -2287,6 +2814,17 @@ function migrateUserConfig(options) {
         },
         false,
       )
+      // An active ID can create a Web row even without a stored Bing row.
+      // Keep the selection's draft on that row without touching other drafts.
+      if (
+        hasActiveBingModel(options.activeApiModes) &&
+        isWebFallbackPreset(migrated.apiMode) &&
+        !configuredCustomApiModes.some((mode) => isWebFallbackPreset(mode) && mode.active)
+      ) {
+        const index = customApiModes.findIndex((mode) => isWebFallbackPreset(mode) && mode.active)
+        if (index !== -1)
+          customApiModes[index] = withWebPresetIdentity(customApiModes[index], migrated.apiMode)
+      }
       migrated.activeApiModes = []
       dirty = true
     }
@@ -2349,7 +2887,48 @@ function migrateUserConfig(options) {
     }
   }
 
-  return { migrated, dirty, storageKeysToRemove }
+  return {
+    migrated,
+    dirty,
+    storageKeysToRemove,
+    unresolvedBingProviderSecrets,
+    bingModeOwners,
+    migratedCustomModeProviderIdsByCanonicalSignature,
+    boundSlots,
+  }
+}
+
+export function readConfigForMigration(storageArea) {
+  return storageArea.get([
+    ...Object.keys(defaultConfig),
+    'claudeApiKey',
+    'customClaudeApiUrl',
+    'unresolvedBingProviderSecrets',
+  ])
+}
+
+// Upgrades, restores and popup edits share modes and provider keys. Session
+// operations can enter this queue, so never wait for a session operation here.
+let configQueue = Promise.resolve()
+export function runConfigMigration(operation, { writesToken = false } = {}) {
+  // A restore that writes both must reserve both queues before any reads.
+  // Ordinary config reads remain independent of ChatGPT token writes.
+  const previous = configQueue
+  const run = () => previous.then(() => operation())
+  const result = writesToken ? queueTokenWrite(run) : run()
+  configQueue = result.catch(() => {})
+  return result
+}
+
+// Give queued writers a fresh read that does not reenter this queue.
+export function withConfigUpdate(operation) {
+  const read = () => migrateStoredConfig({ forUpdate: true })
+  return (...args) => runConfigMigration(() => operation(read, ...args))
+}
+
+let isBackgroundPage = false
+export function registerBackgroundConfigMigration() {
+  isBackgroundPage = true
 }
 
 /**
@@ -2357,12 +2936,33 @@ function migrateUserConfig(options) {
  * @returns {Promise<UserConfig>}
  */
 export async function getUserConfig() {
-  // Also fetch old keys for migration
-  const options = await Browser.storage.local.get([
-    ...Object.keys(defaultConfig),
-    'claudeApiKey',
-    'customClaudeApiUrl',
-  ])
+  if (isBackgroundPage || typeof window === 'undefined') {
+    return runConfigMigration(migrateStoredConfig)
+  }
+
+  // Pages and content scripts can read locally. Only the background may
+  // write a migration, using its own fresh snapshot, never a page's copy.
+  const saved = await readConfigForMigration(Browser.storage.local)
+  const { migrated, payload, storageKeysToRemove } = prepareConfigMigration(saved)
+  if (
+    saved.claudeApiKey !== undefined ||
+    saved.customClaudeApiUrl !== undefined ||
+    Object.keys(payload).length ||
+    storageKeysToRemove.length
+  ) {
+    try {
+      await Browser.runtime.sendMessage({ type: 'MIGRATE_USER_CONFIG' })
+      const current = await readConfigForMigration(Browser.storage.local)
+      return defaults(prepareConfigMigration(current).migrated, defaultConfig)
+    } catch {
+      // Use the in-memory migration and retry on a later read.
+    }
+  }
+  return defaults(migrated, defaultConfig)
+}
+
+async function migrateStoredConfig({ forUpdate = false } = {}) {
+  const options = await readConfigForMigration(Browser.storage.local)
 
   // Migrate legacy Claude-named keys to Anthropic-named keys.
   // If both old/new keys coexist (for example after a partial migration),
@@ -2394,7 +2994,164 @@ export async function getUserConfig() {
     }
   }
 
-  const { migrated, dirty, storageKeysToRemove } = migrateUserConfig(options)
+  const { migrated, payload, storageKeysToRemove } = prepareConfigMigration(options)
+  let payloadPersisted = true
+  if (Object.keys(payload).length > 0) {
+    try {
+      await Browser.storage.local.set(payload)
+    } catch (error) {
+      // Reads can use the in-memory result. A popup edit derived from it
+      // could replace the last copy of a key on any of the original rows.
+      if (forUpdate) throw error
+      payloadPersisted = false
+    }
+  }
+  if (payloadPersisted && storageKeysToRemove.length > 0) {
+    try {
+      await Browser.storage.local.remove(storageKeysToRemove)
+    } catch {
+      // Invalid live-default sentinels remain non-authoritative and are retried on the next read.
+    }
+  }
+  return defaults(migrated, defaultConfig)
+}
+
+// A duplicate or reserved ID can gain a different numeric suffix after
+// a restore. Only an existing live key has a prior owner to compare.
+function hasSameProviderBinding(previous, id, next) {
+  if (!previous || !next) return false
+  if (previous.get(id)?.url === next.url) return true
+  return (
+    next.rawId &&
+    next.url &&
+    [...previous.values()].some(({ rawId, url }) => rawId === next.rawId && url === next.url)
+  )
+}
+
+// An import can include the same migration in its own storage write.
+export function prepareConfigMigration(
+  { unresolvedBingProviderSecrets: savedBingSecrets, ...options },
+  { retiredModes, replacedProfile, replacesSecrets, replacesProviders, sourceProfiles } = {},
+) {
+  if (options.anthropicApiKey === undefined && options.claudeApiKey !== undefined)
+    options.anthropicApiKey = options.claudeApiKey
+  if (options.customAnthropicApiUrl === undefined && options.customClaudeApiUrl !== undefined)
+    options.customAnthropicApiUrl = options.customClaudeApiUrl
+  // A restored provider ID can point to a different endpoint. Check the
+  // device's clears first, then apply the backup's clears without making
+  // a key from the replaced profile available to the restored provider.
+  const deviceModes = replacedProfile ? getRetiredBingModesWithKeys(replacedProfile) : []
+  const retainsSecrets = !!replacedProfile && !replacesSecrets
+  // A retained map belongs to the original registry. Interpret its clears
+  // there, even for incoming rows. Only the final map proves a key survived.
+  const modesWithDeviceSecrets = retainsSecrets ? [...deviceModes, ...retiredModes] : deviceModes
+  const device = modesWithDeviceSecrets.length
+    ? migrateUserConfig(replacedProfile, [], {
+        deviceModes: modesWithDeviceSecrets,
+        sourceProfiles,
+      })
+    : undefined
+  let backupConfig
+  const context = {
+    deviceModes,
+    deviceOwners: device?.bingModeOwners,
+    retainsSecrets,
+    replacesProviders,
+    sourceProfiles,
+    // A custom mode can create a provider without a registry. Check what
+    // the backup alone would use, before device settings can shift IDs.
+    backupOwnsKey(id, endpoint, apiKey, signature) {
+      backupConfig ??= migrateUserConfig(sourceProfiles[1])
+      // The canonical map leaves conflicting assignments empty. The exact
+      // selection map would silently choose the last duplicate instead.
+      if (
+        signature &&
+        backupConfig.migratedCustomModeProviderIdsByCanonicalSignature.get(signature) !== id
+      )
+        return false
+      const config = backupConfig.migrated
+      const provider = config.customOpenAIProviders.find((item) => item.id === id)
+      return (
+        !!provider &&
+        normalizeText(config.providerSecrets[id]) === apiKey &&
+        normalizeChatUrl(getStoredProviderChatUrl(config, provider)) === endpoint
+      )
+    },
+  }
+  let result = migrateUserConfig(options, retiredModes, context)
+  if (retainsSecrets && deviceModes.length) {
+    const deviceSlots = new Map()
+    const displacedTargets = new Map()
+    // A normalized slot can also be another provider's original name.
+    // Index all confirmed owners, including those using another spelling.
+    const ownersByValue = new Map()
+    for (const [raw, owners] of device.boundSlots) {
+      const value = normalizeText(options.providerSecrets[raw])
+      if (!ownersByValue.has(value)) ownersByValue.set(value, new Map())
+      for (const [id, owner] of owners) ownersByValue.get(value).set(id, owner)
+    }
+    // After a collision the normalized ID may receive a key from a
+    // different spelling. Compare the provider that actually got it.
+    const destinations = new Map()
+    for (const owners of result.boundSlots.values()) {
+      for (const [id, owner] of owners) destinations.set(id, owner)
+    }
+    for (const mode of deviceModes) {
+      if (!normalizeText(mode.providerId)) continue
+      const { bindings, superseded, aliases } = device.bingModeOwners.get(mode)
+      // The same destination can receive a different key after a
+      // collision. Check all original live keys against the final map.
+      for (const raw of bindings) {
+        if (!deviceSlots.has(raw)) deviceSlots.set(raw, new Set([raw]))
+        deviceSlots.get(raw).add(normalizeText(mode.providerId))
+      }
+      // Adding a duplicate can change which spelling supplies a key.
+      // Check each destination independently. One unchanged provider
+      // cannot authorize a new address for another copy of the key.
+      const activated = aliases.filter(
+        (raw) => result.boundSlots.has(raw) && !superseded.includes(raw),
+      )
+      for (const raw of [...bindings, ...superseded, ...activated]) {
+        const value = normalizeText(options.providerSecrets[raw])
+        const previous = ownersByValue.get(value)
+        const next = result.boundSlots.get(raw)
+        for (const id of next?.keys() || [raw]) {
+          if (hasSameProviderBinding(previous, id, destinations.get(id))) continue
+          // A separately stored alias can still serve the same address
+          // under a new ID. Preserve that explicit choice.
+          if (
+            activated.includes(raw) &&
+            previous &&
+            [...previous.values()].some(({ url }) => url && url === destinations.get(id)?.url)
+          )
+            continue
+          if (normalizeText(result.migrated.providerSecrets[id]) === value)
+            displacedTargets.set(id, value)
+        }
+      }
+    }
+    // Reapply the original inline keys without a displaced proxy key
+    // occupying their builtin ID. No intermediate profile is written.
+    if (displacedTargets.size)
+      result = migrateUserConfig(options, retiredModes, { ...context, displacedTargets })
+    if (deviceSlots.size) {
+      const kept = new Set(Object.values(result.migrated.providerSecrets).map(normalizeText))
+      for (const [providerId, names] of deviceSlots) {
+        const apiKey = normalizeText(options.providerSecrets[providerId])
+        // A cleared inline field does not cancel a separate live key.
+        // Check the actual final copies before retiring its old slot.
+        if (
+          kept.has(apiKey) ||
+          result.unresolvedBingProviderSecrets.some(
+            (entry) => entry.apiKey === apiKey && names.has(entry.providerId),
+          )
+        )
+          continue
+        result.unresolvedBingProviderSecrets.push({ providerId, apiKey })
+      }
+    }
+  }
+  const { migrated, dirty, storageKeysToRemove, unresolvedBingProviderSecrets } = result
   const hasStoredPreferredLanguage = Object.hasOwn(options, 'preferredLanguage')
   const hasStoredUserLanguage = Object.hasOwn(options, 'userLanguage')
   const userLanguage = getNavigatorLanguage()
@@ -2405,8 +3162,8 @@ export async function getUserConfig() {
   migrated.preferredLanguage = preferredLanguage
   migrated.userLanguage = userLanguage
 
-  if (dirty || languageConfigDirty) {
-    const payload = {}
+  const payload = {}
+  if (dirty || languageConfigDirty || unresolvedBingProviderSecrets.length) {
     if (hasStoredPreferredLanguage && options.preferredLanguage !== migrated.preferredLanguage) {
       payload.preferredLanguage = migrated.preferredLanguage
     }
@@ -2441,6 +3198,14 @@ export async function getUserConfig() {
     if (!areStringRecordValuesEqual(options.providerSecrets, migrated.providerSecrets)) {
       payload.providerSecrets = migrated.providerSecrets
     }
+    // Preserve unassigned keys in the same write that replaces their rows.
+    // They can be recovered from a backup but never enter the live config.
+    if (unresolvedBingProviderSecrets.length) {
+      payload.unresolvedBingProviderSecrets = mergeUnresolvedBingProviderSecrets(
+        savedBingSecrets,
+        unresolvedBingProviderSecrets,
+      )
+    }
     if (options.configSchemaVersion !== migrated.configSchemaVersion) {
       payload.configSchemaVersion = migrated.configSchemaVersion
     }
@@ -2467,22 +3232,8 @@ export async function getUserConfig() {
         }
       }
     }
-    let payloadPersisted = true
-    if (Object.keys(payload).length > 0) {
-      payloadPersisted = await Browser.storage.local
-        .set(payload)
-        .then(() => true)
-        .catch(() => false)
-    }
-    if (payloadPersisted && storageKeysToRemove.length > 0) {
-      try {
-        await Browser.storage.local.remove(storageKeysToRemove)
-      } catch {
-        // Invalid live-default sentinels remain non-authoritative and are retried on the next read.
-      }
-    }
   }
-  return defaults(migrated, defaultConfig)
+  return { migrated, payload, storageKeysToRemove }
 }
 
 /**

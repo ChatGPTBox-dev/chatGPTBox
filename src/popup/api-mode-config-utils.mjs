@@ -1,5 +1,9 @@
 import { defaultApiModeIds } from '../config/index.mjs'
-import { canonicalizeModelKeyArray } from '../config/model-key-migrations.mjs'
+import {
+  canonicalizeModelKeyArray,
+  isWebFallbackPreset,
+  withWebPresetIdentity,
+} from '../config/model-key-migrations.mjs'
 import {
   getApiModesFromConfig,
   getUniquelySelectedApiModeIndex,
@@ -27,10 +31,28 @@ export function buildApiModeListConfigUpdate(config, nextApiModes, { selectionPa
     ...implicitDefaultIds,
   ])
 
+  const customApiModes = Array.isArray(nextApiModes) ? nextApiModes : []
+  // A migrated Web selection can predate its first enabled row. Bind
+  // that row when it appears so subsequent edits recognize it too.
+  if (
+    !('apiMode' in selectionPatch) &&
+    isWebFallbackPreset(config?.apiMode) &&
+    !getApiModesFromConfig(config, true).some(isWebFallbackPreset)
+  ) {
+    const enabled = customApiModes.filter(
+      (mode) => isWebFallbackPreset(mode) && mode.active !== false,
+    )
+    if (enabled.length === 1) {
+      selectionPatch = {
+        ...selectionPatch,
+        apiMode: withWebPresetIdentity(config.apiMode, enabled[0]),
+      }
+    }
+  }
   return {
     ...selectionPatch,
     activeApiModes: [],
-    customApiModes: Array.isArray(nextApiModes) ? nextApiModes : [],
+    customApiModes,
     knownApiModeDefaultIds,
   }
 }
@@ -198,5 +220,13 @@ export function applyApiModeListEdit(config, edit) {
   } else {
     throw new Error('Invalid API mode edit')
   }
+  // Same-name Web presets may share a URL. Only an edit of the
+  // uniquely selected row can change the current service.
+  if (
+    'apiMode' in selectionPatch &&
+    isWebFallbackPreset(config.apiMode) &&
+    getUniquelySelectedApiModeIndex(rows, config) !== index
+  )
+    selectionPatch = {}
   return buildApiModeListConfigUpdate(config, nextRows, { selectionPatch })
 }

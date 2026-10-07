@@ -497,6 +497,14 @@ export function getProviderSecret(config, providerId, session) {
       if (!hasAnyModeSpecificKey && (configuredSecret || hasConfiguredSecretEntry)) {
         return configuredSecret
       }
+    } else if (
+      hasConfiguredSecretEntry &&
+      Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, configuredProviderId) &&
+      !toStringOrEmpty(session.apiMode.customUrl).trim()
+    ) {
+      // A restore can replace a built-in endpoint and remove its preset.
+      // Honor its replacement key or explicit clear before a stale session key.
+      return configuredSecret
     }
     if (apiModeApiKey) return apiModeApiKey
     return configuredSecret
@@ -730,6 +738,13 @@ function resolveUrlFromProvider(
   }
 
   return ''
+}
+
+// Migration starts with stored custom providers and registry builtins.
+// Only the former still need their base URL normalized.
+export function getStoredProviderChatUrl(config, provider) {
+  const registered = provider?.builtin ? provider : normalizeCustomProvider(provider, 0)
+  return resolveUrlFromProvider(registered, 'chat', config)
 }
 
 export function resolveOpenAICompatibleRequest(config, session) {

@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test'
 import Browser from 'webextension-polyfill'
 import {
   cleanupAbandonedStagedImports,
+  cleanupRetiredBingStorage,
   createSession,
   deleteSession,
   getSession,
@@ -34,6 +35,210 @@ const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f
 
 beforeEach(() => {
   globalThis.__TEST_BROWSER_SHIM__.clearStorage()
+})
+
+test('a page delegates migration without sending or persisting its stale snapshot', async (t) => {
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  const previousWindow = Object.getOwnPropertyDescriptor(globalThis, 'window')
+  Object.defineProperty(globalThis, 'window', { value: {}, configurable: true })
+  t.after(() => {
+    if (previousWindow) Object.defineProperty(globalThis, 'window', previousWindow)
+    else delete globalThis.window
+  })
+  const stored = { modelName: 'bingFree4', claudeApiKey: crypto.randomUUID() }
+  shim.replaceStorage(stored)
+  const write = t.mock.method(Browser.storage.local, 'set')
+  const remove = t.mock.method(Browser.storage.local, 'remove')
+  const send = t.mock.method(Browser.runtime, 'sendMessage', async () => {
+    throw new Error('background unavailable')
+  })
+  const offline = await getUserConfig()
+  assert.equal(offline.anthropicApiKey, stored.claudeApiKey)
+  assert.equal(offline.modelName, 'chatgptFree35')
+  assert.deepEqual(send.mock.calls[0].arguments, [{ type: 'MIGRATE_USER_CONFIG' }])
+  send.mock.mockImplementation(async () => {
+    shim.replaceStorage({ modelName: 'claude2WebFree' })
+    return true
+  })
+  assert.equal((await getUserConfig()).modelName, 'claude2WebFree')
+  assert.equal(write.mock.callCount(), 0)
+  assert.equal(remove.mock.callCount(), 0)
+})
+
+async function overlapConfigOperations(t, first, second) {
+  const storage = Browser.storage.local
+  const get = storage.get.bind(storage)
+  const paused = Promise.withResolvers()
+  const resume = Promise.withResolvers()
+  const read = t.mock.method(storage, 'get', async (keys) => {
+    const snapshot = await get(keys)
+    read.mock.restore()
+    paused.resolve()
+    await resume.promise
+    return snapshot
+  })
+  const pending = first()
+  await paused.promise
+  const update = second()
+  // Let an uncoordinated writer finish while the first read is suspended.
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  resume.resolve()
+  await Promise.all([pending, update])
+}
+
+test('an overlapping config upgrade and import keep both recoveries and the imported modes', async (t) => {
+  const prior = { providerId: 'xai', apiKey: crypto.randomUUID() }
+  const incoming = { providerId: 'proxy', apiKey: crypto.randomUUID() }
+  const backup = {
+    activeApiModes: [],
+    customApiModes: [],
+    modelName: 'claude2WebFree',
+    providerSecrets: { proxy: crypto.randomUUID() },
+    unresolvedBingProviderSecrets: [incoming],
+  }
+  for (const importFirst of [false, true]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      customOpenAIProviders: [{ id: 'xai' }, { id: 'xai' }],
+      activeApiModes: [],
+      customApiModes: [{ groupName: 'bingWebModelKeys', itemName: 'bingFree4', ...prior }],
+      modelName: 'bingFree4',
+    })
+    const restore = () => runLocalSessionOperation('importLocalData', [backup])
+    if (importFirst) await overlapConfigOperations(t, restore, getUserConfig)
+    else await overlapConfigOperations(t, getUserConfig, restore)
+    const saved = await Browser.storage.local.get(null)
+    assert.deepEqual(saved.unresolvedBingProviderSecrets, [prior, incoming])
+    assert.deepEqual(saved.providerSecrets, backup.providerSecrets)
+    assert.deepEqual(saved.customApiModes, [])
+    assert.equal(saved.modelName, backup.modelName)
+  }
+})
+
+test('a direct popup selection waits for migration of a key stored only on the old selection', async (t) => {
+  const key = { providerId: 'proxy', apiKey: crypto.randomUUID() }
+  const selection = { modelName: 'customModel', apiMode: null }
+  const save = () => runLocalSessionOperation('savePopupConfig', [selection])
+  for (const upgradeFirst of [false, true]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      modelName: 'bingFree4',
+      apiMode: { groupName: 'bingWebModelKeys', itemName: 'bingFree4', ...key },
+    })
+    if (upgradeFirst) await overlapConfigOperations(t, getUserConfig, save)
+    else await save()
+    const saved = await Browser.storage.local.get(null)
+    assert.equal(saved.modelName, selection.modelName)
+    assert.equal(saved.apiMode, null)
+    assert.equal(saved.providerSecrets?.proxy, undefined)
+    assert.deepEqual(saved.unresolvedBingProviderSecrets, [key])
+  }
+})
+
+test('a popup endpoint edit resolves pending keys against the previous address', async (t) => {
+  const storage = Browser.storage.local
+  const set = storage.set.bind(storage)
+  const previous = 'https://previous.example'
+  const next = 'https://next.example'
+  for (const [field, providerId, path] of [
+    ['customOpenAiApiUrl', 'openai', '/v1/chat/completions'],
+    ['ollamaEndpoint', 'ollama', '/v1/chat/completions'],
+    ['customModelApiUrl', 'legacy-custom-default', ''],
+  ]) {
+    const key = { providerId, apiKey: crypto.randomUUID() }
+    const customUrl = next + path
+    const apiMode = { groupName: 'bingWebModelKeys', itemName: 'bingFree4', ...key, customUrl }
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({ [field]: previous, apiMode })
+    const write = t.mock.method(storage, 'set', async (value) => {
+      if (value.unresolvedBingProviderSecrets) throw new Error('Migration failed')
+      return set(value)
+    })
+    await getUserConfig()
+    const edit = () => runLocalSessionOperation('savePopupConfig', [{ [field]: next }])
+    await assert.rejects(edit(), /Migration failed/)
+    assert.deepEqual(await storage.get([field, 'apiMode']), { [field]: previous, apiMode })
+    write.mock.restore()
+    await edit()
+    const saved = await storage.get(null)
+    assert.equal(saved[field], next)
+    assert.ok(!saved.providerSecrets?.[providerId])
+    assert.deepEqual(saved.unresolvedBingProviderSecrets, [key])
+  }
+})
+
+test('a failed migration cannot discard the only copy of a key on a later popup edit', async (t) => {
+  const key = { providerId: 'proxy', apiKey: crypto.randomUUID() }
+  const retired = { groupName: 'bingWebModelKeys', itemName: 'bingFree4', ...key }
+  const storage = Browser.storage.local
+  const set = storage.set.bind(storage)
+  const { config, intent } = await providerOverrideFixture()
+  const rows = [...config.customApiModes, retired]
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({
+    customApiModes: rows,
+    providerSecrets: { ...config.providerSecrets, proxy: crypto.randomUUID() },
+  })
+  const write = t.mock.method(storage, 'set', async (value) => {
+    if (value.unresolvedBingProviderSecrets) throw new Error('Migration failed')
+    return set(value)
+  })
+  const migrated = await getUserConfig()
+  const modes = getApiModesFromConfig(migrated, false)
+  const edit = { kind: 'remove', rows: modes, index: modes.length - 1 }
+  for (const [operation, args] of [
+    ['savePopupConfig', [{}, {}, edit]],
+    ['commitProviderOverride', [intent]],
+  ]) {
+    await assert.rejects(runLocalSessionOperation(operation, args), /Migration failed/)
+    assert.deepEqual((await storage.get('customApiModes')).customApiModes, rows)
+  }
+  write.mock.restore()
+  await runLocalSessionOperation('savePopupConfig', [{}, {}, edit])
+  assert.deepEqual((await storage.get(null)).unresolvedBingProviderSecrets, [key])
+})
+
+test('a failed Bing upgrade also protects keys on surviving rows during popup edits', async (t) => {
+  const apiKey = crypto.randomUUID()
+  const retired = { groupName: 'bingWebModelKeys', itemName: 'bingFree4', active: true }
+  const customApiModes = [
+    {
+      groupName: 'customApiModelKeys',
+      itemName: 'customModel',
+      isCustom: true,
+      active: true,
+      providerId: 'example',
+      apiKey,
+    },
+    retired,
+  ]
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    activeApiModes: [],
+    customApiModes,
+    customOpenAIProviders: [
+      {
+        id: 'example',
+        name: 'Account',
+        chatCompletionsUrl: 'https://account.example/v1/chat/completions',
+      },
+    ],
+    modelName: retired.itemName,
+    apiMode: retired,
+  })
+  const storage = Browser.storage.local
+  const set = storage.set.bind(storage)
+  const write = t.mock.method(storage, 'set', (value) => {
+    if (value.providerSecrets?.example === apiKey) throw new Error('Migration failed')
+    return set(value)
+  })
+  const config = await getUserConfig()
+  assert.equal(config.providerSecrets.example, apiKey)
+  const rows = getApiModesFromConfig(config, false)
+  const edit = { kind: 'add', rows, index: -1, replacement: modelNameToApiMode('claude2WebFree') }
+  const save = () => runLocalSessionOperation('savePopupConfig', [{}, {}, edit])
+  await assert.rejects(save(), /Migration failed/)
+  assert.deepEqual((await storage.get('customApiModes')).customApiModes, customApiModes)
+  write.mock.restore()
+  await save()
+  const saved = await storage.get(null)
+  assert.equal(saved.providerSecrets.example, apiKey)
+  assert.ok(saved.customApiModes.some((mode) => mode.itemName === edit.replacement.itemName))
 })
 
 test('createSession without argument creates a new default session', async () => {
@@ -584,6 +789,7 @@ test('local session messaging denies untrusted senders and restricts content scr
       ['commitProviderOverride', [{}]],
       ['savePopupConfig', [{ themeMode: 'dark' }]],
       ['cleanupStagedImports', []],
+      ['cleanupRetiredBingData', []],
       ['resolveStoredProviderContext', [original, original.apiMode]],
     ]) {
       assert.deepEqual(await handleLocalSessionMessage({ operation, args }, sender), { ok: false })
@@ -904,6 +1110,32 @@ test('hashed stale revisions still reject changes rather than replacing newer hi
   assert.deepEqual(globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions, [newer])
 })
 
+test('a stale panel cannot overwrite Waylaidwanderer continuation after an identical reply', async (t) => {
+  const sender = { id: Browser.runtime.id, url: Browser.runtime.getURL('IndependentPanel.html') }
+  t.mock.method(Browser.runtime, 'sendMessage', (message) =>
+    handleLocalSessionMessage(message.data, sender),
+  )
+  const original = initSession({
+    modelName: 'waylaidwandererApi',
+    question: 'Q',
+    conversationRecords: [{ question: 'Q', answer: 'A' }],
+  })
+  const revision = getSessionContentRevision(original)
+  for (const change of [
+    { thirdPartyConversationId: 'conversation' },
+    { thirdPartyParentMessageId: 'parent' },
+    { thirdPartySignature: 'signature' },
+    { thirdPartyClientId: 'client' },
+    { thirdPartyInvocationId: 2 },
+  ]) {
+    const newer = { ...original, ...change }
+    globalThis.__TEST_BROWSER_SHIM__.setStorage({ sessions: [newer] })
+    const result = await updateSessionClient(original, null, revision)
+    assert.equal(result.receipt.matches, false)
+    assert.deepEqual(result.currentSessions, [newer])
+  }
+})
+
 test('a stale save acknowledges identical content only with the reconciled selection', async (t) => {
   const sender = { id: Browser.runtime.id, url: Browser.runtime.getURL('IndependentPanel.html') }
   t.mock.method(Browser.runtime, 'sendMessage', (message) =>
@@ -979,4 +1211,150 @@ test('stored request context does not migrate unrelated conversations or initial
   globalThis.__TEST_BROWSER_SHIM__.setStorage({ sessions: [] })
   await assert.rejects(resolveStoredProviderMode(original, null), /Reopen it/)
   assert.deepEqual(globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions, [])
+})
+
+test('upgrade cleanup purges retired Bing data without opening the panel or losing history', async () => {
+  const records = [{ question: 'kept', answer: 'also kept' }]
+  const saved = { sessionId: 'saved', modelName: 'bingFree4', conversationRecords: records }
+  const other = { sessionId: 'other', modelName: 'waylaidwandererApi' }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    bingAccessToken: 'obsolete',
+    modelMode: 'fast',
+    themeMode: 'dark',
+    sessions: [
+      { ...saved, bingWeb_jailbreakConversationCache: records, bingWeb_clientId: 'old' },
+      { ...other, bingWeb_clientId: 'preserved' },
+    ],
+  })
+  await cleanupRetiredBingStorage()
+  const stored = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  assert.equal('bingAccessToken' in stored, false)
+  assert.equal('modelMode' in stored, false)
+  assert.equal(stored.themeMode, 'dark')
+  const [first, second] = stored.sessions
+  assert.equal(first.modelName, 'chatgptFree35')
+  assert.deepEqual(first.conversationRecords, records)
+  assert.equal('bingWeb_jailbreakConversationCache' in first, false)
+  assert.equal('bingWeb_clientId' in first, false)
+  assert.equal('thirdPartyClientId' in first, false)
+  assert.equal(second.thirdPartyClientId, 'preserved')
+  await cleanupRetiredBingStorage()
+  assert.deepEqual(globalThis.__TEST_BROWSER_SHIM__.getStorage(), stored)
+})
+
+test('upgrade cleanup does not create a default session or expose a message operation', async () => {
+  const result = await handleLocalSessionMessage(
+    { operation: 'cleanupRetiredBingData', args: [] },
+    { id: Browser.runtime.id, url: Browser.runtime.getURL('popup.html') },
+  )
+  assert.deepEqual(result, { ok: false })
+  await cleanupRetiredBingStorage()
+  assert.deepEqual(globalThis.__TEST_BROWSER_SHIM__.getStorage(), {})
+})
+
+test('ambiguous partial restores leave pending Bing keys and device settings untouched', async (t) => {
+  const sender = { id: Browser.runtime.id, url: Browser.runtime.getURL('popup.html') }
+  t.mock.method(Browser.runtime, 'sendMessage', (message) =>
+    handleLocalSessionMessage(message.data, sender),
+  )
+  const providerId = 'legacy-custom-default'
+  const apiKey = crypto.randomUUID()
+  const original = 'https://old.example/chat'
+  const replacement = 'https://new.example/chat'
+  const retired = { groupName: 'bingWebModelKeys', itemName: 'bingFree4', providerId, apiKey }
+  const custom = {
+    groupName: 'customApiModelKeys',
+    itemName: 'customModel',
+    customName: 'Proxy',
+    isCustom: true,
+    providerId,
+    apiKey: crypto.randomUUID(),
+  }
+  const proxy = { id: 'OpenAI', chatCompletionsUrl: 'https://proxy.example/chat' }
+  const pinned = { ...custom, customUrl: original, apiKey: '' }
+  const savedDefault = {
+    customModelApiUrl: original,
+    providerSecrets: { [providerId]: apiKey },
+    customApiModes: [retired],
+  }
+  const selection = { customModelApiUrl: replacement, apiMode: { ...custom, customName: 'New' } }
+  const savedProxy = {
+    customOpenAiApiUrl: original,
+    apiKey,
+    customApiModes: [{ ...retired, providerId: proxy.id, customUrl: proxy.chatCompletionsUrl }],
+  }
+  for (const [device, backup] of [
+    [{ ...savedDefault, customApiModes: [{ ...pinned, providerId: '' }, retired] }, selection],
+    [
+      { ...savedDefault, customApiModes: [{ ...pinned, providerId: 'missing-provider' }, retired] },
+      selection,
+    ],
+    [
+      savedDefault,
+      {
+        customModelApiUrl: replacement,
+        customApiKey: custom.apiKey,
+        sessions: [
+          { sessionId: 'imported', apiMode: { ...pinned, providerId: 'missing-provider' } },
+        ],
+      },
+    ],
+    [
+      { ...savedDefault, sessions: [{ sessionId: 'old', apiMode: pinned }] },
+      { customModelApiUrl: replacement, customApiKey: custom.apiKey },
+    ],
+    [
+      { ...savedDefault, sessions: [{ sessionId: 'old', apiMode: pinned }] },
+      {
+        customModelApiUrl: replacement,
+        providerSecrets: { [providerId]: custom.apiKey },
+        customApiModes: [],
+        customOpenAIProviders: [],
+      },
+    ],
+    [
+      {
+        ...savedProxy,
+        providerSecrets: { openai: apiKey, OpenAI: '' },
+        customOpenAIProviders: [proxy],
+      },
+      { customOpenAiApiUrl: replacement },
+    ],
+    ...[
+      ['openai-2', 'openai-2'],
+      ['OpenAI-2', 'openai-2'],
+      [' OpenAI-2 ', 'OpenAI-2'],
+    ].map(([id, slot]) => [
+      {
+        ...savedProxy,
+        providerSecrets: { openai: apiKey, [slot]: '' },
+        customOpenAIProviders: [{ ...proxy, id, legacyProviderIds: ['openai'] }],
+      },
+      { customOpenAiApiUrl: replacement },
+    ]),
+    [
+      {
+        customModelApiUrl: original,
+        providerSecrets: { [providerId]: '' },
+        customApiModes: [custom, retired],
+      },
+      { customModelApiUrl: replacement },
+    ],
+  ]) {
+    const saved = { sessions: [{ sessionId: 'existing' }], ...device }
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage(structuredClone(saved))
+    await assert.rejects(importLocalDataClient(backup), /Import canceled/)
+    assert.deepEqual(await Browser.storage.local.get(null), saved)
+  }
+
+  const web = { groupName: 'chatgptWebModelKeys', itemName: 'chatgptFree35', customUrl: original }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    ...savedDefault,
+    sessions: [{ sessionId: 'web', apiMode: web }],
+  })
+  await importLocalDataClient({ customModelApiUrl: replacement, customApiKey: custom.apiKey })
+  assert.equal(
+    (await Browser.storage.local.get('customModelApiUrl')).customModelApiUrl,
+    replacement,
+  )
 })

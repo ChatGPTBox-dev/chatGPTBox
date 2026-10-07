@@ -8,6 +8,10 @@ async function requestLocalSession(operation, ...args) {
     type: 'LOCAL_SESSION',
     data: { operation, args },
   })
+  if (response?.error === 'AMBIGUOUS_PROVIDER_RESTORE')
+    throw new Error(
+      'Import canceled. Check provider addresses and API keys before importing a partial backup.',
+    )
   if (response?.ok !== true) throw new Error('Could not access local conversations')
   return response.value
 }

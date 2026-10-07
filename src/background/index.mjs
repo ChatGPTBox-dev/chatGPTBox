@@ -4,7 +4,6 @@ import {
   generateAnswersWithChatgptWebApi,
   sendMessageFeedback,
 } from '../services/apis/chatgpt-web'
-import { generateAnswersWithBingWebApi } from '../services/apis/bing-web.mjs'
 import { generateAnswersWithOpenAICompatibleApi } from '../services/apis/openai-api'
 import { generateAnswersWithAzureOpenaiApi } from '../services/apis/azure-openai-api.mjs'
 import { generateAnswersWithClaudeApi } from '../services/apis/claude-api.mjs'
@@ -12,9 +11,9 @@ import { generateAnswersWithWaylaidwandererApi } from '../services/apis/waylaidw
 import {
   defaultConfig,
   getUserConfig,
+  registerBackgroundConfigMigration,
   setUserConfig,
   isUsingChatgptWebModel,
-  isUsingBingWebModel,
   isUsingGptCompletionApiModel,
   isUsingChatgptApiModel,
   isUsingCustomModel,
@@ -39,7 +38,6 @@ import '../_locales/i18n'
 import { openUrl } from '../utils/open-url'
 import {
   handleChatGptTokenMessage,
-  getBingAccessToken,
   getChatGptAccessToken,
   getChatGptAccessTokenEntry,
   getClaudeSessionKey,
@@ -52,12 +50,12 @@ import { generateAnswersWithGeminiWebApi } from '../services/apis/gemini-web.mjs
 import { createGeminiContinuationGuard } from '../services/apis/gemini-web-continuation.mjs'
 import {
   cleanupAbandonedStagedImports,
+  cleanupRetiredBingStorage,
   handleLocalSessionMessage,
   resolveStoredProviderMode,
 } from '../services/local-session.mjs'
 import { generateAnswersWithClaudeWebApi } from '../services/apis/claude-web.mjs'
 import { generateAnswersWithMoonshotWebApi } from '../services/apis/moonshot-web.mjs'
-import { isUsingModelName } from '../utils/model-name-convert.mjs'
 import { redactSensitiveFields } from './redact.mjs'
 import {
   clearProxyReconnectErrorSuppression,
@@ -421,15 +419,19 @@ function isUsingOpenAICompatibleApiSession(session) {
 }
 
 const geminiContinuationGuard = createGeminiContinuationGuard(Browser.storage.local)
+registerBackgroundConfigMigration()
 
-// Staged backup data must not depend on a popup surviving long enough to clean up.
-const cleanupStagedBackups = () => {
+// Retry interrupted upgrade and backup cleanup at the next browser startup.
+const cleanupLocalStorage = () => {
+  cleanupRetiredBingStorage().catch((error) =>
+    console.warn('[background] Retired Bing storage cleanup failed:', error),
+  )
   cleanupAbandonedStagedImports().catch((error) =>
     console.warn('[background] Staged backup cleanup failed:', error),
   )
 }
-Browser.runtime.onStartup?.addListener(cleanupStagedBackups)
-Browser.runtime.onInstalled?.addListener(cleanupStagedBackups)
+Browser.runtime.onStartup?.addListener(cleanupLocalStorage)
+Browser.runtime.onInstalled?.addListener(cleanupLocalStorage)
 
 async function executeApi(
   session,
@@ -581,16 +583,6 @@ async function executeApi(
     } else if (isUsingMoonshotWebModel(session)) {
       console.debug('[background] Using Moonshot Web Model')
       await generateAnswersWithMoonshotWebApi(port, session.question, session, config)
-    } else if (isUsingBingWebModel(session)) {
-      console.debug('[background] Using Bing Web Model')
-      const accessToken = await getBingAccessToken()
-      if (!isLatestSessionRequest()) return
-      if (isUsingModelName('bingFreeSydney', session)) {
-        console.debug('[background] Using Bing Free Sydney model')
-        await generateAnswersWithBingWebApi(port, session.question, session, accessToken, true)
-      } else {
-        await generateAnswersWithBingWebApi(port, session.question, session, accessToken)
-      }
     } else if (isUsingGeminiWebModel(session)) {
       console.debug('[background] Using Gemini Web Model')
       if (!isLatestSessionRequest()) return
@@ -631,6 +623,10 @@ Browser.runtime.onMessage.addListener(async (message, sender) => {
     switch (message.type) {
       case 'CHATGPT_TOKEN_WRITE':
         return handleChatGptTokenMessage(message.data, sender)
+      case 'MIGRATE_USER_CONFIG':
+        if (sender?.id !== Browser.runtime.id) return false
+        await getUserConfig()
+        return true
       case 'LOCAL_SESSION':
         return handleLocalSessionMessage(message.data, sender)
       case 'FEEDBACK': {
@@ -762,11 +758,6 @@ Browser.runtime.onMessage.addListener(async (message, sender) => {
         }
 
         console.log('[background] Processing FETCH message for URL:', validatedUrl)
-        if (validatedUrl.includes('bing.com')) {
-          console.debug('[background] Fetching Bing access token for FETCH message.')
-          const accessToken = await getBingAccessToken()
-          await setUserConfig({ bingAccessToken: accessToken })
-        }
 
         try {
           const response = await fetch(validatedUrl, message.data?.init)

@@ -2,7 +2,6 @@ import {
   CLEARED_TOKEN_SAVED_ON_KEY,
   clearOldAccessToken,
   getUserConfig,
-  isUsingBingWebModel,
   isUsingClaudeWebModel,
   queueTokenWrite,
   RECOVERED_TOKEN_KEY,
@@ -10,6 +9,7 @@ import {
   TOKEN_DURATION,
   TOKEN_ENTRY_ID_KEY,
 } from '../config/index.mjs'
+import { isWebFallbackPreset } from '../config/model-key-migrations.mjs'
 import Browser from 'webextension-polyfill'
 import { getFixedT, t } from 'i18next'
 import {
@@ -25,6 +25,7 @@ import {
   modelNameToDesc,
   modelNameToPresetPart,
   normalizeApiMode,
+  resolveOllamaPreset,
 } from '../utils/model-name-convert.mjs'
 import { acknowledgePortStop } from './apis/shared.mjs'
 import { getGeminiContinuationRevision } from './apis/gemini-web-continuation.mjs'
@@ -221,10 +222,6 @@ export async function refreshRejectedChatGptAccessToken(rejectedToken, entry) {
   await updateChatGptToken({ action: 'recover', before, token })
 }
 
-export async function getBingAccessToken() {
-  return (await Browser.cookies.get({ url: 'https://bing.com/', name: '_U' }))?.value
-}
-
 export async function getClaudeSessionKey() {
   return (await Browser.cookies.get({ url: 'https://claude.ai/', name: 'sessionKey' }))?.value
 }
@@ -323,8 +320,6 @@ export function handlePortError(session, port, err, translate = t) {
       )
     )
       postError(translate('Exceeded maximum context length') + '\n\n' + formattedMessage)
-    else if (['CaptchaChallenge', 'CAPTCHA'].some((m) => message.includes(m)))
-      postError(translate('Bing CaptchaChallenge') + '\n\n' + formattedMessage)
     else if (['exceeded your current quota'].some((m) => message.includes(m)))
       postError(translate('Exceeded quota') + '\n\n' + formattedMessage)
     else if (['Rate limit reached'].some((m) => message.includes(m)))
@@ -338,19 +333,10 @@ export function handlePortError(session, port, err, translate = t) {
       postError(
         translate('Please login at https://claude.ai first, and then click the retry button'),
       )
-    else if (
-      isUsingBingWebModel(session) &&
-      ['/turing/conversation/create: failed to parse response body.'].some((m) =>
-        message.includes(m),
-      )
-    )
-      postError(translate('Please login at https://bing.com first'))
     else postError(formattedMessage)
   } else {
     const errMsg = JSON.stringify(err) ?? 'unknown error'
-    if (isUsingBingWebModel(session) && errMsg.includes('isTrusted'))
-      postError(translate('Please login at https://bing.com first'))
-    else postError(formatErrorMessage(errMsg))
+    postError(formatErrorMessage(errMsg))
   }
 }
 
@@ -465,10 +451,21 @@ export function registerPortListener(executor, resolveStoredProviderMode) {
         if (!requestedModelName) session.modelName = config.modelName
         if (!session.apiMode && session.modelName !== 'customModel') {
           const usesGeminiPreset = modelNameToPresetPart(session.modelName) === 'bardWebFree'
-          session.apiMode =
-            usesGeminiPreset && (requestedModelName || !config.apiMode)
-              ? modelNameToApiMode(session.modelName)
-              : config.apiMode
+          // Migrating the default from Bing to Web must not redirect an existing
+          // conversation that only stored its model name.
+          const preserveNamedModel =
+            requestedModelName &&
+            isWebFallbackPreset(config.apiMode) &&
+            requestedModelName !== config.apiMode.itemName
+          if (usesGeminiPreset && (requestedModelName || !config.apiMode)) {
+            session.apiMode = modelNameToApiMode(session.modelName)
+          } else if (preserveNamedModel) {
+            // The legacy Ollama preset needs the configured model for the request.
+            const ollamaMode = resolveOllamaPreset(requestedModelName, config)
+            if (ollamaMode) session.apiMode = ollamaMode
+          } else {
+            session.apiMode = config.apiMode
+          }
         }
         if (session.apiMode) session.apiMode = normalizeApiMode(session.apiMode)
         if (!session.aiName)

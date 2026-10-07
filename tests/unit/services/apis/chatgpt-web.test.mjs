@@ -740,6 +740,7 @@ test('a page save takes precedence over an import waiting for provider settings'
       return read.promise
     },
     set: (data) => Browser.storage.local.set(data),
+    remove: (keys) => Browser.storage.local.remove(keys),
   }
   const restore = importDataIntoStorage(storage, {
     accessToken: 'backup',

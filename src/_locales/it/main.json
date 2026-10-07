@@ -102,6 +102,7 @@
   "Open Conversation Window": "Apri la finestra di conversazione",
   "Store to Independent Conversation Page": "Conserva sulla pagina della conversazione indipendente",
   "This conversation changed elsewhere. Reopen it before sending a request.": "Questa conversazione è stata modificata altrove. Riaprila prima di inviare una richiesta.",
+  "Import canceled. Check provider addresses and API keys before importing a partial backup.": "Importazione annullata. Controlla gli indirizzi dei fornitori e le chiavi API prima di importare un backup parziale.",
   "Backup imported, but some old settings could not be removed.": "Il backup è stato importato, ma non è stato possibile rimuovere alcune vecchie impostazioni.",
   "Could not access local conversations": "Impossibile accedere alle conversazioni locali",
   "Could not open conversation page": "Impossibile aprire la pagina della conversazione",
