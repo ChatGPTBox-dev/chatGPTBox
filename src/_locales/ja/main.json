@@ -86,6 +86,7 @@
   "Retry": "再試行",
   "Exceeded maximum context length": "最大コンテキスト長を超えました。会話をクリアして再試行してください",
   "Claude reached the response token limit. Increase Max Response Token Length and try again.": "Claude が応答トークンの上限に達しました。最大応答トークン長を増やして、もう一度お試しください。",
+  "The answer reached the Max Response Token Length of {{maxTokens}} tokens. Increase it in Advanced settings and try again.": "回答が {{maxTokens}} トークンの最大応答トークン長に達しました。詳細設定で値を増やして、もう一度お試しください。",
   "Claude reached the model context window limit. Clear the conversation and try again.": "Claude がモデルのコンテキストウィンドウ上限に達しました。会話をクリアして、もう一度お試しください。",
   "Claude declined to respond to this request.": "Claude はこのリクエストへの応答を拒否しました。",
   "Claude response stream ended before completion.": "Claude の応答ストリームが完了前に終了しました。",
