@@ -63,7 +63,14 @@ export async function generateAnswersWithAzureOpenaiApi(port, question, session)
           port.postMessage({ answer: answer, done: false, session: null })
         }
 
-        if (data.choices && data.choices.length > 0 && data.choices[0]?.finish_reason) {
+        const finishReason = data.choices?.[0]?.finish_reason
+        if (finishReason === 'length') {
+          controller.abort()
+          throw new Error(
+            `The answer reached Max Response Token Length (${config.maxResponseTokenLength}). Increase it in Advanced settings and try again.`,
+          )
+        }
+        if (finishReason) {
           pushRecord(session, question, answer)
           console.debug('conversation history', { content: session.conversationRecords })
           port.postMessage({ answer: null, done: true, session: session })

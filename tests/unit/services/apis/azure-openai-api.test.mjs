@@ -228,6 +228,47 @@ test('azure-openai: aggregates SSE deltas and pushes record on finish', async (t
   })
 })
 
+test('azure-openai: rejects a length finish_reason without recording the partial answer', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  setStorage({
+    azureEndpoint: 'https://myinstance.openai.azure.com',
+    azureApiKey: 'az-key',
+    azureDeploymentName: 'gpt-4o',
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 256,
+    temperature: 0.5,
+  })
+
+  const session = {
+    modelName: 'azureOpenAi',
+    conversationRecords: [],
+    isRetry: false,
+  }
+  const port = createFakePort()
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    createMockSseResponse([
+      'data: {"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}\n\n',
+    ]),
+  )
+
+  await assert.rejects(
+    async () => generateAnswersWithAzureOpenaiApi(port, 'CurrentQ', session),
+    /The answer reached Max Response Token Length \(256\)\. Increase it in Advanced settings and try again\./,
+  )
+
+  assert.equal(
+    port.postedMessages.some((message) => message.done === false && message.answer === 'Part'),
+    true,
+  )
+  assert.equal(
+    port.postedMessages.some((message) => message.done === true),
+    false,
+  )
+  assert.deepEqual(session.conversationRecords, [])
+  assert.deepEqual(port.listenerCounts(), { onMessage: 0, onDisconnect: 0 })
+})
+
 test('azure-openai: cleans up listeners on end', async (t) => {
   t.mock.method(console, 'debug', () => {})
   setStorage({
