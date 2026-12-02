@@ -488,6 +488,51 @@ test('generateAnswersWithOpenAiApiCompat records an empty answer when finish_rea
   assert.deepEqual(session.conversationRecords, [{ question: 'CurrentQ', answer: '' }])
 })
 
+test('generateAnswersWithOpenAiApiCompat rejects a length finish_reason without recording the partial answer', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  setStorage({
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 256,
+    temperature: 0.25,
+  })
+
+  const session = {
+    modelName: 'chatgptApi4oMini',
+    conversationRecords: [],
+    isRetry: false,
+  }
+  const port = createFakePort()
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    createMockSseResponse([
+      'data: {"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}\n\n',
+    ]),
+  )
+
+  await assert.rejects(
+    async () =>
+      generateAnswersWithOpenAiApiCompat(
+        'https://api.example.com/v1',
+        port,
+        'CurrentQ',
+        session,
+        'sk-test',
+      ),
+    /The answer reached Max Response Token Length \(256\)\. Increase it in Advanced settings and try again\./,
+  )
+
+  assert.equal(
+    port.postedMessages.some((message) => message.done === false && message.answer === 'Part'),
+    true,
+  )
+  assert.equal(
+    port.postedMessages.some((message) => message.done === true),
+    false,
+  )
+  assert.deepEqual(session.conversationRecords, [])
+  assert.deepEqual(port.listenerCounts(), { onMessage: 0, onDisconnect: 0 })
+})
+
 test('generateAnswersWithOpenAiApiCompat ignores null deltas without coercing them into the answer', async (t) => {
   t.mock.method(console, 'debug', () => {})
   setStorage({
