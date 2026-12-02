@@ -1,7 +1,12 @@
 import { fetchSSE } from '../../utils/fetch-sse.mjs'
 import { getConversationPairs } from '../../utils/get-conversation-pairs.mjs'
 import { isEmpty } from 'lodash-es'
-import { getCompletionPromptBase, pushRecord, setAbortController } from './shared.mjs'
+import {
+  createMaxResponseTokenLengthError,
+  getCompletionPromptBase,
+  pushRecord,
+  setAbortController,
+} from './shared.mjs'
 import { getChatCompletionsTokenParams } from './openai-token-params.mjs'
 import { getTemperatureParams } from './temperature-params.mjs'
 
@@ -148,9 +153,7 @@ export async function generateAnswersWithOpenAICompatible({
       const finishReason = data?.choices?.[0]?.finish_reason
       if (finishReason === 'length') {
         controller.abort()
-        throw new Error(
-          `The answer reached Max Response Token Length (${config.maxResponseTokenLength}). Increase it in Advanced settings and try again.`,
-        )
+        throw createMaxResponseTokenLengthError(config.maxResponseTokenLength)
       }
       if (hasFinished(data)) {
         finish()

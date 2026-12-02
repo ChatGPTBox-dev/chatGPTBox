@@ -7,6 +7,7 @@ import {
   generateAnswersWithOpenAICompatibleApi,
 } from '../../../../src/services/apis/openai-api.mjs'
 import { claimLatestPortSessionRequest } from '../../../../src/services/wrappers.mjs'
+import { MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY } from '../../../../src/services/apis/shared.mjs'
 import { FETCH_REQUEST_FAILED } from '../../../../src/utils/fetch-sse.mjs'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
@@ -488,7 +489,7 @@ test('generateAnswersWithOpenAiApiCompat records an empty answer when finish_rea
   assert.deepEqual(session.conversationRecords, [{ question: 'CurrentQ', answer: '' }])
 })
 
-test('generateAnswersWithOpenAiApiCompat rejects a length finish_reason without recording the partial answer', async (t) => {
+test('generateAnswersWithOpenAiApiCompat rejects length-limited answers', async (t) => {
   t.mock.method(console, 'debug', () => {})
   setStorage({
     maxConversationContextLength: 3,
@@ -509,18 +510,17 @@ test('generateAnswersWithOpenAiApiCompat rejects a length finish_reason without 
     ]),
   )
 
-  await assert.rejects(
-    async () =>
-      generateAnswersWithOpenAiApiCompat(
-        'https://api.example.com/v1',
-        port,
-        'CurrentQ',
-        session,
-        'sk-test',
-      ),
-    /The answer reached Max Response Token Length \(256\)\. Increase it in Advanced settings and try again\./,
-  )
+  const error = await generateAnswersWithOpenAiApiCompat(
+    'https://api.example.com/v1',
+    port,
+    'CurrentQ',
+    session,
+    'sk-test',
+  ).catch((caughtError) => caughtError)
 
+  assert.equal(error.message, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.equal(error.translationKey, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.deepEqual(error.translationParams, { maxTokens: 256 })
   assert.equal(
     port.postedMessages.some((message) => message.done === false && message.answer === 'Part'),
     true,

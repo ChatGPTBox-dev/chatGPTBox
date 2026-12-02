@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { generateAnswersWithAzureOpenaiApi } from '../../../../src/services/apis/azure-openai-api.mjs'
+import { MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY } from '../../../../src/services/apis/shared.mjs'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
 
@@ -228,7 +229,7 @@ test('azure-openai: aggregates SSE deltas and pushes record on finish', async (t
   })
 })
 
-test('azure-openai: rejects a length finish_reason without recording the partial answer', async (t) => {
+test('azure-openai: rejects length-limited answers', async (t) => {
   t.mock.method(console, 'debug', () => {})
   setStorage({
     azureEndpoint: 'https://myinstance.openai.azure.com',
@@ -252,11 +253,13 @@ test('azure-openai: rejects a length finish_reason without recording the partial
     ]),
   )
 
-  await assert.rejects(
-    async () => generateAnswersWithAzureOpenaiApi(port, 'CurrentQ', session),
-    /The answer reached Max Response Token Length \(256\)\. Increase it in Advanced settings and try again\./,
+  const error = await generateAnswersWithAzureOpenaiApi(port, 'CurrentQ', session).catch(
+    (caughtError) => caughtError,
   )
 
+  assert.equal(error.message, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.equal(error.translationKey, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.deepEqual(error.translationParams, { maxTokens: 256 })
   assert.equal(
     port.postedMessages.some((message) => message.done === false && message.answer === 'Part'),
     true,

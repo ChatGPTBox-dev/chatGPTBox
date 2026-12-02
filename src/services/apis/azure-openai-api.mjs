@@ -1,5 +1,5 @@
 import { getUserConfig } from '../../config/index.mjs'
-import { pushRecord, setAbortController } from './shared.mjs'
+import { createMaxResponseTokenLengthError, pushRecord, setAbortController } from './shared.mjs'
 import { getConversationPairs } from '../../utils/get-conversation-pairs.mjs'
 import { fetchSSE } from '../../utils/fetch-sse.mjs'
 import { isEmpty } from 'lodash-es'
@@ -66,9 +66,7 @@ export async function generateAnswersWithAzureOpenaiApi(port, question, session)
         const finishReason = data.choices?.[0]?.finish_reason
         if (finishReason === 'length') {
           controller.abort()
-          throw new Error(
-            `The answer reached Max Response Token Length (${config.maxResponseTokenLength}). Increase it in Advanced settings and try again.`,
-          )
+          throw createMaxResponseTokenLengthError(config.maxResponseTokenLength)
         }
         if (finishReason) {
           pushRecord(session, question, answer)
