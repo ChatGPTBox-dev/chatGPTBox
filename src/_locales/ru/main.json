@@ -94,6 +94,7 @@
   "Retry": "Повторить",
   "Exceeded maximum context length": "Превышена максимальная длина контекста, очистите беседу и повторите попытку",
   "Claude reached the response token limit. Increase Max Response Token Length and try again.": "Claude достиг лимита токенов ответа. Увеличьте максимальную длину ответа в токенах и повторите попытку.",
+  "The answer reached the Max Response Token Length of {{maxTokens}} tokens. Increase it in Advanced settings and try again.": "Ответ достиг максимальной длины ответа в {{maxTokens}} токенов. Увеличьте её в расширенных настройках и повторите попытку.",
   "Claude reached the model context window limit. Clear the conversation and try again.": "Claude достиг лимита контекстного окна модели. Очистите беседу и повторите попытку.",
   "Claude declined to respond to this request.": "Claude отказался отвечать на этот запрос.",
   "Claude response stream ended before completion.": "Поток ответа Claude завершился до окончания ответа.",

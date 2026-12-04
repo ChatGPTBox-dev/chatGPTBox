@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import { generateAnswersWithAzureOpenaiApi } from '../../../../src/services/apis/azure-openai-api.mjs'
+import { MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY } from '../../../../src/services/apis/shared.mjs'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
 
@@ -226,6 +227,49 @@ test('azure-openai: aggregates SSE deltas and pushes record on finish', async (t
     question: 'CurrentQ',
     answer: 'Hello',
   })
+})
+
+test('azure-openai: rejects length-limited answers', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  setStorage({
+    azureEndpoint: 'https://myinstance.openai.azure.com',
+    azureApiKey: 'az-key',
+    azureDeploymentName: 'gpt-4o',
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 256,
+    temperature: 0.5,
+  })
+
+  const session = {
+    modelName: 'azureOpenAi',
+    conversationRecords: [],
+    isRetry: false,
+  }
+  const port = createFakePort()
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    createMockSseResponse([
+      'data: {"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}\n\n',
+    ]),
+  )
+
+  const error = await generateAnswersWithAzureOpenaiApi(port, 'CurrentQ', session).catch(
+    (caughtError) => caughtError,
+  )
+
+  assert.equal(error.message, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.equal(error.translationKey, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.deepEqual(error.translationParams, { maxTokens: 256 })
+  assert.equal(
+    port.postedMessages.some((message) => message.done === false && message.answer === 'Part'),
+    true,
+  )
+  assert.equal(
+    port.postedMessages.some((message) => message.done === true),
+    false,
+  )
+  assert.deepEqual(session.conversationRecords, [])
+  assert.deepEqual(port.listenerCounts(), { onMessage: 0, onDisconnect: 0 })
 })
 
 test('azure-openai: cleans up listeners on end', async (t) => {
