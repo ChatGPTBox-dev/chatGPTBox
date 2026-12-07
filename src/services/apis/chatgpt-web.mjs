@@ -168,10 +168,13 @@ function isOfficialChatGptWebUrl(apiUrl) {
 // token was rejected: fetch a fresh one from /api/auth/session for the next request. A refresh
 // that fails for another reason (CLOUDFLARE, a network error) reports that error instead.
 // readBody is only called for a custom endpoint: a chatgpt.com 401 is decided by its status, so
-// recovery starts even if the error body never finishes.
+// recovery starts even if the error body never finishes, and the unread body is cancelled
+// without waiting for the cancellation.
 async function throwIfSessionRejected(resp, readBody, apiUrl, accessToken, accessTokenSavedOn) {
   if (resp.status !== 401) return
-  if (!isOfficialChatGptWebUrl(apiUrl)) {
+  if (isOfficialChatGptWebUrl(apiUrl)) {
+    resp.body?.cancel().catch(() => {})
+  } else {
     const body = await readBody()
     if (body?.detail?.code !== 'token_expired' && body?.error?.code !== 'token_expired') return
   }

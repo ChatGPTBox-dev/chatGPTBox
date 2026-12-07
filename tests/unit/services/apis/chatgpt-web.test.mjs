@@ -153,16 +153,39 @@ test('a token_expired 401 in WebSocket mode refreshes the cached token', async (
   assert.equal(await storedToken(), 'session-token')
 })
 
-// A chatgpt.com 401 whose body never finishes arriving.
-const openBody401 = () => new Response(new ReadableStream({ start() {} }), { status: 401 })
+// A chatgpt.com 401 whose body does not finish arriving. If the code waited for it, the body
+// fails after one second, so the test fails on its assertions instead of hanging the file.
+function openBody401(t) {
+  const body = { cancelled: false }
+  let timer
+  t.after(() => clearTimeout(timer))
+  body.response = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          timer = setTimeout(() => controller.error(new Error('body was awaited')), 1000)
+        },
+        cancel() {
+          clearTimeout(timer)
+          body.cancelled = true
+        },
+      }),
+      { status: 401 },
+    )
+  return body
+}
 
 for (const websocket of [false, true]) {
   test(`a chatgpt.com 401 with an unfinished body refreshes (websocket: ${websocket})`, async (t) => {
     if (websocket) mockWebSocket(t)
-    const fetchMock = mockChatgptFetch(t, { websocket, conversation: openBody401 })
+    const body = openBody401(t)
+    const fetchMock = mockChatgptFetch(t, { websocket, conversation: body.response })
 
+    const started = Date.now()
     await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
 
+    assert.ok(Date.now() - started < 1000, 'recovery waited for the body')
+    assert.equal(body.cancelled, true)
     assert.equal(fetchMock.sessionRequests(), 1)
     assert.equal(await storedToken(), 'session-token')
   })
