@@ -12,6 +12,8 @@ let getChatGptAccessToken
 let getChatGptAccessTokenEntry
 let setAccessToken
 let getExportableStorageData
+let importDataIntoStorage
+let Browser
 
 before(async () => {
   const chatgptWeb = await import('../../../../src/services/apis/chatgpt-web.mjs')
@@ -20,6 +22,10 @@ before(async () => {
   const wrappers = await import('../../../../src/services/wrappers.mjs')
   getChatGptAccessToken = wrappers.getChatGptAccessToken
   getChatGptAccessTokenEntry = wrappers.getChatGptAccessTokenEntry
+  ;({ importDataIntoStorage } = await import(
+    '../../../../src/popup/sections/import-data-cleanup.mjs'
+  ))
+  Browser = (await import('webextension-polyfill')).default
 })
 
 const SESSION_URL = 'https://chatgpt.com/api/auth/session'
@@ -578,6 +584,32 @@ test('the refresh deadline also covers a stalled cookie read', async (t) => {
   await new Promise((resolve) => globalThis.setImmediate(resolve))
   assert.deepEqual(sessionSignals, [true])
   assert.equal(recoveryRecord(), undefined)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('restoring a backup of the replaced entry does not reactivate the recovery record', async (t) => {
+  mockChatgptFetch(t)
+  const rejectedEntry = await getChatGptAccessTokenEntry()
+  await assert.rejects(generate(rejectedEntry), { message: 'UNAUTHORIZED' })
+  // The page saves a new token; a late recovery write could leave a record behind.
+  await setAccessToken('page-token')
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({
+    chatgptRecoveredAccessToken: {
+      rejected: 'expired-token',
+      rejectedSavedOn: rejectedEntry.tokenSavedOn,
+      token: 'session-token',
+      savedOn: Date.now(),
+    },
+  })
+
+  // A backup of the old entry, carrying a record of its own, is imported.
+  await importDataIntoStorage(Browser.storage.local, {
+    accessToken: 'expired-token',
+    tokenSavedOn: rejectedEntry.tokenSavedOn,
+    chatgptRecoveredAccessToken: { rejected: 'x', rejectedSavedOn: 0, token: 'y', savedOn: 0 },
+  })
+
+  assert.equal(recoveryRecord(), null)
   assert.equal(await storedToken(), 'expired-token')
 })
 

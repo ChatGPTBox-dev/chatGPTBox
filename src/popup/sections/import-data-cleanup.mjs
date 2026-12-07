@@ -5,6 +5,7 @@ import {
   canonicalizeSessionModelFields,
 } from '../../config/model-key-migrations.mjs'
 import { LEGACY_API_KEY_FIELD_BY_PROVIDER_ID } from '../../config/openai-provider-mappings.mjs'
+import { RECOVERED_TOKEN_KEY } from '../../config/index.mjs'
 
 const conflictingKeyPairs = [
   ['claudeApiKey', 'anthropicApiKey'],
@@ -111,6 +112,14 @@ export function prepareImportData(data) {
       normalizedData[legacyKey] = data[anthropicKey]
       keysToRemove.push(legacyKey)
     }
+  }
+
+  // An imported ChatGPT Web token entry replaces the cached one, so a recovery record tied to the
+  // old entry must not apply to it; a record in the backup file itself is never restored.
+  if (
+    ['accessToken', 'tokenSavedOn', RECOVERED_TOKEN_KEY].some((key) => Object.hasOwn(data, key))
+  ) {
+    normalizedData[RECOVERED_TOKEN_KEY] = null
   }
 
   if (Object.hasOwn(normalizedData, 'modelName')) {
