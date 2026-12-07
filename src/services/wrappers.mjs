@@ -3,6 +3,7 @@ import {
   getUserConfig,
   isUsingBingWebModel,
   isUsingClaudeWebModel,
+  RECOVERED_TOKEN_KEY,
   setAccessToken,
   TOKEN_DURATION,
 } from '../config/index.mjs'
@@ -22,7 +23,7 @@ import {
 } from '../utils/model-name-convert.mjs'
 import { acknowledgePortStop } from './apis/shared.mjs'
 
-async function fetchChatGptSessionAccessToken() {
+async function fetchChatGptSessionAccessToken(signal) {
   let cookie = ''
   if (Browser.cookies && Browser.cookies.getAll) {
     cookie = (await Browser.cookies.getAll({ url: 'https://chatgpt.com/' }))
@@ -32,6 +33,7 @@ async function fetchChatGptSessionAccessToken() {
       .join('; ')
   }
   const resp = await fetch('https://chatgpt.com/api/auth/session', {
+    signal,
     credentials: 'include',
     headers: {
       ...(cookie && { Cookie: cookie }),
@@ -47,9 +49,9 @@ async function fetchChatGptSessionAccessToken() {
   return data.accessToken
 }
 
-// Session recovery stores its token here instead of in `accessToken`, so it never overwrites
-// a token the chatgpt.com content script saves: { rejected, rejectedSavedOn, token, savedOn }.
-const RECOVERED_TOKEN_KEY = 'chatgptRecoveredAccessToken'
+// How long recovery waits for /api/auth/session before it reports UNAUTHORIZED; the next send
+// tries again.
+const SESSION_REFRESH_TIMEOUT = 10 * 1000
 
 // The cached `accessToken` entry, and the token to send: recovery's replacement while the
 // cached entry (token and save time) is the one it replaced, else the cached token.
@@ -100,7 +102,9 @@ export async function getChatGptAccessToken() {
  * Nothing is refreshed if the cache entry was saved again after the rejected request took its
  * token (rejectedTokenSavedOn, from getChatGptAccessTokenEntry), and the result is dropped if
  * the cache changed while the session request was pending. It expires TOKEN_DURATION after
- * the recovery, like a saved token.
+ * the recovery, like a saved token, and any later token save clears it.
+ * A session request that fails (CLOUDFLARE, a network error) rejects with that error; one that
+ * gives no token or takes longer than SESSION_REFRESH_TIMEOUT rejects with UNAUTHORIZED.
  * @param {string} rejectedToken
  * @param {number} [rejectedTokenSavedOn]
  */
@@ -108,7 +112,16 @@ export async function refreshRejectedChatGptAccessToken(rejectedToken, rejectedT
   const before = await readCachedChatGptAccessToken()
   if (before.token !== rejectedToken) return
   if (before.tokenSavedOn > rejectedTokenSavedOn) return
-  const token = await fetchChatGptSessionAccessToken()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), SESSION_REFRESH_TIMEOUT)
+  let token
+  try {
+    token = await fetchChatGptSessionAccessToken(controller.signal)
+  } catch (error) {
+    throw isAbortError(error) ? new Error('UNAUTHORIZED') : error
+  } finally {
+    clearTimeout(timer)
+  }
   if (token === rejectedToken) return
   const after = await readCachedChatGptAccessToken()
   if (

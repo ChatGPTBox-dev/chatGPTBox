@@ -10,10 +10,12 @@ register('./tests/setup/chatgpt-web-loader-hooks.mjs', pathToFileURL(cwd() + '/'
 let generateAnswersWithChatgptWebApi
 let getChatGptAccessToken
 let getChatGptAccessTokenEntry
+let setAccessToken
 
 before(async () => {
   const chatgptWeb = await import('../../../../src/services/apis/chatgpt-web.mjs')
   generateAnswersWithChatgptWebApi = chatgptWeb.generateAnswersWithChatgptWebApi
+  ;({ setAccessToken } = await import('../../../../src/config/index.mjs'))
   const wrappers = await import('../../../../src/services/wrappers.mjs')
   getChatGptAccessToken = wrappers.getChatGptAccessToken
   getChatGptAccessTokenEntry = wrappers.getChatGptAccessTokenEntry
@@ -56,7 +58,7 @@ function mockChatgptFetch(
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = String(input)
     requests.push(url)
-    if (url === SESSION_URL) return session()
+    if (url === SESSION_URL) return session(init)
     if (url.endsWith('/backend-api/conversation')) {
       bearers.push(init?.headers?.Authorization?.replace('Bearer ', ''))
       return conversation()
@@ -90,6 +92,9 @@ const generate = async (entry) => {
 
 // The token the next submission sends.
 const storedToken = () => getChatGptAccessToken()
+
+const recoveryRecord = () =>
+  globalThis.__TEST_BROWSER_SHIM__.getStorage().chatgptRecoveredAccessToken
 
 beforeEach(() => {
   globalThis.__TEST_BROWSER_SHIM__.clearStorage()
@@ -154,7 +159,7 @@ test('an HTML 401 from chatgpt.com in WebSocket mode refreshes the cached token'
   assert.equal(await storedToken(), 'session-token')
 })
 
-test('a custom endpoint HTML 401 in WebSocket mode still rejects and keeps the token', async (t) => {
+test('a custom endpoint HTML 401 in WebSocket mode rejects and keeps the token', async (t) => {
   globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
   mockWebSocket(t)
   const fetchMock = mockChatgptFetch(t, {
@@ -208,6 +213,7 @@ test('a token saved while the session response is pending is not overwritten', a
   await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
 
   assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(recoveryRecord(), undefined)
   assert.equal(await storedToken(), 'page-token')
 })
 
@@ -285,6 +291,7 @@ test('a same-token save while the session request is pending takes precedence', 
   })
 
   await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(recoveryRecord(), undefined)
   await assert.rejects(generate(), {
     message: JSON.stringify({ detail: 'Too many requests' }),
   })
@@ -314,7 +321,7 @@ test('a same-token save while the conversation request is pending takes preceden
   assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'expired-token'])
 })
 
-test('another lookup after a same-token save does not let recovery replace that save', async (t) => {
+test('a lookup after a same-token save does not let recovery replace it', async (t) => {
   let conversations = 0
   const fetchMock = mockChatgptFetch(t, {
     conversation: async () => {
@@ -481,6 +488,78 @@ test('a failed session refresh is tried once and reports UNAUTHORIZED', async (t
 
   assert.equal(fetchMock.sessionRequests(), 1)
   assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a refresh blocked by Cloudflare reports CLOUDFLARE', async (t) => {
+  const fetchMock = mockChatgptFetch(t, { session: () => new Response('', { status: 403 }) })
+
+  await assert.rejects(generate(), { message: 'CLOUDFLARE' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a session request that does not answer in time reports UNAUTHORIZED', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let sessionToken
+  const fetchMock = mockChatgptFetch(t, {
+    session: (init) => {
+      if (sessionToken) return jsonResponse({ accessToken: sessionToken })
+      // The session endpoint stalls until recovery gives up on it.
+      const stalled = new Promise((resolve, reject) =>
+        init.signal.addEventListener('abort', () =>
+          reject(new DOMException('The operation was aborted.', 'AbortError')),
+        ),
+      )
+      Promise.resolve().then(() => t.mock.timers.tick(10 * 1000))
+      return stalled
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(await storedToken(), 'expired-token')
+
+  // The next rejected send tries again.
+  sessionToken = 'session-token'
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(fetchMock.sessionRequests(), 2)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('a page save removes the recovery record', async (t) => {
+  mockChatgptFetch(t)
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(recoveryRecord()?.token, 'session-token')
+  await setAccessToken('page-token')
+
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'page-token')
+})
+
+test('a custom endpoint 401 with token_expired in either field refreshes', async (t) => {
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
+  const body = { detail: { code: 'unauthorized' }, error: { code: 'token_expired' } }
+  const fetchMock = mockChatgptFetch(t, { conversation: () => jsonResponse(body, 401) })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('a custom endpoint token_expired 401 in WebSocket mode refreshes', async (t) => {
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
+  mockWebSocket(t)
+  const fetchMock = mockChatgptFetch(t, {
+    websocket: true,
+    conversation: () => jsonResponse({ error: { code: 'token_expired' } }, 401),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
 })
 
 test('a custom endpoint 401 that is not token_expired keeps its error and the token', async (t) => {

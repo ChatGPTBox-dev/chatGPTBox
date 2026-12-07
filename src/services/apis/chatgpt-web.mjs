@@ -165,16 +165,13 @@ function isOfficialChatGptWebUrl(apiUrl) {
 }
 
 // A 401 from chatgpt.com, or a token_expired 401 from a custom endpoint, means the session
-// token was rejected: fetch a fresh one from /api/auth/session for the next request.
+// token was rejected: fetch a fresh one from /api/auth/session for the next request. A refresh
+// that fails for another reason (CLOUDFLARE, a network error) reports that error instead.
 async function throwIfSessionRejected(resp, body, apiUrl, accessToken, accessTokenSavedOn) {
   if (resp.status !== 401) return
-  const code = body?.detail?.code ?? body?.error?.code
-  if (code !== 'token_expired' && !isOfficialChatGptWebUrl(apiUrl)) return
-  try {
-    await refreshRejectedChatGptAccessToken(accessToken, accessTokenSavedOn)
-  } catch (error) {
-    console.warn('[chatgpt-web] Failed to refresh the ChatGPT access token:', error)
-  }
+  const isExpired = body?.detail?.code === 'token_expired' || body?.error?.code === 'token_expired'
+  if (!isExpired && !isOfficialChatGptWebUrl(apiUrl)) return
+  await refreshRejectedChatGptAccessToken(accessToken, accessTokenSavedOn)
   throw new Error('UNAUTHORIZED')
 }
 

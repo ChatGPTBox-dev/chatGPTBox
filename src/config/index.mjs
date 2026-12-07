@@ -2288,9 +2288,15 @@ export async function setUserConfig(value) {
   await Browser.storage.local.set(value)
 }
 
+// ChatGPT Web session recovery stores its token here instead of in `accessToken`, so it never
+// overwrites a token the chatgpt.com content script saves:
+// { rejected, rejectedSavedOn, token, savedOn }.
+export const RECOVERED_TOKEN_KEY = 'chatgptRecoveredAccessToken'
+
 export async function setAccessToken(accessToken) {
   const tokenSavedOn = Date.now()
-  await setUserConfig({ accessToken, tokenSavedOn })
+  // A new cache entry makes any recovery record stale: drop its token in the same write.
+  await setUserConfig({ accessToken, tokenSavedOn, [RECOVERED_TOKEN_KEY]: null })
   return tokenSavedOn
 }
 
