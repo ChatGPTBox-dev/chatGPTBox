@@ -3,6 +3,7 @@
 import { fetchSSE } from '../../utils/fetch-sse.mjs'
 import { isEmpty } from 'lodash-es'
 import { getUserConfig, Models } from '../../config/index.mjs'
+import { refreshRejectedChatGptAccessToken } from '../wrappers.mjs'
 import { pushRecord, setAbortController } from './shared.mjs'
 import Browser from 'webextension-polyfill'
 import { v4 as uuidv4 } from 'uuid'
@@ -155,9 +156,38 @@ export async function isNeedWebsocket(accessToken) {
   )
 }
 
-export async function sendWebsocketConversation(accessToken, options) {
+function isOfficialChatGptWebUrl(apiUrl) {
+  try {
+    return new URL(apiUrl).origin === 'https://chatgpt.com'
+  } catch {
+    return false
+  }
+}
+
+// A 401 from chatgpt.com, or a token_expired 401 from a custom endpoint, means the session
+// token was rejected: fetch a fresh one from /api/auth/session for the next request.
+async function throwIfSessionRejected(resp, body, apiUrl, accessToken, accessTokenSavedOn) {
+  if (resp.status !== 401) return
+  const code = body?.detail?.code ?? body?.error?.code
+  if (code !== 'token_expired' && !isOfficialChatGptWebUrl(apiUrl)) return
+  try {
+    await refreshRejectedChatGptAccessToken(accessToken, accessTokenSavedOn)
+  } catch (error) {
+    console.warn('[chatgpt-web] Failed to refresh the ChatGPT access token:', error)
+  }
+  throw new Error('UNAUTHORIZED')
+}
+
+export async function sendWebsocketConversation(accessToken, options, accessTokenSavedOn) {
   const apiUrl = (await getUserConfig()).customChatGptWebApiUrl
-  const response = await fetch(`${apiUrl}/backend-api/conversation`, options).then((r) => r.json())
+  const resp = await fetch(`${apiUrl}/backend-api/conversation`, options)
+  let parseError
+  const response = await resp.json().catch((error) => {
+    parseError = error
+    return {}
+  })
+  await throwIfSessionRejected(resp, response, apiUrl, accessToken, accessTokenSavedOn)
+  if (parseError) throw parseError
   console.debug(`request: ws /conversation`, response)
   return { conversationId: response.conversation_id, wsRequestId: response.websocket_request_id }
 }
@@ -210,8 +240,15 @@ export async function registerWebsocket(accessToken) {
  * @param {string} question
  * @param {Session} session
  * @param {string} accessToken
+ * @param {number} [accessTokenSavedOn] save time of the cache entry accessToken came from
  */
-export async function generateAnswersWithChatgptWebApi(port, question, session, accessToken) {
+export async function generateAnswersWithChatgptWebApi(
+  port,
+  question,
+  session,
+  accessToken,
+  accessTokenSavedOn,
+) {
   let wsCallback
   let cleanController = () => {}
   const removeWebsocketCallback = () => {
@@ -378,7 +415,11 @@ export async function generateAnswersWithChatgptWebApi(port, question, session, 
     }
     wsCallbacks.push(wsCallback)
     try {
-      const { conversationId, wsRequestId } = await sendWebsocketConversation(accessToken, options)
+      const { conversationId, wsRequestId } = await sendWebsocketConversation(
+        accessToken,
+        options,
+        accessTokenSavedOn,
+      )
       if (controller.signal.aborted) {
         removeWebsocketCallback()
         cleanController()
@@ -432,6 +473,13 @@ export async function generateAnswersWithChatgptWebApi(port, question, session, 
             throw new Error('CLOUDFLARE')
           }
           const error = await resp.json().catch(() => ({}))
+          await throwIfSessionRejected(
+            resp,
+            error,
+            config.customChatGptWebApiUrl,
+            accessToken,
+            accessTokenSavedOn,
+          )
           throw new Error(
             !isEmpty(error) ? JSON.stringify(error) : `${resp.status} ${resp.statusText}`,
           )

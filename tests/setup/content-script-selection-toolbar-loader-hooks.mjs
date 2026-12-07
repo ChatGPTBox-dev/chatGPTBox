@@ -77,7 +77,7 @@ const sources = {
   'test:i18next': 'export const changeLanguage = async () => {}',
   'test:init-session': 'export const initSession = () => ({})',
   'test:wrappers': `
-    export const getChatGptAccessToken = async () => null
+    export const getChatGptAccessTokenEntry = async () => ({ token: null })
     export const registerPortListener = () => {}
   `,
   'test:chatgpt-api': 'export const generateAnswersWithChatgptWebApi = async () => {}',

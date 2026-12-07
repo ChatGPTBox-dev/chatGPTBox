@@ -2289,10 +2289,12 @@ export async function setUserConfig(value) {
 }
 
 export async function setAccessToken(accessToken) {
-  await setUserConfig({ accessToken, tokenSavedOn: Date.now() })
+  const tokenSavedOn = Date.now()
+  await setUserConfig({ accessToken, tokenSavedOn })
+  return tokenSavedOn
 }
 
-const TOKEN_DURATION = 30 * 24 * 3600 * 1000
+export const TOKEN_DURATION = 30 * 24 * 3600 * 1000
 
 export async function clearOldAccessToken() {
   const duration = Date.now() - (await getUserConfig()).tokenSavedOn
