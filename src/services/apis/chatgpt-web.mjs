@@ -167,10 +167,14 @@ function isOfficialChatGptWebUrl(apiUrl) {
 // A 401 from chatgpt.com, or a token_expired 401 from a custom endpoint, means the session
 // token was rejected: fetch a fresh one from /api/auth/session for the next request. A refresh
 // that fails for another reason (CLOUDFLARE, a network error) reports that error instead.
-async function throwIfSessionRejected(resp, body, apiUrl, accessToken, accessTokenSavedOn) {
+// readBody is only called for a custom endpoint: a chatgpt.com 401 is decided by its status, so
+// recovery starts even if the error body never finishes.
+async function throwIfSessionRejected(resp, readBody, apiUrl, accessToken, accessTokenSavedOn) {
   if (resp.status !== 401) return
-  const isExpired = body?.detail?.code === 'token_expired' || body?.error?.code === 'token_expired'
-  if (!isExpired && !isOfficialChatGptWebUrl(apiUrl)) return
+  if (!isOfficialChatGptWebUrl(apiUrl)) {
+    const body = await readBody()
+    if (body?.detail?.code !== 'token_expired' && body?.error?.code !== 'token_expired') return
+  }
   await refreshRejectedChatGptAccessToken(accessToken, accessTokenSavedOn)
   throw new Error('UNAUTHORIZED')
 }
@@ -179,11 +183,14 @@ export async function sendWebsocketConversation(accessToken, options, accessToke
   const apiUrl = (await getUserConfig()).customChatGptWebApiUrl
   const resp = await fetch(`${apiUrl}/backend-api/conversation`, options)
   let parseError
-  const response = await resp.json().catch((error) => {
-    parseError = error
-    return {}
-  })
-  await throwIfSessionRejected(resp, response, apiUrl, accessToken, accessTokenSavedOn)
+  let body
+  const readBody = () =>
+    (body ??= resp.json().catch((error) => {
+      parseError = error
+      return {}
+    }))
+  await throwIfSessionRejected(resp, readBody, apiUrl, accessToken, accessTokenSavedOn)
+  const response = await readBody()
   if (parseError) throw parseError
   console.debug(`request: ws /conversation`, response)
   return { conversationId: response.conversation_id, wsRequestId: response.websocket_request_id }
@@ -469,14 +476,16 @@ export async function generateAnswersWithChatgptWebApi(
           if (resp.status === 403) {
             throw new Error('CLOUDFLARE')
           }
-          const error = await resp.json().catch(() => ({}))
+          let body
+          const readBody = () => (body ??= resp.json().catch(() => ({})))
           await throwIfSessionRejected(
             resp,
-            error,
+            readBody,
             config.customChatGptWebApiUrl,
             accessToken,
             accessTokenSavedOn,
           )
+          const error = await readBody()
           throw new Error(
             !isEmpty(error) ? JSON.stringify(error) : `${resp.status} ${resp.statusText}`,
           )

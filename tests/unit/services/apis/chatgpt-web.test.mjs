@@ -153,6 +153,21 @@ test('a token_expired 401 in WebSocket mode refreshes the cached token', async (
   assert.equal(await storedToken(), 'session-token')
 })
 
+// A chatgpt.com 401 whose body never finishes arriving.
+const openBody401 = () => new Response(new ReadableStream({ start() {} }), { status: 401 })
+
+for (const websocket of [false, true]) {
+  test(`a chatgpt.com 401 with an unfinished body refreshes (websocket: ${websocket})`, async (t) => {
+    if (websocket) mockWebSocket(t)
+    const fetchMock = mockChatgptFetch(t, { websocket, conversation: openBody401 })
+
+    await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+    assert.equal(fetchMock.sessionRequests(), 1)
+    assert.equal(await storedToken(), 'session-token')
+  })
+}
+
 test('an HTML 401 from chatgpt.com in WebSocket mode refreshes the cached token', async (t) => {
   mockWebSocket(t)
   const fetchMock = mockChatgptFetch(t, {
