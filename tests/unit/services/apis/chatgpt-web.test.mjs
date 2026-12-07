@@ -497,6 +497,15 @@ test('a failed session refresh is tried once and reports UNAUTHORIZED', async (t
   assert.equal(await storedToken(), 'expired-token')
 })
 
+test('a session response with a null body reports UNAUTHORIZED', async (t) => {
+  const fetchMock = mockChatgptFetch(t, { session: () => jsonResponse(null) })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
 test('a refresh blocked by Cloudflare reports CLOUDFLARE', async (t) => {
   const fetchMock = mockChatgptFetch(t, { session: () => new Response('', { status: 403 }) })
 

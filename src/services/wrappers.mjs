@@ -43,7 +43,7 @@ async function fetchChatGptSessionAccessToken(signal) {
     throw new Error('CLOUDFLARE')
   }
   const data = await resp.json().catch(() => ({}))
-  if (!data.accessToken) {
+  if (!data?.accessToken) {
     throw new Error('UNAUTHORIZED')
   }
   return data.accessToken
