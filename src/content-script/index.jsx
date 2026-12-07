@@ -10,6 +10,7 @@ import {
   getPreferredLanguageKey,
   getUserConfig,
   isUsingChatgptWebModel,
+  RECOVERED_TOKEN_KEY,
   setAccessToken,
   setUserConfig,
 } from '../config/index.mjs'
@@ -985,7 +986,12 @@ async function run() {
       await manageChatGptTabState()
 
       Browser.storage.onChanged.addListener(async (changes, areaName) => {
-        console.debug('[content] Storage changed:', changes, 'in area:', areaName)
+        // Recovery's replacement token is a credential: keep it out of the log.
+        const loggedChanges =
+          RECOVERED_TOKEN_KEY in changes
+            ? { ...changes, [RECOVERED_TOKEN_KEY]: 'REDACTED' }
+            : changes
+        console.debug('[content] Storage changed:', loggedChanges, 'in area:', areaName)
         try {
           const chatGptTabKeys = new Set([
             'activeApiModes',

@@ -248,6 +248,8 @@ test('a token saved after the last check before the recovery write is used next'
 
   assert.equal(fetchMock.sessionRequests(), 1)
   assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'page-token'])
+  // The late write is removed again, so its unused token does not stay in storage.
+  assert.equal(recoveryRecord(), null)
 })
 
 test('a later save of the same token takes precedence over the replacement', async (t) => {
@@ -524,6 +526,45 @@ test('a session request that does not answer in time reports UNAUTHORIZED', asyn
   await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
   assert.equal(fetchMock.sessionRequests(), 2)
   assert.equal(await storedToken(), 'session-token')
+})
+
+test('the refresh deadline also covers a stalled cookie read', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const sessionSignals = []
+  mockChatgptFetch(t, {
+    session: (init) => {
+      sessionSignals.push(init.signal.aborted)
+      return jsonResponse({ accessToken: 'session-token' })
+    },
+  })
+  let releaseCookies
+  let cookieReads = 0
+  let finished = false
+  const answer = (value, callback) => (callback ? callback(value) : Promise.resolve(value))
+  globalThis.chrome.cookies = {
+    get: (details, callback) => answer({ name: 'oai-did', value: 'device-id' }, callback),
+    getAll: (details, callback) => {
+      // The conversation's cookie read answers; recovery's stalls until recovery gives up.
+      if (finished || ++cookieReads === 1) return answer([], callback)
+      const cookies = new Promise((resolve) => (releaseCookies = () => resolve([])))
+      Promise.resolve().then(() => t.mock.timers.tick(10 * 1000))
+      return callback ? cookies.then(callback) : cookies
+    },
+  }
+  // The polyfill keeps its wrapper of chrome.cookies, so the stub stays inert after this test.
+  t.after(() => {
+    finished = true
+    delete globalThis.chrome.cookies
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  // Cookies that arrive after the deadline lead only to an aborted request, and nothing is stored.
+  releaseCookies()
+  await new Promise((resolve) => globalThis.setImmediate(resolve))
+  assert.deepEqual(sessionSignals, [true])
+  assert.equal(recoveryRecord(), undefined)
+  assert.equal(await storedToken(), 'expired-token')
 })
 
 test('a page save removes the recovery record', async (t) => {

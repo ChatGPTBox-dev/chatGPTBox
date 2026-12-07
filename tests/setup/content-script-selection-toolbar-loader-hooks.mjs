@@ -43,6 +43,7 @@ const sources = {
     export const getPreferredLanguageKey = async () => 'en'
     export const getUserConfig = () => globalThis.__SELECTION_TOOLBAR_TEST__.getUserConfig()
     export const isUsingChatgptWebModel = () => false
+    export const RECOVERED_TOKEN_KEY = 'chatgptRecoveredAccessToken'
     export const setAccessToken = async () => {}
     export const setUserConfig = async () => {}
   `,
