@@ -103,9 +103,9 @@ export async function getChatGptAccessToken() {
  * token (rejectedTokenSavedOn, from getChatGptAccessTokenEntry), and the result is dropped if
  * the cache changed while the session request was pending. It expires TOKEN_DURATION after
  * the recovery, like a saved token, and any later token save clears it.
- * A session request that fails before its response arrives (CLOUDFLARE, a network error)
- * rejects with that error; one that gives no readable token or takes longer than
- * SESSION_REFRESH_TIMEOUT rejects with UNAUTHORIZED.
+ * A session request answered with HTTP 403 rejects with CLOUDFLARE, and one that fails before
+ * its response arrives rejects with that network error; one that gives no readable token or
+ * takes longer than SESSION_REFRESH_TIMEOUT rejects with UNAUTHORIZED.
  * @param {string} rejectedToken
  * @param {number} [rejectedTokenSavedOn]
  */
@@ -138,28 +138,14 @@ export async function refreshRejectedChatGptAccessToken(rejectedToken, rejectedT
     after.token !== before.token
   )
     return
-  const savedOn = Date.now()
   await Browser.storage.local.set({
     [RECOVERED_TOKEN_KEY]: {
       rejected: before.accessToken,
       rejectedSavedOn: before.tokenSavedOn,
       token,
-      savedOn,
+      savedOn: Date.now(),
     },
   })
-  // A token saved between the check above and this write already cleared the record, and this
-  // write put it back: remove it again so the unused token does not stay in storage.
-  const stored = await Browser.storage.local.get([
-    'accessToken',
-    'tokenSavedOn',
-    RECOVERED_TOKEN_KEY,
-  ])
-  if (
-    (stored.accessToken !== before.accessToken || stored.tokenSavedOn !== before.tokenSavedOn) &&
-    stored[RECOVERED_TOKEN_KEY]?.token === token &&
-    stored[RECOVERED_TOKEN_KEY].savedOn === savedOn
-  )
-    await Browser.storage.local.set({ [RECOVERED_TOKEN_KEY]: null })
 }
 
 export async function getBingAccessToken() {

@@ -11,11 +11,12 @@ let generateAnswersWithChatgptWebApi
 let getChatGptAccessToken
 let getChatGptAccessTokenEntry
 let setAccessToken
+let getExportableStorageData
 
 before(async () => {
   const chatgptWeb = await import('../../../../src/services/apis/chatgpt-web.mjs')
   generateAnswersWithChatgptWebApi = chatgptWeb.generateAnswersWithChatgptWebApi
-  ;({ setAccessToken } = await import('../../../../src/config/index.mjs'))
+  ;({ setAccessToken, getExportableStorageData } = await import('../../../../src/config/index.mjs'))
   const wrappers = await import('../../../../src/services/wrappers.mjs')
   getChatGptAccessToken = wrappers.getChatGptAccessToken
   getChatGptAccessTokenEntry = wrappers.getChatGptAccessTokenEntry
@@ -248,8 +249,12 @@ test('a token saved after the last check before the recovery write is used next'
 
   assert.equal(fetchMock.sessionRequests(), 1)
   assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'page-token'])
-  // The late write is removed again, so its unused token does not stay in storage.
-  assert.equal(recoveryRecord(), null)
+  // The late write stays unused until the next token save, and Export All Data leaves it out.
+  assert.equal(recoveryRecord()?.token, 'session-token')
+  const exported = await getExportableStorageData()
+  assert.equal(exported.accessToken, 'page-token')
+  assert.equal('chatgptRecoveredAccessToken' in exported, false)
+  assert.equal(JSON.stringify(exported).includes('session-token'), false)
 })
 
 test('a later save of the same token takes precedence over the replacement', async (t) => {

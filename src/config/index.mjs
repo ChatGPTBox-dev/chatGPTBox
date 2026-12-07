@@ -2293,6 +2293,14 @@ export async function setUserConfig(value) {
 // { rejected, rejectedSavedOn, token, savedOn }.
 export const RECOVERED_TOKEN_KEY = 'chatgptRecoveredAccessToken'
 
+// The data Export All Data saves: all of storage.local except the recovery record, whose token
+// is internal and may belong to a cache entry that was already replaced.
+export async function getExportableStorageData() {
+  const data = await Browser.storage.local.get(null)
+  delete data[RECOVERED_TOKEN_KEY]
+  return data
+}
+
 export async function setAccessToken(accessToken) {
   const tokenSavedOn = Date.now()
   // A new cache entry makes any recovery record stale: drop its token in the same write.
