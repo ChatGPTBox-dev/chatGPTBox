@@ -587,26 +587,55 @@ test('the refresh deadline also covers a stalled cookie read', async (t) => {
   assert.equal(await storedToken(), 'expired-token')
 })
 
-test('restoring a backup of the replaced entry does not reactivate the recovery record', async (t) => {
-  mockChatgptFetch(t)
-  const rejectedEntry = await getChatGptAccessTokenEntry()
-  await assert.rejects(generate(rejectedEntry), { message: 'UNAUTHORIZED' })
-  // The page saves a new token; a late recovery write could leave a record behind.
-  await setAccessToken('page-token')
+// A recovery record left behind for the entry ('expired-token', rejectedSavedOn), while the
+// cached entry has since moved on to `current`.
+const retainRecoveryRecord = (rejectedSavedOn, current) =>
   globalThis.__TEST_BROWSER_SHIM__.setStorage({
+    ...current,
     chatgptRecoveredAccessToken: {
       rejected: 'expired-token',
-      rejectedSavedOn: rejectedEntry.tokenSavedOn,
+      rejectedSavedOn,
       token: 'session-token',
       savedOn: Date.now(),
     },
   })
 
-  // A backup of the old entry, carrying a record of its own, is imported.
+test('restoring a backup of the replaced entry does not reactivate the recovery record', async () => {
+  const rejectedSavedOn = Date.now() - 1000
+  retainRecoveryRecord(rejectedSavedOn, { accessToken: 'page-token', tokenSavedOn: Date.now() })
+  assert.equal(await storedToken(), 'page-token')
+
   await importDataIntoStorage(Browser.storage.local, {
     accessToken: 'expired-token',
-    tokenSavedOn: rejectedEntry.tokenSavedOn,
-    chatgptRecoveredAccessToken: { rejected: 'x', rejectedSavedOn: 0, token: 'y', savedOn: 0 },
+    tokenSavedOn: rejectedSavedOn,
+  })
+
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('restoring only the save time of the replaced entry does not reactivate the record', async () => {
+  const rejectedSavedOn = Date.now() - 1000
+  // The page saved the same token again later, so the record no longer applies.
+  retainRecoveryRecord(rejectedSavedOn, { accessToken: 'expired-token', tokenSavedOn: Date.now() })
+  assert.equal(await storedToken(), 'expired-token')
+
+  await importDataIntoStorage(Browser.storage.local, { tokenSavedOn: rejectedSavedOn })
+
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a recovery record in a backup file is not restored', async () => {
+  const { tokenSavedOn } = await getChatGptAccessTokenEntry()
+
+  await importDataIntoStorage(Browser.storage.local, {
+    chatgptRecoveredAccessToken: {
+      rejected: 'expired-token',
+      rejectedSavedOn: tokenSavedOn,
+      token: 'file-token',
+      savedOn: Date.now(),
+    },
   })
 
   assert.equal(recoveryRecord(), null)
