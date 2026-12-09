@@ -10,6 +10,7 @@ import {
   getPreferredLanguageKey,
   getUserConfig,
   isUsingChatgptWebModel,
+  RECOVERED_TOKEN_KEY,
   setAccessToken,
   setUserConfig,
 } from '../config/index.mjs'
@@ -27,7 +28,7 @@ import { getPreferredLanguage } from '../config/language.mjs'
 import '../_locales/i18n-react'
 import { changeLanguage } from 'i18next'
 import { initSession } from '../services/init-session.mjs'
-import { getChatGptAccessToken, registerPortListener } from '../services/wrappers.mjs'
+import { getChatGptAccessTokenEntry, registerPortListener } from '../services/wrappers.mjs'
 import { generateAnswersWithChatgptWebApi } from '../services/apis/chatgpt-web.mjs'
 import WebJumpBackNotification from '../components/WebJumpBackNotification'
 import { getPortErrorMessage, shouldDelegatePortError } from './port-error.mjs'
@@ -909,7 +910,7 @@ function ensureChatGptPortListenerRegistered() {
             '[content] Session is for ChatGPT Web Model, processing request for question:',
             session.question,
           )
-          const accessToken = await getChatGptAccessToken()
+          const { token: accessToken, tokenSavedOn } = await getChatGptAccessTokenEntry()
           if (!isLatestSessionRequest()) {
             console.debug('[content] Skipping a superseded ChatGPT Web session request.')
             return
@@ -919,7 +920,13 @@ function ensureChatGptPortListenerRegistered() {
             port.postMessage({ error: 'Missing ChatGPT access token.' })
             return
           }
-          await generateAnswersWithChatgptWebApi(port, session.question, session, accessToken)
+          await generateAnswersWithChatgptWebApi(
+            port,
+            session.question,
+            session,
+            accessToken,
+            tokenSavedOn,
+          )
           console.log('[content] generateAnswersWithChatgptWebApi call completed.')
         } else {
           console.debug(
@@ -979,7 +986,12 @@ async function run() {
       await manageChatGptTabState()
 
       Browser.storage.onChanged.addListener(async (changes, areaName) => {
-        console.debug('[content] Storage changed:', changes, 'in area:', areaName)
+        // Recovery's replacement token is a credential: keep it out of the log.
+        const loggedChanges =
+          RECOVERED_TOKEN_KEY in changes
+            ? { ...changes, [RECOVERED_TOKEN_KEY]: 'REDACTED' }
+            : changes
+        console.debug('[content] Storage changed:', loggedChanges, 'in area:', areaName)
         try {
           const chatGptTabKeys = new Set([
             'activeApiModes',

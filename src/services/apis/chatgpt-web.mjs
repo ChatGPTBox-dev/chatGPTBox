@@ -3,6 +3,7 @@
 import { fetchSSE } from '../../utils/fetch-sse.mjs'
 import { isEmpty } from 'lodash-es'
 import { getUserConfig, Models } from '../../config/index.mjs'
+import { refreshRejectedChatGptAccessToken } from '../wrappers.mjs'
 import { pushRecord, setAbortController } from './shared.mjs'
 import Browser from 'webextension-polyfill'
 import { v4 as uuidv4 } from 'uuid'
@@ -155,9 +156,45 @@ export async function isNeedWebsocket(accessToken) {
   )
 }
 
-export async function sendWebsocketConversation(accessToken, options) {
+function isOfficialChatGptWebUrl(apiUrl) {
+  try {
+    return new URL(apiUrl).origin === 'https://chatgpt.com'
+  } catch {
+    return false
+  }
+}
+
+// A 401 from chatgpt.com, or a token_expired 401 from a custom endpoint, means the session
+// token was rejected: fetch a fresh one from /api/auth/session for the next request. A refresh
+// that fails for another reason (CLOUDFLARE, a network error) reports that error instead.
+// readBody is only called for a custom endpoint: a chatgpt.com 401 is decided by its status, so
+// recovery starts even if the error body never finishes, and the unread body is cancelled
+// without waiting for the cancellation.
+async function throwIfSessionRejected(resp, readBody, apiUrl, accessToken, accessTokenSavedOn) {
+  if (resp.status !== 401) return
+  if (isOfficialChatGptWebUrl(apiUrl)) {
+    resp.body?.cancel().catch(() => {})
+  } else {
+    const body = await readBody()
+    if (body?.detail?.code !== 'token_expired' && body?.error?.code !== 'token_expired') return
+  }
+  await refreshRejectedChatGptAccessToken(accessToken, accessTokenSavedOn)
+  throw new Error('UNAUTHORIZED')
+}
+
+export async function sendWebsocketConversation(accessToken, options, accessTokenSavedOn) {
   const apiUrl = (await getUserConfig()).customChatGptWebApiUrl
-  const response = await fetch(`${apiUrl}/backend-api/conversation`, options).then((r) => r.json())
+  const resp = await fetch(`${apiUrl}/backend-api/conversation`, options)
+  let parseError
+  let body
+  const readBody = () =>
+    (body ??= resp.json().catch((error) => {
+      parseError = error
+      return {}
+    }))
+  await throwIfSessionRejected(resp, readBody, apiUrl, accessToken, accessTokenSavedOn)
+  const response = await readBody()
+  if (parseError) throw parseError
   console.debug(`request: ws /conversation`, response)
   return { conversationId: response.conversation_id, wsRequestId: response.websocket_request_id }
 }
@@ -210,8 +247,15 @@ export async function registerWebsocket(accessToken) {
  * @param {string} question
  * @param {Session} session
  * @param {string} accessToken
+ * @param {number} [accessTokenSavedOn] save time of the cache entry accessToken came from
  */
-export async function generateAnswersWithChatgptWebApi(port, question, session, accessToken) {
+export async function generateAnswersWithChatgptWebApi(
+  port,
+  question,
+  session,
+  accessToken,
+  accessTokenSavedOn,
+) {
   let wsCallback
   let cleanController = () => {}
   const removeWebsocketCallback = () => {
@@ -378,7 +422,11 @@ export async function generateAnswersWithChatgptWebApi(port, question, session, 
     }
     wsCallbacks.push(wsCallback)
     try {
-      const { conversationId, wsRequestId } = await sendWebsocketConversation(accessToken, options)
+      const { conversationId, wsRequestId } = await sendWebsocketConversation(
+        accessToken,
+        options,
+        accessTokenSavedOn,
+      )
       if (controller.signal.aborted) {
         removeWebsocketCallback()
         cleanController()
@@ -431,7 +479,16 @@ export async function generateAnswersWithChatgptWebApi(port, question, session, 
           if (resp.status === 403) {
             throw new Error('CLOUDFLARE')
           }
-          const error = await resp.json().catch(() => ({}))
+          let body
+          const readBody = () => (body ??= resp.json().catch(() => ({})))
+          await throwIfSessionRejected(
+            resp,
+            readBody,
+            config.customChatGptWebApiUrl,
+            accessToken,
+            accessTokenSavedOn,
+          )
+          const error = await readBody()
           throw new Error(
             !isEmpty(error) ? JSON.stringify(error) : `${resp.status} ${resp.statusText}`,
           )
