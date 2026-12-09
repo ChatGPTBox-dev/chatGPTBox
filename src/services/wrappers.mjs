@@ -111,6 +111,10 @@ export function handlePortError(session, port, err, translate = t) {
     }
   }
   const message = typeof err?.message === 'string' ? err.message : ''
+  if (err?.translationKey) {
+    postError(translate(err.translationKey, err.translationParams))
+    return
+  }
   if (transportErrorSummaryKey) {
     const details = [
       translate(transportErrorSummaryKey),

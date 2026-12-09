@@ -95,6 +95,7 @@
   "Retry": "Retry",
   "Exceeded maximum context length": "Exceeded maximum context length, please clear the conversation and try again",
   "Claude reached the response token limit. Increase Max Response Token Length and try again.": "Claude reached the response token limit. Increase Max Response Token Length and try again.",
+  "The answer reached the Max Response Token Length of {{maxTokens}} tokens. Increase it in Advanced settings and try again.": "The answer reached the Max Response Token Length of {{maxTokens}} tokens. Increase it in Advanced settings and try again.",
   "Claude reached the model context window limit. Clear the conversation and try again.": "Claude reached the model context window limit. Clear the conversation and try again.",
   "Claude declined to respond to this request.": "Claude declined to respond to this request.",
   "Claude response stream ended before completion.": "Claude response stream ended before completion.",
