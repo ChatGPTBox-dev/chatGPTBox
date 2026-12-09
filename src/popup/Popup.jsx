@@ -1,11 +1,6 @@
 import '@picocss/pico'
 import { useEffect, useRef, useState } from 'react'
-import {
-  defaultConfig,
-  getPreferredLanguageKey,
-  getUserConfig,
-  setUserConfig,
-} from '../config/index.mjs'
+import { defaultConfig, getPreferredLanguageKey, getUserConfig } from '../config/index.mjs'
 import { Tab, TabList, TabPanel, Tabs } from 'react-tabs'
 import 'react-tabs/style/react-tabs.css'
 import './styles.scss'
@@ -19,7 +14,11 @@ import {
   mergeConfigUpdate,
   queueConfigWrite,
 } from './popup-config-utils.mjs'
-import { expandApiModeListConfigUpdate } from './api-mode-config-utils.mjs'
+import {
+  API_MODE_LIST_CONFIG_KEYS,
+  expandApiModeListConfigUpdate,
+} from './api-mode-config-utils.mjs'
+import { commitProviderOverride, savePopupConfig } from '../services/local-session-client.mjs'
 import { GeneralPart } from './sections/GeneralPart'
 import { FeaturePages } from './sections/FeaturePages'
 import { AdvancedPart } from './sections/AdvancedPart'
@@ -89,9 +88,52 @@ function Popup() {
   // follow-up work on persist failure opt into propagateError.
   const updateConfig = async (value, options = {}) => {
     const rawValue = value && typeof value === 'object' ? value : {}
-    const nextValue = expandApiModeListConfigUpdate(latestConfigRef.current, rawValue)
-    const { propagateError = false } = options && typeof options === 'object' ? options : {}
+    const {
+      propagateError = false,
+      providerOverride,
+      apiModeEdit,
+      expectedConfig: expectedEditConfig = {},
+    } = options && typeof options === 'object' ? options : {}
+    // Both override and row edits are calculated against the committed background state.
+    const deferredUpdate = Boolean(providerOverride || apiModeEdit)
+    const nextValue = deferredUpdate
+      ? {}
+      : expandApiModeListConfigUpdate(latestConfigRef.current, rawValue)
+    const snapshotKeys = [
+      ...API_MODE_LIST_CONFIG_KEYS,
+      'providerSecrets',
+      'customOpenAIProviders',
+      'apiMode',
+    ]
+    // Full snapshots were built from the rendered config, not necessarily
+    // the newest optimistic state. Do not authorize a stale map using a newer
+    // baseline. Explicitly selecting the legacy custom model is a direct intent.
+    const expectedConfig = apiModeEdit
+      ? expectedEditConfig
+      : Object.fromEntries(
+          Object.keys(nextValue)
+            .filter(
+              (key) =>
+                snapshotKeys.includes(key) && !(key === 'apiMode' && rawValue.apiMode === null),
+            )
+            .map((key) => [
+              key,
+              Object.hasOwn(rawValue, key) ? config[key] : latestConfigRef.current[key],
+            ]),
+        )
     const requestId = ++updateConfigRequestIdRef.current
+    const settleCommittedPatch = (patch) => {
+      persistedConfigRef.current = mergeConfigUpdate(persistedConfigRef.current, patch)
+      const settledPatch = Object.fromEntries(
+        Object.entries(patch).filter(
+          ([key]) => (latestTouchedRequestByKeyRef.current[key] ?? 0) <= requestId,
+        ),
+      )
+      for (const key of Object.keys(settledPatch))
+        latestTouchedRequestByKeyRef.current[key] = requestId
+      latestConfigRef.current = mergeConfigUpdate(latestConfigRef.current, settledPatch)
+      setConfig((currentConfig) => mergeConfigUpdate(currentConfig, settledPatch))
+    }
     for (const key of Object.keys(nextValue)) {
       latestTouchedRequestByKeyRef.current[key] = requestId
     }
@@ -99,13 +141,31 @@ function Popup() {
     setConfig((currentConfig) => {
       return mergeConfigUpdate(currentConfig, nextValue)
     })
-    const { writePromise, nextQueue } = queueConfigWrite(writeQueueRef.current, () =>
-      setUserConfig(nextValue),
-    )
+    const { writePromise, nextQueue } = queueConfigWrite(writeQueueRef.current, async () => {
+      try {
+        const persistedValue = providerOverride
+          ? await commitProviderOverride(providerOverride)
+          : await savePopupConfig(apiModeEdit ? rawValue : nextValue, expectedConfig, apiModeEdit)
+        if (deferredUpdate) settleCommittedPatch(persistedValue)
+        else persistedConfigRef.current = mergeConfigUpdate(persistedConfigRef.current, nextValue)
+      } catch (error) {
+        // A conflicting full snapshot or stale editor must not overwrite committed
+        // bindings. Refresh the affected settings before later queued edits run.
+        if (deferredUpdate || Object.keys(expectedConfig).length > 0) {
+          const committed = await getUserConfig().catch(() => null)
+          if (committed)
+            settleCommittedPatch(
+              Object.fromEntries(
+                [...snapshotKeys, 'modelName'].map((key) => [key, committed[key]]),
+              ),
+            )
+        }
+        throw error
+      }
+    })
     writeQueueRef.current = nextQueue
     try {
       await writePromise
-      persistedConfigRef.current = mergeConfigUpdate(persistedConfigRef.current, nextValue)
       return { ok: true, error: null }
     } catch (error) {
       const rollbackPatch = buildConfigRollbackPatch(
@@ -119,6 +179,9 @@ function Popup() {
         setConfig((currentConfig) => mergeConfigUpdate(currentConfig, rollbackPatch))
       }
       console.error('[popup] Failed to persist config update', error)
+      if (apiModeEdit || (!providerOverride && Object.keys(expectedConfig).length > 0)) {
+        window.alert(`${t('Settings')}: ${t('Error')}. ${t('Retry')}.`)
+      }
       if (propagateError) throw error
       return { ok: false, error }
     }
