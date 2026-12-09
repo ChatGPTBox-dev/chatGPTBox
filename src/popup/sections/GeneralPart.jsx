@@ -19,29 +19,26 @@ import { languageList } from '../../config/language.mjs'
 import PropTypes from 'prop-types'
 import { config as menuConfig } from '../../content-script/menu-tools'
 import { PencilIcon } from '@primer/octicons-react'
-import { importDataIntoStorage } from './import-data-cleanup.mjs'
+import { prepareExportData } from './import-data-cleanup.mjs'
 import { resolveOpenAICompatibleRequest } from '../../services/apis/provider-registry.mjs'
+import { importLocalData } from '../../services/local-session-client.mjs'
 import {
   getApiModeDisplayLabel,
   getSelectedApiModeOptionValue,
   UNMATCHED_API_MODE_VALUE,
 } from './api-modes-provider-utils.mjs'
 import {
-  buildProviderOverrideFinalConfigUpdate,
   createProviderApiKeyDraftSelectionSignature,
   resolveOverrideCommitContext,
-  resolveCommittedMigratedSessions,
   resolveCommittedOverrideSourceProvider,
   resolvePersistedProviderApiKeyForSelection,
   shouldResetProviderApiKeyDraftAfterPersistFailure,
 } from './general-provider-override-utils.mjs'
 import {
-  buildSelectedModeProviderSecretOverrideUpdate,
   buildProviderSecretUpdate,
   createProviderSecretOverrideCommitSelectionSignature,
   hasSelectedModeOwnProviderSecretOverride,
   resolveProviderSecretTargetId,
-  rollbackProviderSecretOverrideSessionMigration,
 } from './provider-secret-utils.mjs'
 
 GeneralPart.propTypes = {
@@ -70,13 +67,6 @@ function getProviderApiKeySetupUrl(providerId) {
       return 'https://console.mistral.ai/api-keys'
     default:
       return ''
-  }
-}
-
-function normalizeLoadedSessionsResult(stored) {
-  return {
-    ok: true,
-    sessions: Array.isArray(stored?.sessions) ? stored.sessions : [],
   }
 }
 
@@ -111,6 +101,8 @@ export function GeneralPart({
     config.customApiModes,
     config.azureDeploymentName,
     config.ollamaModelName,
+    config.geminiWebModel,
+    config.geminiWebExtendedThinking,
   ])
 
   const selectedProviderSession =
@@ -123,6 +115,7 @@ export function GeneralPart({
         config.apiMode,
         t,
         Array.isArray(config.customOpenAIProviders) ? config.customOpenAIProviders : [],
+        config,
       ) || t(Models.customModel.desc)
     : modelNameToDesc(config.modelName, t, config.customModelName)
   const selectedProviderRequest = resolveOpenAICompatibleRequest(config, selectedProviderSession)
@@ -178,15 +171,6 @@ export function GeneralPart({
     setProviderApiKeyDraft(selectedProviderApiKey)
   }, [selectedProviderApiKey, selectedProviderId, selectedProviderSecretTargetId])
 
-  const loadLatestSessions = async () => {
-    try {
-      const stored = await Browser.storage.local.get('sessions')
-      return normalizeLoadedSessionsResult(stored)
-    } catch {
-      return { ok: false, sessions: [] }
-    }
-  }
-
   const commitSelectedModeProviderKeyOverride = async (nextApiKey) => {
     const normalizedNextApiKey = String(nextApiKey || '').trim()
     overrideCommitPendingCountRef.current += 1
@@ -197,7 +181,7 @@ export function GeneralPart({
     const commitSelectionSignature = selectedOverrideCommitSelectionSignature
     const runCommit = async () => {
       try {
-        const { committedConfig, existingProviders } = await resolveOverrideCommitContext(
+        const { committedConfig } = await resolveOverrideCommitContext(
           getCommittedConfig,
           selectedProviderId,
         )
@@ -211,115 +195,41 @@ export function GeneralPart({
         ) {
           return
         }
-        const { overrideSourceProvider } = resolveCommittedOverrideSourceProvider(
-          committedConfig,
-          selectedProviderSecretTargetId,
-        )
+        const { committedSelectedProviderRequest, overrideSourceProvider } =
+          resolveCommittedOverrideSourceProvider(committedConfig, selectedProviderSecretTargetId)
 
-        if (!overrideSourceProvider) {
+        if (
+          !overrideSourceProvider ||
+          committedSelectedProviderRequest?.requestUrl !== selectedProviderRequest?.requestUrl ||
+          resolveProviderSecretTargetId(committedSelectedProviderRequest) !==
+            selectedProviderSecretTargetId ||
+          createProviderSecretOverrideCommitSelectionSignature(
+            selectedProviderSecretTargetId,
+            committedConfig.apiMode,
+          ) !== commitSelectionSignature
+        ) {
           console.warn('[popup] Selected provider disappeared before provider override commit')
           return
         }
 
-        const { configUpdate, sessionMigration, cleanupCandidateProviderId } =
-          buildSelectedModeProviderSecretOverrideUpdate(
-            committedConfig,
-            selectedProviderSecretTargetId,
-            normalizedNextApiKey,
-            overrideSourceProvider,
-            existingProviders,
-          )
-
-        const committedSessionsResult = await resolveCommittedMigratedSessions(
-          loadLatestSessions,
-          sessionMigration,
-        )
-        if (!committedSessionsResult.ok) {
-          return
-        }
-        const latestSessions = committedSessionsResult.sessions
-        const updatedSessions = committedSessionsResult.migratedSessions
-        if (
-          !isOverrideCommitCurrent(
-            commitGeneration,
-            overrideCommitGenerationRef.current,
-            commitSelectionSignature,
-            overrideCommitSelectionSignatureRef.current,
-          )
-        ) {
-          return
-        }
-
-        if (updatedSessions !== latestSessions) {
-          try {
-            await Browser.storage.local.set({ sessions: updatedSessions })
-          } catch (error) {
-            console.error(
-              '[popup] Failed to persist migrated sessions for provider override',
-              error,
-            )
-            return
-          }
-        }
-
-        const rollbackMigratedSessions = async (message, error) => {
-          if (updatedSessions === latestSessions || !sessionMigration) return
-          if (error) {
-            console.error(message, error)
-          } else {
-            console.error(message)
-          }
-
-          const currentSessionsResult = await loadLatestSessions()
-          if (!currentSessionsResult.ok) {
-            console.error(
-              '[popup] Failed to reload sessions for provider override selective rollback',
-            )
-            return
-          }
-          const rolledBackSessions = rollbackProviderSecretOverrideSessionMigration(
-            currentSessionsResult.sessions,
-            latestSessions,
-            sessionMigration,
-          )
-          if (rolledBackSessions === currentSessionsResult.sessions) return
-          try {
-            await Browser.storage.local.set({ sessions: rolledBackSessions })
-          } catch (rollbackError) {
-            console.error(
-              '[popup] Failed to persist selective rollback for provider override sessions',
-              rollbackError,
-            )
-          }
-        }
-
-        const shouldPreserveCurrentSelection = !isOverrideCommitCurrent(
-          commitGeneration,
-          overrideCommitGenerationRef.current,
-          commitSelectionSignature,
-          overrideCommitSelectionSignatureRef.current,
-        )
-        const finalConfigUpdate = buildProviderOverrideFinalConfigUpdate(
-          cleanupCandidateProviderId,
-          committedConfig,
-          configUpdate,
-          updatedSessions,
-          shouldPreserveCurrentSelection,
-        )
-        if (Object.keys(finalConfigUpdate).length === 0) {
-          await rollbackMigratedSessions(
-            '[popup] Provider override produced no config update; attempting selective session rollback',
-          )
-          return
-        }
+        // The popup's config write queue orders selection changes around this
+        // single background transaction; no migrated transcript is sent back.
         try {
-          await updateConfig(finalConfigUpdate, { propagateError: true })
-        } catch (error) {
-          await rollbackMigratedSessions(
-            '[popup] Failed to persist provider override config update; attempting selective session rollback',
-            error,
+          await updateConfig(
+            {},
+            {
+              propagateError: true,
+              providerOverride: {
+                providerId: selectedProviderSecretTargetId,
+                apiKey: normalizedNextApiKey,
+                selectionSignature: commitSelectionSignature,
+                requestUrl: committedSelectedProviderRequest.requestUrl,
+              },
+            },
           )
-          return
+        } catch (error) {
+          console.error('[popup] Failed to persist provider override', error)
+          if (isMountedRef.current) window.alert(t(error.message || String(error)))
         }
       } finally {
         overrideCommitPendingCountRef.current = Math.max(
@@ -421,7 +331,6 @@ export function GeneralPart({
       isOverrideProviderKeyActionPending
     )
       return
-    setProviderApiKeyDraft('')
     void commitSelectedModeProviderKeyOverride('')
   }
 
@@ -510,7 +419,10 @@ export function GeneralPart({
                 e.currentTarget.value = selectedApiModeValue
                 return
               }
-              updateConfig({ apiMode })
+              updateConfig(
+                {},
+                { apiModeEdit: { kind: 'select', rows: apiModes, index: Number(e.target.value) } },
+              )
             }}
           >
             {selectedApiModeValue === UNMATCHED_API_MODE_VALUE && (
@@ -523,6 +435,7 @@ export function GeneralPart({
                 apiMode,
                 t,
                 Array.isArray(config.customOpenAIProviders) ? config.customOpenAIProviders : [],
+                config,
               )
               if (desc) {
                 return (
@@ -974,7 +887,9 @@ export function GeneralPart({
                 throw new Error('Invalid backup file')
               }
 
-              await importDataIntoStorage(Browser.storage.local, parsedData)
+              const result = await importLocalData(parsedData)
+              if (result?.cleanupFailed)
+                window.alert(t('Backup imported, but some old settings could not be removed.'))
               window.location.reload()
             } catch (error) {
               console.error('[popup] Failed to import data', error)
@@ -984,7 +899,7 @@ export function GeneralPart({
                   : error instanceof Error
                   ? error.message
                   : String(error ?? '')
-              window.alert(rawMessage ? `${t('Error')}: ${rawMessage}` : t('Error'))
+              window.alert(rawMessage ? `${t('Error')}: ${t(rawMessage)}` : t('Error'))
             }
           }}
         >
@@ -994,10 +909,10 @@ export function GeneralPart({
           className="secondary"
           onClick={async (e) => {
             e.preventDefault()
-            const blob = new Blob(
-              [JSON.stringify(await Browser.storage.local.get(null), null, 2)],
-              { type: 'text/json;charset=utf-8' },
-            )
+            const data = prepareExportData(await Browser.storage.local.get(null))
+            const blob = new Blob([JSON.stringify(data, null, 2)], {
+              type: 'text/json;charset=utf-8',
+            })
             FileSaver.saveAs(blob, 'chatgptbox-data.json')
           }}
         >

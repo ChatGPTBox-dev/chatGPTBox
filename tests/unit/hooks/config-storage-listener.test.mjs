@@ -56,7 +56,6 @@ test('mixed changes still update config when sessions are ignored', () => {
 
   assert.equal(updates.length, 1)
   assert.deepEqual(updates[0]({ themeMode: 'light' }), {
-    sessions: [{ id: 'session-1' }],
     themeMode: 'dark',
   })
 })
@@ -90,4 +89,38 @@ test('special storage keys remain own config properties without prototype mutati
   assert.equal(Object.hasOwn(config, '__proto__'), true)
   assert.equal(config.__proto__, specialValue)
   assert.equal({}.source, undefined)
+})
+
+test('internal backup and continuation keys are not merged into live UI configuration', () => {
+  const calls = []
+  const listener = createConfigStorageListener((update) =>
+    calls.push(update({ themeMode: 'light' })),
+  )
+  listener({ 'localSessionImport:test': { newValue: { apiKey: 'temporary' } } })
+  listener({ 'geminiWebContinuation:test': { newValue: { pending: true } } })
+  listener({ 'geminiWebContinuation:test': { newValue: undefined } })
+  assert.deepEqual(calls, [])
+  listener({
+    'localSessionImport:test': { newValue: undefined },
+    'geminiWebContinuation:test': { newValue: { revision: 'new' } },
+    themeMode: { newValue: 'dark' },
+  })
+  assert.deepEqual(calls, [{ themeMode: 'dark' }])
+})
+
+test('internal keys do not bypass the session-only filtering policy', () => {
+  const sessions = [{ id: 'session-1' }]
+  const changes = {
+    sessions: { newValue: sessions },
+    'geminiWebContinuation:test': { newValue: { pending: true } },
+    'localSessionImport:test': { newValue: undefined },
+  }
+  const ignored = collectUpdates()
+  createConfigStorageListener(ignored.setConfig)(changes)
+  assert.deepEqual(ignored.updates, [])
+
+  const included = collectUpdates()
+  createConfigStorageListener(included.setConfig, false)(changes)
+  assert.equal(included.updates.length, 1)
+  assert.deepEqual(included.updates[0]({ themeMode: 'light' }), { themeMode: 'light', sessions })
 })
