@@ -7,6 +7,7 @@ import {
   generateAnswersWithOpenAICompatibleApi,
 } from '../../../../src/services/apis/openai-api.mjs'
 import { claimLatestPortSessionRequest } from '../../../../src/services/wrappers.mjs'
+import { MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY } from '../../../../src/services/apis/shared.mjs'
 import { FETCH_REQUEST_FAILED } from '../../../../src/utils/fetch-sse.mjs'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
@@ -486,6 +487,50 @@ test('generateAnswersWithOpenAiApiCompat records an empty answer when finish_rea
   )
   assert.deepEqual(port.postedMessages.at(-1), { answer: null, done: true, session })
   assert.deepEqual(session.conversationRecords, [{ question: 'CurrentQ', answer: '' }])
+})
+
+test('generateAnswersWithOpenAiApiCompat rejects length-limited answers', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  setStorage({
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 256,
+    temperature: 0.25,
+  })
+
+  const session = {
+    modelName: 'chatgptApi4oMini',
+    conversationRecords: [],
+    isRetry: false,
+  }
+  const port = createFakePort()
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    createMockSseResponse([
+      'data: {"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}\n\n',
+    ]),
+  )
+
+  const error = await generateAnswersWithOpenAiApiCompat(
+    'https://api.example.com/v1',
+    port,
+    'CurrentQ',
+    session,
+    'sk-test',
+  ).catch((caughtError) => caughtError)
+
+  assert.equal(error.message, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.equal(error.translationKey, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.deepEqual(error.translationParams, { maxTokens: 256 })
+  assert.equal(
+    port.postedMessages.some((message) => message.done === false && message.answer === 'Part'),
+    true,
+  )
+  assert.equal(
+    port.postedMessages.some((message) => message.done === true),
+    false,
+  )
+  assert.deepEqual(session.conversationRecords, [])
+  assert.deepEqual(port.listenerCounts(), { onMessage: 0, onDisconnect: 0 })
 })
 
 test('generateAnswersWithOpenAiApiCompat ignores null deltas without coercing them into the answer', async (t) => {
