@@ -14,7 +14,7 @@ const stubs = new Map([
   ['react-i18next', 'test:conversation-i18n'],
   ['../DeleteButton', 'test:conversation-delete-button'],
   ['../../hooks/use-config.mjs', 'test:conversation-use-config'],
-  ['../../services/local-session.mjs', 'test:conversation-local-session'],
+  ['../../services/local-session-client.mjs', 'test:conversation-local-session'],
   ['uuid', 'test:conversation-uuid'],
   ['../../services/init-session.mjs', 'test:conversation-init-session'],
   ['lodash-es', 'test:conversation-lodash'],
@@ -40,11 +40,16 @@ const sources = {
       return null
     }
   `,
-  'test:conversation-item': 'export default function ConversationItem() { return null }',
+  'test:conversation-item': `
+    export default function ConversationItem(props) {
+      globalThis.__CONVERSATION_LIFECYCLE_TEST__.conversationItemProps = props
+      return null
+    }
+  `,
   'test:conversation-utils': `
     export const apiModeToModelName = () => 'test-model'
     export const createElementAtPosition = () => document.createElement('div')
-    export const getApiModesFromConfig = () => []
+    export const getApiModesFromConfig = (config) => config.customApiModes || []
     export const getUniquelySelectedApiModeIndex = () => -1
     export const isFirefox = () => globalThis.__CONVERSATION_LIFECYCLE_TEST__.isFirefox
     export const isMobile = () => globalThis.__CONVERSATION_LIFECYCLE_TEST__.isMobile
@@ -75,7 +80,11 @@ const sources = {
   `,
   'test:conversation-config': `
     export const getUserConfig = () => globalThis.__CONVERSATION_LIFECYCLE_TEST__.getUserConfig()
-    export const isUsingBingWebModel = () => globalThis.__CONVERSATION_LIFECYCLE_TEST__.foreground
+    export const isUsingBingWebModel = (session) =>
+      session?.apiMode?.groupName === 'bingWebModelKeys' ||
+      (!session?.apiMode && session?.modelName === 'test-model' && globalThis.__CONVERSATION_LIFECYCLE_TEST__.foreground)
+    export const isUsingGeminiWebModel = (session) =>
+      session?.apiMode?.groupName === 'bardWebModelKeys' || session?.modelName === 'bardWebFree'
     export const Models = { customModel: { desc: 'Custom Model' } }
   `,
   'test:conversation-i18n': 'export const useTranslation = () => ({ t: (value) => value })',
@@ -88,8 +97,14 @@ const sources = {
   'test:conversation-use-config': `
     export const useConfig = () => globalThis.__CONVERSATION_LIFECYCLE_TEST__.config
   `,
-  'test:conversation-local-session': 'export const createSession = async () => {}',
-  'test:conversation-uuid': `export const v4 = () => 'test-session-id'`,
+  'test:conversation-local-session': `
+    export const createSession = (...args) =>
+      globalThis.__CONVERSATION_LIFECYCLE_TEST__.createSession(...args)
+  `,
+  'test:conversation-uuid': `
+    let nextId = 0
+    export const v4 = () => 'test-session-id-' + ++nextId
+  `,
   'test:conversation-init-session': `
     export const initSession = (session) => ({ conversationRecords: [], ...session })
   `,
@@ -107,7 +122,7 @@ const sources = {
   `,
   'test:conversation-wrappers': 'export const handlePortError = () => {}',
   'test:conversation-provider-utils': `
-    export const getApiModeDisplayLabel = () => ''
+    export const getApiModeDisplayLabel = (mode) => mode?.itemName || ''
     export const getConversationAiName = () => 'Test AI'
   `,
   'test:conversation-error-text': 'export const getDisplayErrorText = (value) => String(value)',
@@ -117,7 +132,7 @@ const sources = {
       runtime: {
         connect: () => state.createPort(),
         getURL: (path) => 'chrome-extension://test/' + path,
-        sendMessage: async () => {},
+        sendMessage: (...args) => state.sendMessage(...args),
         onMessage: state.runtimeOnMessage,
       },
     }

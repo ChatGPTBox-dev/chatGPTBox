@@ -1,14 +1,16 @@
 import { useTranslation } from 'react-i18next'
 import PropTypes from 'prop-types'
 import Browser from 'webextension-polyfill'
-import { getApiModesFromConfig, isApiModeSelected, modelNameToDesc } from '../../utils/index.mjs'
+import { getApiModesFromConfig, modelNameToDesc } from '../../utils/index.mjs'
 import { PencilIcon, TrashIcon } from '@primer/octicons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { AlwaysCustomGroups, ModelGroups } from '../../config/index.mjs'
 import {
-  buildApiModeListConfigUpdate,
-  getSelectionPatchWhenApiModeDisabled,
-} from '../api-mode-config-utils.mjs'
+  GEMINI_WEB_MODELS,
+  getGeminiWebModelLabel,
+  hasDuplicateGeminiWebPreset,
+  resolveGeminiWebPreset,
+} from '../../utils/gemini-web-preset.mjs'
 import {
   getCustomOpenAIProviders,
   OPENAI_COMPATIBLE_GROUP_TO_PROVIDER_ID,
@@ -50,6 +52,8 @@ ApiModes.propTypes = {
 }
 
 const LEGACY_CUSTOM_PROVIDER_ID = 'legacy-custom-default'
+const GEMINI_WEB_GROUP = 'bardWebModelKeys'
+const GEMINI_WEB_ITEM = 'bardWebFree'
 
 const defaultApiMode = {
   groupName: 'chatgptWebModelKeys',
@@ -72,9 +76,38 @@ const defaultProviderDraftValidation = {
   apiUrl: false,
 }
 
+function withGeminiWebPreset(
+  apiMode,
+  model,
+  extendedThinking,
+  extendedThinkingLabel = 'Extended thinking',
+) {
+  const normalizedModel = GEMINI_WEB_MODELS.includes(model) ? model : 'flash'
+  const useExtendedThinking =
+    !['auto', 'thinking'].includes(normalizedModel) && extendedThinking === true
+  const modelLabel = getGeminiWebModelLabel(normalizedModel)
+  return {
+    ...apiMode,
+    groupName: GEMINI_WEB_GROUP,
+    itemName: GEMINI_WEB_ITEM,
+    isCustom: true,
+    customName: useExtendedThinking ? `${modelLabel} + ${extendedThinkingLabel}` : modelLabel,
+    geminiWebModel: normalizedModel,
+    geminiWebExtendedThinking: useExtendedThinking,
+  }
+}
+
+function clearGeminiWebPreset(apiMode) {
+  const nextApiMode = { ...apiMode }
+  delete nextApiMode.geminiWebModel
+  delete nextApiMode.geminiWebExtendedThinking
+  return nextApiMode
+}
+
 export function ApiModes({ config, updateConfig }) {
   const { t } = useTranslation()
   const [editing, setEditing] = useState(false)
+  const [isSavingEditor, setIsSavingEditor] = useState(false)
   const [editingApiMode, setEditingApiMode] = useState(defaultApiMode)
   const [editingIndex, setEditingIndex] = useState(-1)
   const [apiModes, setApiModes] = useState([])
@@ -93,9 +126,13 @@ export function ApiModes({ config, updateConfig }) {
     defaultProviderDraftValidation,
   )
   const [providerSelectionValidation, setProviderSelectionValidation] = useState(false)
+  const [geminiPresetValidation, setGeminiPresetValidation] = useState('')
   const providerNameInputRef = useRef(null)
   const providerBaseUrlInputRef = useRef(null)
   const providerSelectorRef = useRef(null)
+  const editingBaselineRef = useRef(null)
+  const savingEditorRef = useRef(false)
+  const providerConfigBaselineRef = useRef(null)
 
   useLayoutEffect(() => {
     const nextApiModes = getApiModesFromConfig(config)
@@ -107,6 +144,8 @@ export function ApiModes({ config, updateConfig }) {
     config.customOpenAIProviders,
     config.azureDeploymentName,
     config.ollamaModelName,
+    config.geminiWebModel,
+    config.geminiWebExtendedThinking,
   ])
 
   useEffect(() => {
@@ -141,6 +180,8 @@ export function ApiModes({ config, updateConfig }) {
   }, [])
 
   const shouldEditProvider = editingApiMode.groupName === 'customApiModelKeys'
+  const isEditingGeminiWeb = editingApiMode.groupName === GEMINI_WEB_GROUP
+  const geminiWebPreset = resolveGeminiWebPreset(editingApiMode, config)
   const effectiveProviders = useMemo(
     () =>
       applyPendingProviderChanges(
@@ -218,15 +259,10 @@ export function ApiModes({ config, updateConfig }) {
   }
 
   const persistApiMode = async (nextApiMode) => {
-    const nextApiModes =
-      editingIndex === -1
-        ? [...apiModes, nextApiMode]
-        : apiModes.map((apiMode, index) => (index === editingIndex ? nextApiMode : apiMode))
-    const selectionPatch =
-      editingIndex !== -1 && isApiModeSelected(apiModes[editingIndex], config)
-        ? { apiMode: nextApiMode }
-        : {}
-    const payload = buildApiModeListConfigUpdate(config, nextApiModes, { selectionPatch })
+    const baseline =
+      editingIndex === -1 ? { rows: apiModes, index: -1 } : editingBaselineRef.current
+    if (!baseline) throw new Error('API mode changed before commit')
+    const payload = {}
     if (
       shouldPersistPendingProviderChanges(hasPendingProviderChanges) ||
       shouldPersistDeletedProviderChanges(pendingDeletedProviderIds)
@@ -239,7 +275,16 @@ export function ApiModes({ config, updateConfig }) {
         )
       }
     }
-    await persistApiModeConfigUpdate(updateConfig, payload, clearPendingProviderChanges)
+    await persistApiModeConfigUpdate(updateConfig, payload, undefined, {
+      apiModeEdit: {
+        ...baseline,
+        kind: editingIndex === -1 ? 'add' : 'replace',
+        replacement: nextApiMode,
+      },
+      expectedConfig: Object.fromEntries(
+        Object.keys(payload).map((key) => [key, providerConfigBaselineRef.current[key]]),
+      ),
+    })
   }
 
   const closeProviderEditor = () => {
@@ -386,9 +431,41 @@ export function ApiModes({ config, updateConfig }) {
 
   const onSaveEditing = async (event) => {
     event.preventDefault()
+    if (!editingBaselineRef.current || savingEditorRef.current) return
     let nextApiMode = { ...editingApiMode }
     const previousProviderId =
-      editingIndex === -1 ? '' : apiModes[editingIndex]?.providerId || LEGACY_CUSTOM_PROVIDER_ID
+      editingIndex === -1
+        ? ''
+        : editingBaselineRef.current?.rows[editingBaselineRef.current.index]?.providerId ||
+          LEGACY_CUSTOM_PROVIDER_ID
+
+    if (nextApiMode.groupName === GEMINI_WEB_GROUP) {
+      const preset = resolveGeminiWebPreset(nextApiMode, config)
+      if (preset.source === 'invalid') {
+        setGeminiPresetValidation('invalid')
+        return
+      }
+      nextApiMode = withGeminiWebPreset(
+        nextApiMode,
+        preset.model,
+        preset.extendedThinking,
+        t('Extended thinking'),
+      )
+      // Existing duplicate rows must be resolved too; saving them would keep selection ambiguous.
+      // A stale editor's index may refer to another row. The queued reducer
+      // checks duplicates against the relocated row before committing.
+      if (
+        (editingIndex === -1 || apiModes === editingBaselineRef.current?.rows) &&
+        hasDuplicateGeminiWebPreset(apiModes, nextApiMode, editingIndex, config)
+      ) {
+        setGeminiPresetValidation('duplicate')
+        return
+      }
+      setGeminiPresetValidation('')
+    } else {
+      nextApiMode = clearGeminiWebPreset(nextApiMode)
+      setGeminiPresetValidation('')
+    }
 
     if (shouldEditProvider) {
       const selectedProviderId =
@@ -411,22 +488,38 @@ export function ApiModes({ config, updateConfig }) {
       )
     }
 
+    savingEditorRef.current = true
+    setIsSavingEditor(true)
     try {
       await persistApiMode(sanitizeApiModeForSave(nextApiMode))
+      editingBaselineRef.current = null
+      clearPendingProviderChanges()
       setEditing(false)
       closeProviderEditor()
     } catch (error) {
       console.error('[popup] Failed to persist API mode changes', error)
+    } finally {
+      savingEditorRef.current = false
+      setIsSavingEditor(false)
     }
   }
 
+  // Lock the whole list and its single draft during a save. The capture
+  // handler also covers row icons, which are not native form controls.
+  const blockActionsWhileSaving = (event) => {
+    if (!savingEditorRef.current) return
+    event.preventDefault()
+    event.stopPropagation()
+  }
   const editingComponent = (
     <div style={{ display: 'flex', flexDirection: 'column', '--spacing': '4px' }}>
       <div style={{ display: 'flex', gap: '12px' }}>
         <button
           onClick={(e) => {
             e.preventDefault()
+            editingBaselineRef.current = null
             setEditing(false)
+            setGeminiPresetValidation('')
             clearPendingProviderChanges()
             closeProviderEditor()
           }}
@@ -441,17 +534,31 @@ export function ApiModes({ config, updateConfig }) {
           value={editingApiMode.groupName}
           onChange={(e) => {
             const groupName = e.target.value
+            setGeminiPresetValidation('')
             let itemName = ModelGroups[groupName].value[0]
-            const isCustom =
+            let isCustom =
               editingApiMode.itemName === 'custom' && !AlwaysCustomGroups.includes(groupName)
-            if (isCustom) itemName = 'custom'
+            let nextApiMode = { ...editingApiMode, groupName }
+            if (groupName === GEMINI_WEB_GROUP) {
+              nextApiMode = withGeminiWebPreset(nextApiMode, 'flash', false, t('Extended thinking'))
+              itemName = GEMINI_WEB_ITEM
+              isCustom = true
+            } else {
+              if (isCustom) itemName = 'custom'
+              nextApiMode = clearGeminiWebPreset({
+                ...nextApiMode,
+                itemName,
+                isCustom,
+                customName: isCustom ? nextApiMode.customName : '',
+              })
+            }
             const providerId = resolveEditingProviderIdForGroupChange(
               groupName,
               editingApiMode.providerId,
               LEGACY_CUSTOM_PROVIDER_ID,
             )
             setProviderSelectionValidation(false)
-            setEditingApiMode({ ...editingApiMode, groupName, itemName, isCustom, providerId })
+            setEditingApiMode({ ...nextApiMode, providerId })
             if (groupName === 'customApiModelKeys') {
               setProviderSelector(providerId)
             } else {
@@ -462,39 +569,103 @@ export function ApiModes({ config, updateConfig }) {
         >
           {Object.entries(ModelGroups).map(([groupName, { desc }]) => (
             <option key={groupName} value={groupName}>
-              {t(desc)}
+              {groupName === GEMINI_WEB_GROUP ? `Google ${t(desc)}` : t(desc)}
             </option>
           ))}
         </select>
       </div>
-      <div style={{ display: 'flex', gap: '4px', alignItems: 'center', whiteSpace: 'nowrap' }}>
-        {t('Mode')}
-        <select
-          value={editingApiMode.itemName}
-          onChange={(e) => {
-            const itemName = e.target.value
-            const isCustom = itemName === 'custom'
-            setEditingApiMode({ ...editingApiMode, itemName, isCustom })
-          }}
-        >
-          {ModelGroups[editingApiMode.groupName].value.map((itemName) => (
-            <option key={itemName} value={itemName}>
-              {modelNameToDesc(itemName, t)}
-            </option>
-          ))}
-          {!AlwaysCustomGroups.includes(editingApiMode.groupName) && (
-            <option value="custom">{t('Custom')}</option>
+      {!isEditingGeminiWeb && (
+        <div style={{ display: 'flex', gap: '4px', alignItems: 'center', whiteSpace: 'nowrap' }}>
+          {t('Mode')}
+          <select
+            value={editingApiMode.itemName}
+            onChange={(e) => {
+              const itemName = e.target.value
+              const isCustom = itemName === 'custom'
+              setEditingApiMode({ ...editingApiMode, itemName, isCustom })
+            }}
+          >
+            {ModelGroups[editingApiMode.groupName].value.map((itemName) => (
+              <option key={itemName} value={itemName}>
+                {modelNameToDesc(itemName, t)}
+              </option>
+            ))}
+            {!AlwaysCustomGroups.includes(editingApiMode.groupName) && (
+              <option value="custom">{t('Custom')}</option>
+            )}
+          </select>
+          {(editingApiMode.isCustom || AlwaysCustomGroups.includes(editingApiMode.groupName)) && (
+            <input
+              type="text"
+              value={editingApiMode.customName}
+              placeholder={t('Model Name')}
+              onChange={(e) => setEditingApiMode({ ...editingApiMode, customName: e.target.value })}
+            />
           )}
-        </select>
-        {(editingApiMode.isCustom || AlwaysCustomGroups.includes(editingApiMode.groupName)) && (
-          <input
-            type="text"
-            value={editingApiMode.customName}
-            placeholder={t('Model Name')}
-            onChange={(e) => setEditingApiMode({ ...editingApiMode, customName: e.target.value })}
-          />
-        )}
-      </div>
+        </div>
+      )}
+      {isEditingGeminiWeb && (
+        <>
+          <label
+            style={{ display: 'flex', gap: '4px', alignItems: 'center', whiteSpace: 'nowrap' }}
+          >
+            {t('Mode')}
+            <select
+              value={geminiWebPreset.model}
+              aria-invalid={Boolean(geminiPresetValidation)}
+              style={geminiPresetValidation ? { borderColor: 'red' } : undefined}
+              onChange={(e) => {
+                const model = e.target.value
+                setGeminiPresetValidation('')
+                setEditingApiMode(
+                  withGeminiWebPreset(
+                    editingApiMode,
+                    model,
+                    ['auto', 'thinking'].includes(model) ? false : geminiWebPreset.extendedThinking,
+                    t('Extended thinking'),
+                  ),
+                )
+              }}
+            >
+              <option value="auto">{t('Auto')}</option>
+              <option value="flash-lite">Flash-Lite</option>
+              <option value="flash">Flash</option>
+              <option value="thinking">Thinking</option>
+              <option value="pro">Pro</option>
+            </select>
+          </label>
+          {geminiWebPreset.source !== 'invalid' &&
+            !['auto', 'thinking'].includes(geminiWebPreset.model) && (
+              <label style={{ display: 'flex', gap: '6px', alignItems: 'center' }}>
+                <input
+                  type="checkbox"
+                  checked={geminiWebPreset.extendedThinking}
+                  onChange={(e) => {
+                    setGeminiPresetValidation('')
+                    setEditingApiMode(
+                      withGeminiWebPreset(
+                        editingApiMode,
+                        geminiWebPreset.model,
+                        e.target.checked,
+                        t('Extended thinking'),
+                      ),
+                    )
+                  }}
+                />
+                {t('Extended thinking')}
+              </label>
+            )}
+          {geminiPresetValidation && (
+            <div style={{ color: 'red' }}>
+              {t(
+                geminiPresetValidation === 'duplicate'
+                  ? 'A Gemini Web API mode with this model and thinking setting already exists.'
+                  : 'Gemini Web: Invalid Gemini Web model selection.',
+              )}
+            </div>
+          )}
+        </>
+      )}
       {shouldEditProvider && (
         <div style={{ display: 'flex', gap: '4px', alignItems: 'center', whiteSpace: 'nowrap' }}>
           {t('Provider')}
@@ -605,7 +776,12 @@ export function ApiModes({ config, updateConfig }) {
   )
 
   return (
-    <>
+    <fieldset
+      disabled={isSavingEditor}
+      aria-busy={isSavingEditor}
+      onClickCapture={blockActionsWhileSaving}
+      style={{ border: 0, padding: 0, margin: 0, minWidth: 0 }}
+    >
       {apiModes.map(
         (apiMode, index) =>
           shouldRenderApiModeRow(apiMode) &&
@@ -617,17 +793,20 @@ export function ApiModes({ config, updateConfig }) {
                 type="checkbox"
                 checked={apiMode.active}
                 onChange={(e) => {
-                  const customApiModes = [...apiModes]
-                  customApiModes[index] = { ...apiMode, active: e.target.checked }
-                  const selectionPatch = e.target.checked
-                    ? {}
-                    : getSelectionPatchWhenApiModeDisabled(apiMode, apiModes, config)
                   updateConfig(
-                    buildApiModeListConfigUpdate(config, customApiModes, { selectionPatch }),
+                    {},
+                    {
+                      apiModeEdit: {
+                        kind: 'toggle',
+                        rows: apiModes,
+                        index,
+                        active: e.target.checked,
+                      },
+                    },
                   )
                 }}
               />
-              {getApiModeDisplayLabel(apiMode, t, effectiveProviders)}
+              {getApiModeDisplayLabel(apiMode, t, effectiveProviders, config)}
               <div style={{ flexGrow: 1 }} />
               <div style={{ display: 'flex', gap: '12px' }}>
                 <div
@@ -643,11 +822,28 @@ export function ApiModes({ config, updateConfig }) {
                           LEGACY_CUSTOM_PROVIDER_ID,
                         )
                       : ''
-                    setEditingApiMode({
+                    const editingMode = {
                       ...defaultApiMode,
                       ...apiMode,
                       providerId,
-                    })
+                    }
+                    const resolvedGeminiPreset =
+                      apiMode.groupName === GEMINI_WEB_GROUP
+                        ? resolveGeminiWebPreset(apiMode, config)
+                        : null
+                    const nextEditingMode =
+                      resolvedGeminiPreset && resolvedGeminiPreset.source !== 'invalid'
+                        ? withGeminiWebPreset(
+                            editingMode,
+                            resolvedGeminiPreset.model,
+                            resolvedGeminiPreset.extendedThinking,
+                            t('Extended thinking'),
+                          )
+                        : editingMode
+                    setGeminiPresetValidation(
+                      resolvedGeminiPreset?.source === 'invalid' ? 'invalid' : '',
+                    )
+                    setEditingApiMode(nextEditingMode)
                     setProviderSelector(isCustomApiMode ? providerId : LEGACY_CUSTOM_PROVIDER_ID)
                     setProviderSelectionValidation(isCustomApiMode && !providerId)
                     setProviderDraft(defaultProviderDraft)
@@ -655,6 +851,11 @@ export function ApiModes({ config, updateConfig }) {
                     setIsProviderEditorOpen(false)
                     setProviderEditingId('')
                     clearPendingProviderChanges()
+                    editingBaselineRef.current = { rows: apiModes, index }
+                    providerConfigBaselineRef.current = {
+                      customOpenAIProviders: config.customOpenAIProviders,
+                      providerSecrets: config.providerSecrets,
+                    }
                     setEditingIndex(index)
                   }}
                 >
@@ -664,17 +865,7 @@ export function ApiModes({ config, updateConfig }) {
                   style={{ cursor: 'pointer' }}
                   onClick={(e) => {
                     e.preventDefault()
-                    const customApiModes = [...apiModes]
-                    customApiModes.splice(index, 1)
-                    updateConfig(
-                      buildApiModeListConfigUpdate(config, customApiModes, {
-                        selectionPatch: getSelectionPatchWhenApiModeDisabled(
-                          apiMode,
-                          apiModes,
-                          config,
-                        ),
-                      }),
-                    )
+                    updateConfig({}, { apiModeEdit: { kind: 'remove', rows: apiModes, index } })
                   }}
                 >
                   <TrashIcon />
@@ -685,7 +876,9 @@ export function ApiModes({ config, updateConfig }) {
       )}
       <div style={{ height: '30px' }} />
       {editing ? (
-        editingIndex === -1 ? (
+        editingIndex === -1 ||
+        !apiModes[editingIndex] ||
+        !shouldRenderApiModeRow(apiModes[editingIndex]) ? (
           editingComponent
         ) : undefined
       ) : (
@@ -693,6 +886,7 @@ export function ApiModes({ config, updateConfig }) {
           onClick={(e) => {
             e.preventDefault()
             setEditing(true)
+            setGeminiPresetValidation('')
             setEditingApiMode(defaultApiMode)
             setProviderSelector(LEGACY_CUSTOM_PROVIDER_ID)
             setProviderSelectionValidation(false)
@@ -701,12 +895,17 @@ export function ApiModes({ config, updateConfig }) {
             setIsProviderEditorOpen(false)
             setProviderEditingId('')
             clearPendingProviderChanges()
+            providerConfigBaselineRef.current = {
+              customOpenAIProviders: config.customOpenAIProviders,
+              providerSecrets: config.providerSecrets,
+            }
+            editingBaselineRef.current = { rows: apiModes, index: -1 }
             setEditingIndex(-1)
           }}
         >
           {t('New')}
         </button>
       )}
-    </>
+    </fieldset>
   )
 }

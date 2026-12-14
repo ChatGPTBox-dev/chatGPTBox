@@ -26,16 +26,22 @@ import FileSaver from 'file-saver'
 import { render } from 'preact'
 import FloatingToolbar from '../FloatingToolbar'
 import { useClampWindowSize } from '../../hooks/use-clamp-window-size'
-import { getUserConfig, isUsingBingWebModel, Models } from '../../config/index.mjs'
+import {
+  getUserConfig,
+  isUsingBingWebModel,
+  isUsingGeminiWebModel,
+  Models,
+} from '../../config/index.mjs'
 import { useTranslation } from 'react-i18next'
 import DeleteButton from '../DeleteButton'
 import { useConfig } from '../../hooks/use-config.mjs'
-import { createSession } from '../../services/local-session.mjs'
+import { createSession } from '../../services/local-session-client.mjs'
 import { v4 as uuidv4 } from 'uuid'
 import { initSession } from '../../services/init-session.mjs'
 import { findLastIndex } from 'lodash-es'
 import { generateAnswersWithBingWebApi } from '../../services/apis/bing-web.mjs'
 import { handlePortError } from '../../services/wrappers.mjs'
+import { getGeminiContinuationRevision } from '../../services/apis/gemini-web-continuation.mjs'
 import {
   getApiModeDisplayLabel,
   getConversationAiName,
@@ -44,11 +50,14 @@ import { getDisplayErrorText } from '../../utils/error-text.mjs'
 import {
   createConversationPortMessage,
   createRetrySession,
+  finalizeCompletedSession,
   finalizeInterruptedSession,
   getCompletedAnswerUpdate,
   getInterruptedCompletionState,
+  getSessionContentRevision,
   isSupersededGenerationMessage,
   isSupersededRequestMessage,
+  shouldReplaceLastRetryRecord,
 } from './session.mjs'
 
 const logo = Browser.runtime.getURL('logo.png')
@@ -79,32 +88,48 @@ function ConversationCard(props) {
   const replacedPortRef = useRef(null)
   const partialAnswerRef = useRef('')
   const retryRecordRef = useRef(null)
+  const retryTargetIndexRef = useRef(session.conversationRecords.length - 1)
+  const requestRecordCountRef = useRef(session.conversationRecords.length)
   const retryGenerationIdRef = useRef(0)
   const requestGenerationIdRef = useRef(0)
+  const runtimeGeminiContinuationInFlightRef = useRef(false)
+  const activeGeminiRequestRef = useRef(false)
+  const archiveNavigationPendingRef = useRef(null)
+  const archiveInFlightRef = useRef(false)
   const disposedRef = useRef(false)
   const portRef = useRef(port)
+  const sessionRef = useRef(session)
+  const onUpdateRef = useRef(props.onUpdate)
+  const conversationItemDataRef = useRef([])
   const foregroundMessageListeners = useRef([])
   const foregroundPortsRef = useRef(new Set())
   const completeDraggable = useMemo(() => !isSafari() && !isFirefox() && !isMobile(), [])
-  const useForegroundFetch = isUsingBingWebModel(session)
+  const activeForegroundFetchRef = useRef(isUsingBingWebModel(session))
   const [apiModes, setApiModes] = useState([])
 
   /**
    * @type {[ConversationItemData[], (conversationItemData: ConversationItemData[]) => void]}
    */
   const [conversationItemData, setConversationItemData] = useState([])
+  sessionRef.current = session
+  onUpdateRef.current = props.onUpdate
+  conversationItemDataRef.current = conversationItemData
   const config = useConfig()
   const customOpenAIProviders = Array.isArray(config.customOpenAIProviders)
     ? config.customOpenAIProviders
     : []
-  const currentAiName = getConversationAiName(session, t, customOpenAIProviders)
+  const currentAiName = getConversationAiName(session, t, customOpenAIProviders, config)
   const selectedApiModeIndex = useMemo(
-    () => getUniquelySelectedApiModeIndex(apiModes, session, { sessionCompat: true }),
-    [apiModes, session],
+    () =>
+      getUniquelySelectedApiModeIndex(apiModes, session, {
+        sessionCompat: true,
+        geminiWebFallbackConfig: config,
+      }),
+    [apiModes, session, config],
   )
   const selectedApiModeLabel =
     selectedApiModeIndex !== -1
-      ? getApiModeDisplayLabel(apiModes[selectedApiModeIndex], t, customOpenAIProviders)
+      ? getApiModeDisplayLabel(apiModes[selectedApiModeIndex], t, customOpenAIProviders, config)
       : ''
   const selectedApiModeValue = selectedApiModeLabel
     ? String(selectedApiModeIndex)
@@ -112,8 +137,38 @@ function ConversationCard(props) {
     ? '-1'
     : UNMATCHED_API_MODE_VALUE
 
+  const markRuntimeGeminiContinuationUnsafe = ({
+    updateState = true,
+    restoreRetry = true,
+  } = {}) => {
+    const pending = runtimeGeminiContinuationInFlightRef.current
+    if (!pending) return
+    runtimeGeminiContinuationInFlightRef.current = false
+    const currentSession = sessionRef.current
+    const revision = getGeminiContinuationRevision(
+      currentSession.geminiWeb_conversation ?? currentSession.bard_conversationObj,
+    )
+    if (pending.revision !== revision) return
+    const retryRecord = restoreRetry ? retryRecordRef.current : null
+    const restoredSession = retryRecord
+      ? finalizeInterruptedSession(currentSession, '', retryRecord)
+      : currentSession
+    const unsafeSession = {
+      ...restoredSession,
+      geminiWeb_conversationUnsafe: true,
+    }
+    if (retryRecord) {
+      retryTargetIndexRef.current = retryRecord.recordIndex
+      retryRecordRef.current = null
+    }
+    sessionRef.current = unsafeSession
+    if (updateState) setSession(unsafeSession)
+    else onUpdateRef.current?.(portRef.current, unsafeSession, conversationItemDataRef.current)
+  }
+
   const disposeOwnedTransports = () => {
     if (disposedRef.current) return
+    markRuntimeGeminiContinuationUnsafe({ updateState: false })
     disposedRef.current = true
     requestGenerationIdRef.current += 1
     retryGenerationIdRef.current += 1
@@ -161,7 +216,12 @@ function ConversationCard(props) {
   }, [])
 
   useEffect(() => {
-    if (props.onUpdate) props.onUpdate(port, session, conversationItemData)
+    if (props.onUpdate) {
+      const persistedSession = retryRecordRef.current
+        ? finalizeInterruptedSession(session, '', retryRecordRef.current)
+        : session
+      props.onUpdate(port, persistedSession, conversationItemData)
+    }
   }, [port, session, conversationItemData])
 
   useEffect(() => {
@@ -183,6 +243,7 @@ function ConversationCard(props) {
       const newSession = initSession({ ...session, question: props.question })
       partialAnswerRef.current = ''
       retryRecordRef.current = null
+      retryTargetIndexRef.current = -1
       setSession(newSession)
       await postMessage({ session: newSession })
     }
@@ -195,6 +256,8 @@ function ConversationCard(props) {
     config.customApiModes,
     config.azureDeploymentName,
     config.ollamaModelName,
+    config.geminiWebModel,
+    config.geminiWebExtendedThinking,
   ])
 
   /**
@@ -219,25 +282,126 @@ function ConversationCard(props) {
 
   const portMessageListener = (msg) => {
     if (disposedRef.current) return
-    if (isSupersededRequestMessage(msg, requestGenerationIdRef.current)) return
-    if (isSupersededGenerationMessage(msg, retryGenerationIdRef.current)) return
+    const superseded =
+      isSupersededRequestMessage(msg, requestGenerationIdRef.current) ||
+      isSupersededGenerationMessage(msg, retryGenerationIdRef.current)
+    const pending = runtimeGeminiContinuationInFlightRef.current
+    const matchesPending =
+      pending &&
+      msg.requestGenerationId === pending.generation &&
+      typeof msg.geminiWebContinuationRevision === 'string' &&
+      msg.geminiWebContinuationRevision === pending.revision
+    if (
+      matchesPending &&
+      (msg.geminiWebContinuationSafe === true || msg.geminiWebConversationUnsafe === true)
+    ) {
+      runtimeGeminiContinuationInFlightRef.current = false
+    }
+    if (superseded) {
+      // A submission can arrive after Stop but before its classified outcome.
+      // Keep its matching revision pending for disconnect/disposal, without
+      // replacing another in-flight marker or accepting stale answer content.
+      if (
+        msg.geminiWebContinuationSubmitted === true &&
+        !pending &&
+        msg.geminiWebContinuationRevision &&
+        msg.geminiWebContinuationRevision ===
+          getGeminiContinuationRevision(
+            sessionRef.current.geminiWeb_conversation ?? sessionRef.current.bard_conversationObj,
+          )
+      ) {
+        runtimeGeminiContinuationInFlightRef.current = {
+          generation: msg.requestGenerationId,
+          revision: msg.geminiWebContinuationRevision,
+        }
+      }
+      // A completed superseded turn advances the remote revision without advancing
+      // the visible transcript. Settle only its matching pending reservation.
+      const completedPending =
+        matchesPending && msg.done && msg.session && isUsingGeminiWebModel(msg.session)
+      if (completedPending) runtimeGeminiContinuationInFlightRef.current = false
+      if (
+        msg.geminiWebContinuationRevision &&
+        (msg.geminiWebConversationUnsafe === true || completedPending)
+      ) {
+        setSession((currentSession) => {
+          const revision = getGeminiContinuationRevision(
+            currentSession.geminiWeb_conversation ?? currentSession.bard_conversationObj,
+          )
+          if (revision !== msg.geminiWebContinuationRevision) return currentSession
+          return { ...currentSession, geminiWeb_conversationUnsafe: true }
+        })
+      }
+      return
+    }
 
+    if (msg.geminiWebContinuationSubmitted === true) {
+      const currentSession = sessionRef.current
+      runtimeGeminiContinuationInFlightRef.current = {
+        generation: msg.requestGenerationId ?? requestGenerationIdRef.current,
+        revision:
+          msg.geminiWebContinuationRevision ??
+          getGeminiContinuationRevision(
+            currentSession.geminiWeb_conversation ?? currentSession.bard_conversationObj,
+          ),
+      }
+    }
+    if (msg.geminiWebConversationUnsafe === true) {
+      setSession((currentSession) => ({ ...currentSession, geminiWeb_conversationUnsafe: true }))
+    }
     if (msg.answer) {
       partialAnswerRef.current = msg.answer
       updateAnswer(msg.answer, false, 'answer')
     }
     if (msg.session) {
-      setSession(msg.done ? { ...msg.session, isRetry: false } : msg.session)
+      const retryRecord = retryRecordRef.current
+      setSession((currentSession) => {
+        const nextSession = msg.done
+          ? finalizeCompletedSession(msg.session, retryRecord)
+          : { ...msg.session }
+        if (
+          (!msg.done || !isUsingGeminiWebModel(msg.session)) &&
+          currentSession.geminiWeb_conversationUnsafe === true
+        ) {
+          nextSession.geminiWeb_conversationUnsafe = true
+        }
+        return nextSession
+      })
     }
     if (msg.done) {
+      activeGeminiRequestRef.current = false
       const partialAnswer = partialAnswerRef.current
       const retryRecord = retryRecordRef.current
-      const completionState = getInterruptedCompletionState(msg, partialAnswer, retryRecord)
+      // Stop acknowledges cancellation, not the outcome of the remote request.
+      // The background guard remains authoritative until it confirms safe or unsafe.
+      // A proxy disconnect belongs to ChatGPT Web, not the pending Gemini turn.
+      // Finalize the interrupted transcript only once, below.
+      if (msg.session && matchesPending && isUsingGeminiWebModel(msg.session)) {
+        runtimeGeminiContinuationInFlightRef.current = false
+      }
+      const completionState = getInterruptedCompletionState(
+        msg,
+        partialAnswer,
+        retryRecord,
+        sessionRef.current,
+      )
       if (completionState.shouldFinalize) {
         setSession((currentSession) =>
           finalizeInterruptedSession(currentSession, partialAnswer, retryRecord),
         )
       }
+      if (
+        msg.session &&
+        (partialAnswer || msg.session.conversationRecords.length > requestRecordCountRef.current)
+      ) {
+        retryTargetIndexRef.current = msg.session.conversationRecords.length - 1
+      } else if (retryRecord) {
+        retryTargetIndexRef.current = retryRecord.recordIndex
+      } else if (completionState.shouldFinalize && partialAnswer) {
+        retryTargetIndexRef.current = sessionRef.current.conversationRecords.length
+      }
+      // A redundant terminal notice must not discard an already completed retry target.
+      // New submissions and clear reset the index before receiving their first response.
       partialAnswerRef.current = ''
       retryRecordRef.current = null
       const answerUpdate = getCompletedAnswerUpdate(completionState.restoredRetryAnswer)
@@ -245,6 +409,7 @@ function ConversationCard(props) {
       setIsReady(true)
     }
     if (msg.error) {
+      activeGeminiRequestRef.current = false
       const retryRecord = retryRecordRef.current
       setSession((currentSession) => finalizeInterruptedSession(currentSession, '', retryRecord))
       switch (msg.error) {
@@ -303,6 +468,7 @@ function ConversationCard(props) {
         }
       }
       partialAnswerRef.current = ''
+      retryTargetIndexRef.current = retryRecord?.recordIndex ?? -1
       retryRecordRef.current = null
       setIsReady(true)
     }
@@ -315,7 +481,16 @@ function ConversationCard(props) {
    */
   const postMessage = async ({ session, stop, stopGenerationId }) => {
     if (disposedRef.current) return
-    const requestGenerationId = session ? ++requestGenerationIdRef.current : undefined
+    const useForegroundFetch = session
+      ? isUsingBingWebModel(session)
+      : activeForegroundFetchRef.current
+    if (session) activeForegroundFetchRef.current = useForegroundFetch
+    const requestGenerationId =
+      session || (stop && !useForegroundFetch) ? ++requestGenerationIdRef.current : undefined
+    if (session) {
+      requestRecordCountRef.current = session.conversationRecords.length
+      activeGeminiRequestRef.current = isUsingGeminiWebModel(session)
+    }
     if (useForegroundFetch) {
       if (stop && stopGenerationId === undefined) {
         const stoppedRequestGenerationId = requestGenerationIdRef.current
@@ -409,14 +584,23 @@ function ConversationCard(props) {
         }
       }
     } else {
-      port.postMessage(
-        createConversationPortMessage({
-          session,
-          stop,
-          stopGenerationId,
-          requestGenerationId,
-        }),
-      )
+      try {
+        port.postMessage(
+          createConversationPortMessage({
+            session,
+            stop,
+            stopGenerationId,
+            requestGenerationId,
+            persistedApiMode: session ? props.getPersistedApiMode?.(session.sessionId) : null,
+            storedSession: Boolean(session && props.pageMode),
+          }),
+        )
+      } catch (error) {
+        if (session) {
+          activeGeminiRequestRef.current = false
+        }
+        throw error
+      }
     }
   }
 
@@ -427,10 +611,23 @@ function ConversationCard(props) {
         return
       }
       if (disposedRef.current) return
+      const backgroundOwnsRequest = !activeForegroundFetchRef.current
+      const retryRecord = backgroundOwnsRequest ? retryRecordRef.current : null
+      // A pending Gemini safety marker can outlive the active foreground request.
+      markRuntimeGeminiContinuationUnsafe({ restoreRetry: backgroundOwnsRequest })
+      if (backgroundOwnsRequest) activeGeminiRequestRef.current = false
+      if (retryRecord) {
+        // A disconnect can also interrupt a replacement before submission.
+        setSession((currentSession) => finalizeInterruptedSession(currentSession, '', retryRecord))
+        retryTargetIndexRef.current = retryRecord.recordIndex
+        retryRecordRef.current = null
+        partialAnswerRef.current = ''
+        updateAnswer(retryRecord.answer, false, 'answer', true)
+      }
       const nextPort = Browser.runtime.connect()
       portRef.current = nextPort
       setPort(nextPort)
-      setIsReady(true)
+      if (backgroundOwnsRequest) setIsReady(true)
     }
 
     const closeChatsMessageListener = (message) => {
@@ -464,13 +661,11 @@ function ConversationCard(props) {
     }
   }, [port])
   useEffect(() => {
-    if (useForegroundFetch) {
-      return () => {}
-    } else {
-      port.onMessage.addListener(portMessageListener)
-      return () => {
-        port.onMessage.removeListener(portMessageListener)
-      }
+    // A previous background request can still deliver a revision-scoped safety notice
+    // after the selected provider changes to a foreground transport.
+    port.onMessage.addListener(portMessageListener)
+    return () => {
+      port.onMessage.removeListener(portMessageListener)
     }
   }, [port, conversationItemData])
 
@@ -479,16 +674,14 @@ function ConversationCard(props) {
     setIsReady(false)
 
     const conversationRecords = session.conversationRecords.map((record) => ({ ...record }))
-    if (retryRecordRef.current === null && conversationRecords.length > 0) {
-      const lastRecord = conversationRecords[conversationRecords.length - 1]
-      if (
-        conversationItemData[conversationItemData.length - 1].done &&
-        conversationItemData.length > 1 &&
-        lastRecord.question === conversationItemData[conversationItemData.length - 2].content
-      ) {
-        retryRecordRef.current = conversationRecords.pop()
-      }
+    if (
+      retryRecordRef.current === null &&
+      shouldReplaceLastRetryRecord(conversationRecords, retryTargetIndexRef.current)
+    ) {
+      const recordIndex = conversationRecords.length - 1
+      retryRecordRef.current = { ...conversationRecords.pop(), recordIndex }
     }
+    retryTargetIndexRef.current = -1
     const newSession = createRetrySession(session, conversationRecords, retryRecordRef.current)
     setSession(newSession)
     try {
@@ -503,6 +696,7 @@ function ConversationCard(props) {
       const retryRecord = retryRecordRef.current
       setSession((currentSession) => finalizeInterruptedSession(currentSession, '', retryRecord))
       partialAnswerRef.current = ''
+      retryTargetIndexRef.current = retryRecord?.recordIndex ?? -1
       retryRecordRef.current = null
       updateAnswer(e, false, 'error')
       setIsReady(true)
@@ -603,8 +797,13 @@ function ConversationCard(props) {
                 modelName,
                 apiMode,
                 aiName: apiMode
-                  ? getApiModeDisplayLabel(apiMode, t, customOpenAIProviders)
+                  ? getApiModeDisplayLabel(apiMode, t, customOpenAIProviders, config)
                   : modelNameToDesc(modelName, t, config.customModelName),
+                ...(runtimeGeminiContinuationInFlightRef.current &&
+                !isReady &&
+                config.autoRegenAfterSwitchModel
+                  ? { geminiWeb_conversationUnsafe: true }
+                  : {}),
               }
               if (config.autoRegenAfterSwitchModel && conversationItemData.length > 0)
                 getRetryFn(newSession)()
@@ -617,7 +816,7 @@ function ConversationCard(props) {
               </option>
             )}
             {apiModes.map((apiMode, index) => {
-              const desc = getApiModeDisplayLabel(apiMode, t, customOpenAIProviders)
+              const desc = getApiModeDisplayLabel(apiMode, t, customOpenAIProviders, config)
               if (desc) {
                 return (
                   <option value={index} key={index}>
@@ -692,7 +891,10 @@ function ConversationCard(props) {
                 )
               }
               if (disposedRef.current) return
-              if (!useForegroundFetch) {
+              runtimeGeminiContinuationInFlightRef.current = false
+              activeGeminiRequestRef.current = false
+              archiveNavigationPendingRef.current = null
+              if (!activeForegroundFetchRef.current) {
                 replacedPortRef.current = port
                 port.disconnect()
                 const nextPort = Browser.runtime.connect()
@@ -701,6 +903,7 @@ function ConversationCard(props) {
               }
               partialAnswerRef.current = ''
               retryRecordRef.current = null
+              retryTargetIndexRef.current = -1
               Browser.runtime.sendMessage({
                 type: 'DELETE_CONVERSATION',
                 data: {
@@ -722,22 +925,88 @@ function ConversationCard(props) {
             <span
               title={t('Store to Independent Conversation Page')}
               className="gpt-util-icon"
-              onClick={() => {
-                const newSession = {
-                  ...session,
-                  sessionName: new Date().toLocaleString(),
-                  autoClean: false,
-                  sessionId: uuidv4(),
-                }
-                setSession(newSession)
-                createSession(newSession).then(() =>
-                  Browser.runtime.sendMessage({
+              onClick={async () => {
+                if (
+                  archiveInFlightRef.current ||
+                  retryRecordRef.current ||
+                  runtimeGeminiContinuationInFlightRef.current ||
+                  (!isReady &&
+                    (activeGeminiRequestRef.current ||
+                      isUsingGeminiWebModel(session) ||
+                      session.geminiWeb_conversation?.c ||
+                      session.bard_conversationObj?.c))
+                )
+                  return
+                archiveInFlightRef.current = true
+                const archiveGeneration = requestGenerationIdRef.current
+                try {
+                  const archiveSnapshot = { ...session }
+                  const archiveFingerprint = (snapshot) =>
+                    JSON.stringify([
+                      getSessionContentRevision(snapshot),
+                      snapshot.modelName ?? null,
+                      snapshot.apiMode ?? null,
+                      snapshot.geminiWeb_conversationUnsafe === true,
+                      snapshot.geminiWeb_conversationPending === true,
+                    ])
+                  const fingerprint = archiveFingerprint(archiveSnapshot)
+                  let pending = archiveNavigationPendingRef.current
+                  if (!pending || pending.fingerprint !== fingerprint) {
+                    pending = {
+                      fingerprint,
+                      sessionId: uuidv4(),
+                      sessionName: new Date().toLocaleString(),
+                      saved: false,
+                    }
+                    // Keep the ID even if the write commits but its response is lost.
+                    archiveNavigationPendingRef.current = pending
+                  }
+                  if (!pending.saved) {
+                    const newSession = {
+                      ...archiveSnapshot,
+                      sessionName: pending.sessionName,
+                      autoClean: false,
+                      sessionId: pending.sessionId,
+                    }
+                    await createSession(newSession)
+                    pending.saved = true
+                    if (disposedRef.current || archiveGeneration !== requestGenerationIdRef.current)
+                      return
+                    setSession((currentSession) =>
+                      currentSession === session ? newSession : currentSession,
+                    )
+                  }
+                  if (
+                    disposedRef.current ||
+                    runtimeGeminiContinuationInFlightRef.current ||
+                    archiveNavigationPendingRef.current !== pending ||
+                    archiveFingerprint(sessionRef.current) !== fingerprint
+                  )
+                    return
+                  const navigation = await Browser.runtime.sendMessage({
                     type: 'OPEN_URL',
                     data: {
-                      url: Browser.runtime.getURL('IndependentPanel.html') + '?from=store',
+                      url:
+                        Browser.runtime.getURL('IndependentPanel.html') +
+                        '?from=store&sessionId=' +
+                        encodeURIComponent(pending.sessionId),
+                      reportFailure: true,
                     },
-                  }),
-                )
+                  })
+                  if (navigation?.ok === false) throw new Error('Could not open conversation page')
+                  if (archiveNavigationPendingRef.current === pending)
+                    archiveNavigationPendingRef.current = null
+                } catch (error) {
+                  console.error('[ConversationCard] Failed to archive or open conversation:', error)
+                  if (!disposedRef.current) {
+                    const message = archiveNavigationPendingRef.current?.saved
+                      ? t('Conversation saved, but the page could not be opened. Retry to open it.')
+                      : t('Error')
+                    window.alert(`${message}: ${t(error?.message || String(error))}`)
+                  }
+                } finally {
+                  archiveInFlightRef.current = false
+                }
               }}
             >
               <ArchiveIcon size={16} />
@@ -831,6 +1100,7 @@ function ConversationCard(props) {
             )
             partialAnswerRef.current = ''
             retryRecordRef.current = null
+            retryTargetIndexRef.current = -1
             setConversationItemData([...conversationItemData, newQuestion, newAnswer])
             setIsReady(false)
 
@@ -841,6 +1111,7 @@ function ConversationCard(props) {
             } catch (e) {
               if (disposedRef.current) return
               updateAnswer(e, false, 'error')
+              setIsReady(true)
             }
             if (disposedRef.current || !bodyRef.current) return
             bodyRef.current.scrollTo({
@@ -858,6 +1129,7 @@ ConversationCard.propTypes = {
   session: PropTypes.object.isRequired,
   question: PropTypes.string,
   onUpdate: PropTypes.func,
+  getPersistedApiMode: PropTypes.func,
   draggable: PropTypes.bool,
   closeable: PropTypes.bool,
   onClose: PropTypes.func,
