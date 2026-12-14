@@ -1,0 +1,749 @@
+import assert from 'node:assert/strict'
+import { register } from 'node:module'
+import { cwd } from 'node:process'
+import { before, beforeEach, test } from 'node:test'
+import { pathToFileURL } from 'node:url'
+import { createFakePort } from '../../helpers/port.mjs'
+
+register('./tests/setup/chatgpt-web-loader-hooks.mjs', pathToFileURL(cwd() + '/').href)
+
+let generateAnswersWithChatgptWebApi
+let getChatGptAccessToken
+let getChatGptAccessTokenEntry
+let setAccessToken
+let getExportableStorageData
+let importDataIntoStorage
+let Browser
+
+before(async () => {
+  const chatgptWeb = await import('../../../../src/services/apis/chatgpt-web.mjs')
+  generateAnswersWithChatgptWebApi = chatgptWeb.generateAnswersWithChatgptWebApi
+  ;({ setAccessToken, getExportableStorageData } = await import('../../../../src/config/index.mjs'))
+  const wrappers = await import('../../../../src/services/wrappers.mjs')
+  getChatGptAccessToken = wrappers.getChatGptAccessToken
+  getChatGptAccessTokenEntry = wrappers.getChatGptAccessTokenEntry
+  ;({ importDataIntoStorage } = await import(
+    '../../../../src/popup/sections/import-data-cleanup.mjs'
+  ))
+  Browser = (await import('webextension-polyfill')).default
+})
+
+const SESSION_URL = 'https://chatgpt.com/api/auth/session'
+
+const tokenExpiredBody = {
+  error: {
+    message: 'Provided authentication token is expired. Please try signing in again.',
+    type: 'invalid_request_error',
+    code: 'token_expired',
+    param: null,
+  },
+  status: 401,
+  detail: {
+    code: 'token_expired',
+    message: 'Provided authentication token is expired. Please try signing in again.',
+  },
+}
+
+const jsonResponse = (body, status = 200) =>
+  new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  })
+
+function mockChatgptFetch(
+  t,
+  {
+    conversation = () => jsonResponse(tokenExpiredBody, 401),
+    session = () => jsonResponse({ accessToken: 'session-token' }),
+    websocket = false,
+  } = {},
+) {
+  t.mock.method(console, 'debug', () => {})
+  t.mock.method(console, 'warn', () => {})
+  const requests = []
+  const bearers = []
+  t.mock.method(globalThis, 'fetch', async (input, init) => {
+    const url = String(input)
+    requests.push(url)
+    if (url === SESSION_URL) return session(init)
+    if (url.endsWith('/backend-api/conversation')) {
+      bearers.push(init?.headers?.Authorization?.replace('Bearer ', ''))
+      return conversation()
+    }
+    if (url.endsWith('/backend-api/accounts/check/v4-2023-04-27'))
+      return new Response(websocket ? 'shared_websocket' : '{}')
+    if (url.endsWith('/backend-api/register-websocket'))
+      return jsonResponse({
+        wss_url: 'wss://ws.chatgpt.example',
+        expires_at: new Date(Date.now() + 3600000).toISOString(),
+      })
+    return jsonResponse({})
+  })
+  return {
+    sessionRequests: () => requests.filter((url) => url === SESSION_URL).length,
+    conversationBearers: () => bearers,
+  }
+}
+
+// Sends with the token getChatGptAccessToken hands out, as the background and the tab do.
+const generate = async (entry) => {
+  const { token, tokenSavedOn } = entry ?? (await getChatGptAccessTokenEntry())
+  return generateAnswersWithChatgptWebApi(
+    createFakePort(),
+    'Question',
+    { conversationRecords: [] },
+    token,
+    tokenSavedOn,
+  )
+}
+
+// The token the next submission sends.
+const storedToken = () => getChatGptAccessToken()
+
+const recoveryRecord = () =>
+  globalThis.__TEST_BROWSER_SHIM__.getStorage().chatgptRecoveredAccessToken
+
+beforeEach(() => {
+  globalThis.__TEST_BROWSER_SHIM__.clearStorage()
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({
+    accessToken: 'expired-token',
+    tokenSavedOn: Date.now(),
+  })
+})
+
+test('a token_expired 401 refreshes the cached token from the session endpoint', async (t) => {
+  const fetchMock = mockChatgptFetch(t)
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('any 401 from chatgpt.com refreshes the cached token', async (t) => {
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () => new Response('<html>Unauthorized</html>', { status: 401 }),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+function mockWebSocket(t) {
+  const OriginalWebSocket = globalThis.WebSocket
+  globalThis.WebSocket = class {
+    constructor() {
+      setTimeout(() => this.onopen?.(), 0)
+    }
+  }
+  t.after(() => {
+    globalThis.WebSocket = OriginalWebSocket
+  })
+}
+
+test('a token_expired 401 in WebSocket mode refreshes the cached token', async (t) => {
+  mockWebSocket(t)
+  const fetchMock = mockChatgptFetch(t, { websocket: true })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+// A chatgpt.com 401 whose body does not finish arriving. If the code waited for it, the body
+// fails after one second, so the test fails on its assertions instead of hanging the file.
+function openBody401(t) {
+  const body = { cancelled: false }
+  let timer
+  t.after(() => clearTimeout(timer))
+  body.response = () =>
+    new Response(
+      new ReadableStream({
+        start(controller) {
+          timer = setTimeout(() => controller.error(new Error('body was awaited')), 1000)
+        },
+        cancel() {
+          clearTimeout(timer)
+          body.cancelled = true
+        },
+      }),
+      { status: 401 },
+    )
+  return body
+}
+
+for (const websocket of [false, true]) {
+  test(`a chatgpt.com 401 with an unfinished body refreshes (websocket: ${websocket})`, async (t) => {
+    if (websocket) mockWebSocket(t)
+    const body = openBody401(t)
+    const fetchMock = mockChatgptFetch(t, { websocket, conversation: body.response })
+
+    const started = Date.now()
+    await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+    assert.ok(Date.now() - started < 1000, 'recovery waited for the body')
+    assert.equal(body.cancelled, true)
+    assert.equal(fetchMock.sessionRequests(), 1)
+    assert.equal(await storedToken(), 'session-token')
+  })
+}
+
+test('an HTML 401 from chatgpt.com in WebSocket mode refreshes the cached token', async (t) => {
+  mockWebSocket(t)
+  const fetchMock = mockChatgptFetch(t, {
+    websocket: true,
+    conversation: () => new Response('<html>Unauthorized</html>', { status: 401 }),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('a custom endpoint HTML 401 in WebSocket mode rejects and keeps the token', async (t) => {
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
+  mockWebSocket(t)
+  const fetchMock = mockChatgptFetch(t, {
+    websocket: true,
+    conversation: () => new Response('<html>Proxy login required</html>', { status: 401 }),
+  })
+
+  await assert.rejects(generate(), SyntaxError)
+
+  assert.equal(fetchMock.sessionRequests(), 0)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a token saved while the session refresh fails is kept', async (t) => {
+  const fetchMock = mockChatgptFetch(t, {
+    session: () => {
+      // The chatgpt.com content script saves a token while the 401 is being handled.
+      globalThis.__TEST_BROWSER_SHIM__.setStorage({ accessToken: 'page-token' })
+      return jsonResponse({})
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'page-token')
+})
+
+test('a token saved before the 401 is handled is kept without a session request', async (t) => {
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () => {
+      globalThis.__TEST_BROWSER_SHIM__.setStorage({ accessToken: 'page-token' })
+      return jsonResponse(tokenExpiredBody, 401)
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 0)
+  assert.equal(await storedToken(), 'page-token')
+})
+
+test('a token saved while the session response is pending is not overwritten', async (t) => {
+  const fetchMock = mockChatgptFetch(t, {
+    session: () => {
+      globalThis.__TEST_BROWSER_SHIM__.setStorage({ accessToken: 'page-token' })
+      return jsonResponse({ accessToken: 'session-token' })
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(recoveryRecord(), undefined)
+  assert.equal(await storedToken(), 'page-token')
+})
+
+test('a token saved after the last check before the recovery write is used next', async (t) => {
+  let sessionAnswered = false
+  let conversations = 0
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () =>
+      ++conversations === 1
+        ? jsonResponse(tokenExpiredBody, 401)
+        : jsonResponse({ detail: 'Too many requests' }, 429),
+    session: () => {
+      sessionAnswered = true
+      return jsonResponse({ accessToken: 'session-token' })
+    },
+  })
+  const storageLocal = globalThis.chrome.storage.local
+  const set = storageLocal.set
+  t.mock.method(storageLocal, 'set', (items, callback) => {
+    if (sessionAnswered) {
+      // The chatgpt.com content script saves a token right before recovery writes.
+      sessionAnswered = false
+      globalThis.__TEST_BROWSER_SHIM__.setStorage({ accessToken: 'page-token' })
+    }
+    return set.call(storageLocal, items, callback)
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  await assert.rejects(generate(), {
+    message: JSON.stringify({ detail: 'Too many requests' }),
+  })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'page-token'])
+  // The late write stays unused until the next token save, and Export All Data leaves it out.
+  assert.equal(recoveryRecord()?.token, 'session-token')
+  const exported = await getExportableStorageData()
+  assert.equal(exported.accessToken, 'page-token')
+  assert.equal('chatgptRecoveredAccessToken' in exported, false)
+  assert.equal(JSON.stringify(exported).includes('session-token'), false)
+})
+
+test('a later save of the same token takes precedence over the replacement', async (t) => {
+  let conversations = 0
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () =>
+      ++conversations === 1
+        ? jsonResponse(tokenExpiredBody, 401)
+        : jsonResponse({ detail: 'Too many requests' }, 429),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  // The chatgpt.com content script saves the same token again.
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({
+    accessToken: 'expired-token',
+    tokenSavedOn: Date.now() + 1,
+  })
+  await assert.rejects(generate(), {
+    message: JSON.stringify({ detail: 'Too many requests' }),
+  })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'expired-token'])
+})
+
+test('a same-token save while the session request is pending takes precedence', async (t) => {
+  let conversations = 0
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () =>
+      ++conversations === 1
+        ? jsonResponse(tokenExpiredBody, 401)
+        : jsonResponse({ detail: 'Too many requests' }, 429),
+    session: () => {
+      // The chatgpt.com content script saves the same token again.
+      globalThis.__TEST_BROWSER_SHIM__.setStorage({
+        accessToken: 'expired-token',
+        tokenSavedOn: Date.now() + 1,
+      })
+      return jsonResponse({ accessToken: 'session-token' })
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(recoveryRecord(), undefined)
+  await assert.rejects(generate(), {
+    message: JSON.stringify({ detail: 'Too many requests' }),
+  })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'expired-token'])
+})
+
+test('a same-token save while the conversation request is pending takes precedence', async (t) => {
+  let conversations = 0
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () => {
+      if (++conversations > 1) return jsonResponse({ detail: 'Too many requests' }, 429)
+      // The chatgpt.com content script saves the same token again before the 401 arrives.
+      globalThis.__TEST_BROWSER_SHIM__.setStorage({
+        accessToken: 'expired-token',
+        tokenSavedOn: Date.now() + 1,
+      })
+      return jsonResponse(tokenExpiredBody, 401)
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  await assert.rejects(generate(), { message: JSON.stringify({ detail: 'Too many requests' }) })
+
+  assert.equal(fetchMock.sessionRequests(), 0)
+  assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'expired-token'])
+})
+
+test('a lookup after a same-token save does not let recovery replace it', async (t) => {
+  let conversations = 0
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: async () => {
+      if (++conversations > 1) return jsonResponse({ detail: 'Too many requests' }, 429)
+      // The page saves the same token again, then another request looks the token up.
+      globalThis.__TEST_BROWSER_SHIM__.setStorage({
+        accessToken: 'expired-token',
+        tokenSavedOn: Date.now() + 1,
+      })
+      await getChatGptAccessTokenEntry()
+      return jsonResponse(tokenExpiredBody, 401)
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  await assert.rejects(generate(), { message: JSON.stringify({ detail: 'Too many requests' }) })
+
+  assert.equal(fetchMock.sessionRequests(), 0)
+  assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'expired-token'])
+})
+
+test('a token fetched on a cache miss carries the save time stored with it', async (t) => {
+  let now = Date.now()
+  // The clock moves on while the token is being saved.
+  t.mock.method(Date, 'now', () => (now += 5))
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ accessToken: '' })
+  let conversations = 0
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () =>
+      ++conversations === 1
+        ? jsonResponse(tokenExpiredBody, 401)
+        : jsonResponse({ detail: 'Too many requests' }, 429),
+  })
+
+  const entry = await getChatGptAccessTokenEntry()
+  const stored = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  assert.equal(entry.tokenSavedOn, stored.tokenSavedOn)
+  // The page saves the same token again just after it.
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: stored.tokenSavedOn + 2 })
+
+  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+  await assert.rejects(generate(), { message: JSON.stringify({ detail: 'Too many requests' }) })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.deepEqual(fetchMock.conversationBearers(), ['session-token', 'session-token'])
+})
+
+test('a lookup never pairs an older cache entry with a later recovery result', async () => {
+  const { tokenSavedOn } = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  const storageLocal = globalThis.chrome.storage.local
+  const get = storageLocal.get
+  let armed = true
+  const lateWrites = () => {
+    // Right after the lookup's first read: the page saves a token, then a recovery that
+    // started before that save stores its result for the token the lookup just read.
+    globalThis.__TEST_BROWSER_SHIM__.setStorage({
+      accessToken: 'page-token',
+      tokenSavedOn: tokenSavedOn + 1,
+      chatgptRecoveredAccessToken: {
+        rejected: 'expired-token',
+        rejectedSavedOn: tokenSavedOn,
+        token: 'session-token',
+        savedOn: Date.now(),
+      },
+    })
+  }
+  const restore = () => {
+    storageLocal.get = get
+  }
+  storageLocal.get = (keys, callback) =>
+    get.call(storageLocal, keys, (result) => {
+      if (armed) {
+        armed = false
+        lateWrites()
+      }
+      callback(result)
+    })
+
+  try {
+    assert.equal(await getChatGptAccessToken(), 'page-token')
+  } finally {
+    restore()
+  }
+})
+
+test('the replacement ages from its recovery, not from the token it replaced', async (t) => {
+  const TOKEN_DURATION = 30 * 24 * 3600 * 1000
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  // The rejected token is one second short of the age-based clear.
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: now - TOKEN_DURATION + 1000 })
+  let sessionToken = 'session-token'
+  const fetchMock = mockChatgptFetch(t, {
+    session: () => jsonResponse({ accessToken: sessionToken }),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  now += 2000
+  assert.equal(await getChatGptAccessToken(), 'session-token')
+  assert.equal(fetchMock.sessionRequests(), 1)
+
+  now += TOKEN_DURATION
+  sessionToken = 'new-session-token'
+  assert.equal(await getChatGptAccessToken(), 'new-session-token')
+  assert.equal(fetchMock.sessionRequests(), 2)
+})
+
+test('a rejected replacement token is replaced again', async (t) => {
+  let sessionToken = 'session-token'
+  const fetchMock = mockChatgptFetch(t, {
+    session: () => jsonResponse({ accessToken: sessionToken }),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  sessionToken = 'second-session-token'
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 2)
+  assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'session-token'])
+  assert.equal(await storedToken(), 'second-session-token')
+})
+
+test('session recovery does not run the age-based clear', async (t) => {
+  // The cached token is older than the 30-day limit: an age-based clear would erase it,
+  // and with it a token another context saves between that check and the write.
+  const fetchMock = mockChatgptFetch(t, { session: () => jsonResponse({}) })
+  const entry = await getChatGptAccessTokenEntry()
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: 0 })
+
+  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.deepEqual(
+    {
+      accessToken: globalThis.__TEST_BROWSER_SHIM__.getStorage().accessToken,
+      tokenSavedOn: globalThis.__TEST_BROWSER_SHIM__.getStorage().tokenSavedOn,
+    },
+    { accessToken: 'expired-token', tokenSavedOn: 0 },
+  )
+})
+
+test('a session response repeating the rejected token does not renew its cache age', async (t) => {
+  const fetchMock = mockChatgptFetch(t, {
+    session: () => jsonResponse({ accessToken: 'expired-token' }),
+  })
+  const entry = await getChatGptAccessTokenEntry()
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: 1000 })
+
+  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  const { accessToken, tokenSavedOn, chatgptRecoveredAccessToken } =
+    globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  assert.deepEqual(
+    { accessToken, tokenSavedOn, chatgptRecoveredAccessToken },
+    { accessToken: 'expired-token', tokenSavedOn: 1000, chatgptRecoveredAccessToken: undefined },
+  )
+})
+
+test('a failed session refresh is tried once and reports UNAUTHORIZED', async (t) => {
+  const fetchMock = mockChatgptFetch(t, { session: () => jsonResponse({}) })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a session response with a null body reports UNAUTHORIZED', async (t) => {
+  const fetchMock = mockChatgptFetch(t, { session: () => jsonResponse(null) })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a refresh blocked by Cloudflare reports CLOUDFLARE', async (t) => {
+  const fetchMock = mockChatgptFetch(t, { session: () => new Response('', { status: 403 }) })
+
+  await assert.rejects(generate(), { message: 'CLOUDFLARE' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a session request that does not answer in time reports UNAUTHORIZED', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  let sessionToken
+  const fetchMock = mockChatgptFetch(t, {
+    session: (init) => {
+      if (sessionToken) return jsonResponse({ accessToken: sessionToken })
+      // The session endpoint stalls until recovery gives up on it.
+      const stalled = new Promise((resolve, reject) =>
+        init.signal.addEventListener('abort', () =>
+          reject(new DOMException('The operation was aborted.', 'AbortError')),
+        ),
+      )
+      Promise.resolve().then(() => t.mock.timers.tick(10 * 1000))
+      return stalled
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(await storedToken(), 'expired-token')
+
+  // The next rejected send tries again.
+  sessionToken = 'session-token'
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(fetchMock.sessionRequests(), 2)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('the refresh deadline also covers a stalled cookie read', async (t) => {
+  t.mock.timers.enable({ apis: ['setTimeout'] })
+  const sessionSignals = []
+  mockChatgptFetch(t, {
+    session: (init) => {
+      sessionSignals.push(init.signal.aborted)
+      return jsonResponse({ accessToken: 'session-token' })
+    },
+  })
+  let releaseCookies
+  let cookieReads = 0
+  let finished = false
+  const answer = (value, callback) => (callback ? callback(value) : Promise.resolve(value))
+  globalThis.chrome.cookies = {
+    get: (details, callback) => answer({ name: 'oai-did', value: 'device-id' }, callback),
+    getAll: (details, callback) => {
+      // The conversation's cookie read answers; recovery's stalls until recovery gives up.
+      if (finished || ++cookieReads === 1) return answer([], callback)
+      const cookies = new Promise((resolve) => (releaseCookies = () => resolve([])))
+      Promise.resolve().then(() => t.mock.timers.tick(10 * 1000))
+      return callback ? cookies.then(callback) : cookies
+    },
+  }
+  // The polyfill keeps its wrapper of chrome.cookies, so the stub stays inert after this test.
+  t.after(() => {
+    finished = true
+    delete globalThis.chrome.cookies
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  // Cookies that arrive after the deadline lead only to an aborted request, and nothing is stored.
+  releaseCookies()
+  await new Promise((resolve) => globalThis.setImmediate(resolve))
+  assert.deepEqual(sessionSignals, [true])
+  assert.equal(recoveryRecord(), undefined)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+// A recovery record left behind for the entry ('expired-token', rejectedSavedOn), while the
+// cached entry has since moved on to `current`.
+const retainRecoveryRecord = (rejectedSavedOn, current) =>
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({
+    ...current,
+    chatgptRecoveredAccessToken: {
+      rejected: 'expired-token',
+      rejectedSavedOn,
+      token: 'session-token',
+      savedOn: Date.now(),
+    },
+  })
+
+test('restoring a backup of the replaced entry does not reactivate the recovery record', async () => {
+  const rejectedSavedOn = Date.now() - 1000
+  retainRecoveryRecord(rejectedSavedOn, { accessToken: 'page-token', tokenSavedOn: Date.now() })
+  assert.equal(await storedToken(), 'page-token')
+
+  await importDataIntoStorage(Browser.storage.local, {
+    accessToken: 'expired-token',
+    tokenSavedOn: rejectedSavedOn,
+  })
+
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('restoring only the save time of the replaced entry does not reactivate the record', async () => {
+  const rejectedSavedOn = Date.now() - 1000
+  // The page saved the same token again later, so the record no longer applies.
+  retainRecoveryRecord(rejectedSavedOn, { accessToken: 'expired-token', tokenSavedOn: Date.now() })
+  assert.equal(await storedToken(), 'expired-token')
+
+  await importDataIntoStorage(Browser.storage.local, { tokenSavedOn: rejectedSavedOn })
+
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a recovery record in a backup file is not restored', async () => {
+  const { tokenSavedOn } = await getChatGptAccessTokenEntry()
+
+  await importDataIntoStorage(Browser.storage.local, {
+    chatgptRecoveredAccessToken: {
+      rejected: 'expired-token',
+      rejectedSavedOn: tokenSavedOn,
+      token: 'file-token',
+      savedOn: Date.now(),
+    },
+  })
+
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a page save removes the recovery record', async (t) => {
+  mockChatgptFetch(t)
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(recoveryRecord()?.token, 'session-token')
+  await setAccessToken('page-token')
+
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'page-token')
+})
+
+test('a custom endpoint 401 with token_expired in either field refreshes', async (t) => {
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
+  const body = { detail: { code: 'unauthorized' }, error: { code: 'token_expired' } }
+  const fetchMock = mockChatgptFetch(t, { conversation: () => jsonResponse(body, 401) })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('a custom endpoint token_expired 401 in WebSocket mode refreshes', async (t) => {
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
+  mockWebSocket(t)
+  const fetchMock = mockChatgptFetch(t, {
+    websocket: true,
+    conversation: () => jsonResponse({ error: { code: 'token_expired' } }, 401),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('a custom endpoint 401 that is not token_expired keeps its error and the token', async (t) => {
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
+  const proxyDenied = { error: { code: 'proxy_denied', message: 'Proxy key rejected' } }
+  const fetchMock = mockChatgptFetch(t, { conversation: () => jsonResponse(proxyDenied, 401) })
+
+  await assert.rejects(generate(), { message: JSON.stringify(proxyDenied) })
+
+  assert.equal(fetchMock.sessionRequests(), 0)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
+test('a token_expired 401 from a custom endpoint refreshes the cached token', async (t) => {
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://proxy.example' })
+  const fetchMock = mockChatgptFetch(t)
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+})
+
+test('other conversation errors keep the cached token', async (t) => {
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: () => jsonResponse({ detail: 'Too many requests' }, 429),
+  })
+
+  await assert.rejects(generate(), { message: JSON.stringify({ detail: 'Too many requests' }) })
+
+  assert.equal(fetchMock.sessionRequests(), 0)
+  assert.equal(await storedToken(), 'expired-token')
+})

@@ -3,6 +3,7 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import FileSaver from 'file-saver'
 import { getApiModesFromConfig, modelNameToDesc } from '../../utils/index.mjs'
 import {
+  getExportableStorageData,
   isUsingAzureOpenAiApiModel,
   isUsingClaudeApiModel,
   isUsingCustomModel,
@@ -994,10 +995,9 @@ export function GeneralPart({
           className="secondary"
           onClick={async (e) => {
             e.preventDefault()
-            const blob = new Blob(
-              [JSON.stringify(await Browser.storage.local.get(null), null, 2)],
-              { type: 'text/json;charset=utf-8' },
-            )
+            const blob = new Blob([JSON.stringify(await getExportableStorageData(), null, 2)], {
+              type: 'text/json;charset=utf-8',
+            })
             FileSaver.saveAs(blob, 'chatgptbox-data.json')
           }}
         >

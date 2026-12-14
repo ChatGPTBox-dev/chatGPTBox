@@ -43,6 +43,7 @@ const sources = {
     export const getPreferredLanguageKey = async () => 'en'
     export const getUserConfig = () => globalThis.__SELECTION_TOOLBAR_TEST__.getUserConfig()
     export const isUsingChatgptWebModel = () => false
+    export const RECOVERED_TOKEN_KEY = 'chatgptRecoveredAccessToken'
     export const setAccessToken = async () => {}
     export const setUserConfig = async () => {}
   `,
@@ -77,7 +78,7 @@ const sources = {
   'test:i18next': 'export const changeLanguage = async () => {}',
   'test:init-session': 'export const initSession = () => ({})',
   'test:wrappers': `
-    export const getChatGptAccessToken = async () => null
+    export const getChatGptAccessTokenEntry = async () => ({ token: null })
     export const registerPortListener = () => {}
   `,
   'test:chatgpt-api': 'export const generateAnswersWithChatgptWebApi = async () => {}',
