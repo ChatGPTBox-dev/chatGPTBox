@@ -785,7 +785,7 @@ async function run() {
       .then((response) => applySidePanelVisibility(response?.visible !== true))
       .catch(() => {})
 
-    Browser.runtime.onMessage.addListener(async (message) => {
+    Browser.runtime.onMessage.addListener((message) => {
       try {
         if (message.type === 'CHANGE_LANG') {
           changeLanguage(message.data.lang)

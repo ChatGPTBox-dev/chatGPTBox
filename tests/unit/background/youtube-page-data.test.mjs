@@ -1012,7 +1012,7 @@ test('opens and parses the expanded modern transcript panel through the second z
     assert.deepEqual(result.segments, [
       { startMs: 83000, endMs: 84000, text: 'Modern transcript text' },
     ])
-    assert.equal(firstClicks, 0)
+    assert.equal(firstClicks, 1)
     assert.equal(secondClicks, 1)
     assert.equal(legacyReads, 0)
   } finally {
@@ -1062,6 +1062,76 @@ test('opens an existing hidden transcript panel, waits for segments, and closes 
     const result = await readYouTubeTranscriptPanel(videoId, 100)
     assert.deepEqual(result.segments, [{ startMs: 3000, endMs: 4000, text: 'Loaded text' }])
     assert.equal(closed, true)
+  } finally {
+    globalThis.document = originalDocument
+    globalThis.location = originalLocation
+  }
+})
+
+test('opens, reads, and closes the consolidated transcript panel without a target-id', async () => {
+  const originalDocument = globalThis.document
+  const originalLocation = globalThis.location
+  globalThis.location = { href: `https://www.youtube.com/watch?v=${videoId}` }
+  let expanded = false
+  let openerClicks = 0
+  let closeClicks = 0
+  const timestamp = { textContent: '0:05', parentElement: null }
+  const text = { textContent: 'Consolidated transcript', parentElement: null }
+  const segment = {
+    querySelector(selector) {
+      if (selector === '.ytwTranscriptSegmentViewModelTimestamp') return timestamp
+      if (selector === 'span.ytAttributedStringHost[role="text"]') return text
+      return null
+    },
+    querySelectorAll: () => [timestamp, text],
+  }
+  const panel = {
+    getAttribute: (name) =>
+      name === 'visibility'
+        ? expanded
+          ? 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED'
+          : 'ENGAGEMENT_PANEL_VISIBILITY_HIDDEN'
+        : null,
+    hasAttribute: () => false,
+    querySelectorAll: (selector) => (selector.includes('segment') ? [segment] : []),
+    querySelector: (selector) =>
+      selector === '#visibility-button button' ? { click: () => (closeClicks += 1) } : null,
+  }
+  const visibleOpener = {
+    disabled: false,
+    hasAttribute: () => false,
+    getAttribute: (name) => (name === 'aria-label' ? '内容转文字' : null),
+    getBoundingClientRect: () => ({ width: 101 }),
+    click: () => {
+      openerClicks += 1
+      expanded = true
+    },
+  }
+  const hiddenOpener = {
+    disabled: false,
+    hasAttribute: () => false,
+    getAttribute: (name) => (name === 'aria-label' ? '内容转文字' : null),
+    getBoundingClientRect: () => ({ width: 0 }),
+    click: () => assert.fail('the zero-size duplicate opener must not be clicked'),
+  }
+  globalThis.document = {
+    querySelectorAll(selector) {
+      if (selector.includes('ytd-engagement-panel-section-list-renderer')) return [panel]
+      if (selector === 'button[aria-label*="内容转文字"]') {
+        return [visibleOpener, hiddenOpener]
+      }
+      if (selector === 'button') return [visibleOpener, hiddenOpener]
+      return []
+    },
+  }
+
+  try {
+    const result = await readYouTubeTranscriptPanel(videoId, 100)
+    assert.deepEqual(result.segments, [
+      { startMs: 5000, endMs: 6000, text: 'Consolidated transcript' },
+    ])
+    assert.equal(openerClicks, 1)
+    assert.equal(closeClicks, 1)
   } finally {
     globalThis.document = originalDocument
     globalThis.location = originalLocation

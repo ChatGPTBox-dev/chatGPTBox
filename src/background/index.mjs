@@ -1086,6 +1086,15 @@ async function handleRuntimeMessage(message, sender) {
     if (message.type === 'FETCH') {
       return [null, { message: error.message }]
     }
+    if (
+      message?.type === 'YOUTUBE_PAGE_PLAYER_RESPONSE' ||
+      message?.type === 'YOUTUBE_PAGE_CAPTURE_CAPTION'
+    ) {
+      return createYouTubePageDataResponse(
+        () => Promise.reject(error),
+        message.type === 'YOUTUBE_PAGE_PLAYER_RESPONSE' ? 'player-response' : 'caption-request',
+      )
+    }
   }
 }
 

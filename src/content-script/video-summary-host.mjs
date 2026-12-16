@@ -16,6 +16,11 @@ import { OPEN_SIDE_PANEL_CHAT_TYPE } from '../background/side-panel-chat.mjs'
 import { getPreferredLanguageKey, getUserConfig } from '../config/index.mjs'
 import { createVideoSummaryPortClient } from './video-summary-port.mjs'
 import { registerVideoSummaryLauncherIntent } from './video-summary-launcher.mjs'
+import { createDiagnosticLogger } from '../utils/diagnostic-logger.mjs'
+
+const logger = createDiagnosticLogger('content', {
+  allowedCodes: { has: (code) => typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(code) },
+})
 
 const PLATFORM_METADATA = Object.freeze({
   bilibili: Object.freeze({ productName: 'Bilibili', fileNameFallback: 'bilibili-summary' }),
@@ -344,6 +349,7 @@ export function mountVideoSummaryHost({
       }
     } catch (error) {
       if (!isCurrentPage()) return
+      logger.warn('video-summary.snapshot.failed', { code: error?.message })
       failureKind = 'snapshot'
       state.taskState = {
         ...state.taskState,

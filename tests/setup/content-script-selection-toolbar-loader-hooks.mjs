@@ -39,6 +39,8 @@ const sources = {
   'test:side-panel-chat': `
     export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'
     export const EXTRACT_PAGE_CONTENT_TYPE = 'EXTRACT_PAGE_CONTENT'
+    export const GET_SIDE_PANEL_VISIBILITY_TYPE = 'GET_SIDE_PANEL_VISIBILITY'
+    export const SIDE_PANEL_VISIBILITY_TYPE = 'SIDE_PANEL_VISIBILITY'
   `,
   'test:config': `
     export const chatgptWebModelKeys = []
@@ -68,7 +70,15 @@ const sources = {
   'test:browser': `
     const event = { addListener() {}, removeListener() {} }
     export default {
-      runtime: { onMessage: event, sendMessage: async () => {} },
+      runtime: {
+        onMessage: {
+          addListener(listener) {
+            globalThis.__SELECTION_TOOLBAR_TEST__.runtimeMessageListeners.push(listener)
+          },
+          removeListener() {},
+        },
+        sendMessage: async () => {},
+      },
       storage: { onChanged: event },
     }
   `,

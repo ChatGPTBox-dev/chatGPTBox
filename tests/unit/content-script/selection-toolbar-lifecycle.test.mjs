@@ -95,6 +95,7 @@ before(async () => {
   globalThis.__SELECTION_TOOLBAR_TEST__ = {
     createdContainers: [],
     renderCount: 0,
+    runtimeMessageListeners: [],
     getUserConfig: async () => baseConfig,
   }
   globalThis.__FLOATING_TOOLBAR_TEST__ = {
@@ -132,6 +133,19 @@ after(() => {
   for (const [name, descriptor] of globalDescriptors) {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor)
     else delete globalThis[name]
+  }
+})
+
+test('content runtime listeners leave YouTube page-data requests unanswered', () => {
+  const listeners = globalThis.__SELECTION_TOOLBAR_TEST__.runtimeMessageListeners
+  assert.ok(listeners.length > 0)
+
+  for (const listener of listeners) {
+    const result = listener({
+      type: 'YOUTUBE_PAGE_CAPTURE_CAPTION',
+      data: { expectedVideoId: 'SYNTHVID001', mode: 'panelOnly' },
+    })
+    assert.equal(result, undefined)
   }
 })
 
