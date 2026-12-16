@@ -27,6 +27,7 @@ import { downloadBlob } from '../../utils/download-blob.mjs'
 import {
   CONSUME_SIDE_PANEL_REQUEST_TYPE,
   SIDE_PANEL_CHAT_REQUEST_TYPE,
+  SIDE_PANEL_PRESENCE_PORT_NAME,
 } from '../../background/side-panel-chat.mjs'
 import {
   SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE,
@@ -198,6 +199,7 @@ function App() {
   const [renderContent, setRenderContent] = useState(false)
   const currentPort = useRef(null)
   const handledRequestIdsRef = useRef(new Set())
+  const focusOnlyAppliedRef = useRef(false)
 
   const stopCurrentPort = useCallback(() => {
     if (currentPort.current) {
@@ -233,6 +235,13 @@ function App() {
     async (request) => {
       if (!request || !request.id || handledRequestIdsRef.current.has(request.id)) return
       handledRequestIdsRef.current.add(request.id)
+      if (request.focusOnly === true) {
+        // Enter the Chat workspace without replacing the session, stopping the
+        // active port or discarding the current draft.
+        focusOnlyAppliedRef.current = true
+        if (isSidePanel) selectTab(SIDE_PANEL_TABS.chat)
+        return
+      }
       await setSessionIdSafe(request.sessionId, request.prompt || request.draft ? request : null)
       if (window.innerWidth < 720) setSidebarOpen(false)
       // Chat requests (including "Ask about this video") select the Chat tab.
@@ -260,6 +269,41 @@ function App() {
       .catch(() => {
         windowIdRef.current = null
       })
+  }, [isSidePanel])
+
+  // Tells the background that this window shows the side panel, so the page's
+  // floating launcher hides. The port is reconnected after a service-worker
+  // restart and closed when the panel unloads.
+  useEffect(() => {
+    if (!isSidePanel) return undefined
+    let disposed = false
+    let port = null
+    let windowId = null
+    const announce = () => {
+      if (port && windowId !== null) port.postMessage({ windowId })
+    }
+    const connect = () => {
+      if (disposed) return
+      port = Browser.runtime.connect({ name: SIDE_PANEL_PRESENCE_PORT_NAME })
+      port.onDisconnect.addListener(() => {
+        port = null
+        if (!disposed) setTimeout(connect, 500)
+      })
+      announce()
+    }
+    Browser.windows
+      .getCurrent()
+      .then((current) => {
+        windowId = Number.isSafeInteger(current?.id) ? current.id : null
+        announce()
+      })
+      .catch(() => {})
+    connect()
+    return () => {
+      disposed = true
+      port?.disconnect()
+      port = null
+    }
   }, [isSidePanel])
 
   useEffect(() => {
@@ -361,14 +405,19 @@ function App() {
         await applySidePanelRequest(pendingRequest)
         return
       }
+      if (pendingRequest?.focusOnly) {
+        await applySidePanelRequest(pendingRequest)
+      }
 
       const urlFrom = new URLSearchParams(window.location.search).get('from')
       const loadedSessions = await getSessions()
-      if (
-        urlFrom !== 'store' &&
-        loadedSessions[0].conversationRecords &&
-        loadedSessions[0].conversationRecords.length > 0
-      ) {
+      // A focus-only launch keeps the stored history instead of forcing a new chat.
+      const keepStoredHistory =
+        focusOnlyAppliedRef.current ||
+        urlFrom === 'store' ||
+        !loadedSessions[0].conversationRecords ||
+        loadedSessions[0].conversationRecords.length === 0
+      if (!keepStoredHistory) {
         await createNewChat()
       } else {
         setSessions(loadedSessions)

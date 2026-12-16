@@ -288,6 +288,161 @@ test('launchChat without reuseOpenPanel still opens the panel and carries window
   assert.equal(request.windowId, 9)
 })
 
+test('launchChat with focusOnly opens synchronously, queues immediately and creates no session', async () => {
+  let openedSync = false
+  let resolveOpen
+  const broadcasts = []
+  const controller = createSidePanelChatController({
+    sidePanel: {
+      open: () => {
+        openedSync = true
+        return new Promise((resolve) => {
+          resolveOpen = resolve
+        })
+      },
+    },
+    initDefaultSessionImpl: async () => {
+      throw new Error('focusOnly must not initialize a session')
+    },
+    createSessionImpl: async () => {
+      throw new Error('focusOnly must not create a session')
+    },
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async (msg) => {
+        broadcasts.push(msg)
+      },
+    },
+    generateId: () => 'req-focus',
+    logger: { warn() {}, error() {} },
+  })
+
+  const { openPromise, readyPromise } = controller.launchChat({
+    tab: { id: 7, windowId: 3 },
+    focusOnly: true,
+    prompt: 'Ignored because the request only focuses Chat',
+    session: { sessionId: 'ignored-session', conversationRecords: [] },
+  })
+
+  assert.equal(openedSync, true)
+  // Queued before open() settles so a cold-boot panel can consume it.
+  assert.deepEqual(controller.getPendingRequest(), {
+    id: 'req-focus',
+    focusOnly: true,
+    windowId: 3,
+  })
+
+  resolveOpen()
+  await openPromise
+  const request = await readyPromise
+
+  assert.deepEqual(request, { id: 'req-focus', focusOnly: true, windowId: 3 })
+  assert.deepEqual(broadcasts, [{ type: SIDE_PANEL_CHAT_REQUEST_TYPE, data: request }])
+  assert.deepEqual(controller.consumePendingRequest('req-focus', 3), request)
+  assert.equal(controller.getPendingRequest(), null)
+})
+
+test('launchChat with focusOnly succeeds through the IndependentPanel fallback', async () => {
+  const openedUrls = []
+  const controller = createSidePanelChatController({
+    sidePanel: { open: () => Promise.reject(new Error('gesture expired')) },
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async () => {},
+    },
+    openUrlImpl: async (url) => {
+      openedUrls.push(url)
+    },
+    generateId: () => 'req-focus-fb',
+    logger: { warn() {}, error() {} },
+  })
+
+  const { openPromise, panelOpenPromise, readyPromise } = controller.launchChat({
+    tab: { id: 3, windowId: 1 },
+    focusOnly: true,
+  })
+
+  await assert.rejects(openPromise, /gesture expired/)
+  await panelOpenPromise
+  const request = await readyPromise
+
+  assert.deepEqual(openedUrls, ['chrome-extension://test/IndependentPanel.html?from=store'])
+  assert.deepEqual(request, { id: 'req-focus-fb', focusOnly: true, windowId: 1 })
+})
+
+test('focusOnly fallback focuses an existing standalone panel tab', async () => {
+  const tabCalls = []
+  const controller = createSidePanelChatController({
+    sidePanel: { open: () => Promise.reject(new Error('gesture expired')) },
+    tabs: {
+      query: async (query) => {
+        tabCalls.push(['query', query])
+        return [{ id: 42 }]
+      },
+      update: async (tabId, update) => {
+        tabCalls.push(['update', tabId, update])
+      },
+      create: async () => {
+        throw new Error('existing panel tab must be focused, not duplicated')
+      },
+    },
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async () => {},
+    },
+    generateId: () => 'req-focus-existing',
+    logger: { warn() {}, error() {} },
+  })
+
+  const { panelOpenPromise, readyPromise } = controller.launchChat({
+    tab: { id: 3, windowId: 1 },
+    focusOnly: true,
+  })
+
+  await panelOpenPromise
+  const request = await readyPromise
+
+  assert.deepEqual(request, { id: 'req-focus-existing', focusOnly: true, windowId: 1 })
+  assert.deepEqual(tabCalls, [
+    [
+      'query',
+      {
+        url: 'chrome-extension://test/IndependentPanel.html?from=store',
+        currentWindow: true,
+      },
+    ],
+    ['update', 42, { active: true }],
+  ])
+})
+
+test('focusOnly fallback failure rejects, clears the queue and does not report success', async () => {
+  const controller = createSidePanelChatController({
+    sidePanel: { open: () => Promise.reject(new Error('gesture expired')) },
+    tabs: {
+      query: async () => [],
+      create: async () => {
+        throw new Error('tabs.create failed')
+      },
+    },
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async () => {},
+    },
+    generateId: () => 'req-focus-fail',
+    logger: { warn() {}, error() {} },
+  })
+
+  const { panelOpenPromise, readyPromise } = controller.launchChat({
+    tab: { id: 3, windowId: 1 },
+    focusOnly: true,
+  })
+
+  await assert.rejects(panelOpenPromise, /tabs.create failed/)
+  assert.equal(await readyPromise, null)
+  assert.equal(controller.getPendingRequest(), null)
+  assert.equal(controller.consumePendingRequest(), null)
+})
+
 test('consumePendingRequest only matches a window when both sides know it', async () => {
   const controller = createSidePanelChatController({
     sidePanel: { open: () => Promise.resolve() },

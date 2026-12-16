@@ -51,7 +51,10 @@ import { registerCommands } from './commands.mjs'
 import { registerActionClick } from './action-click.mjs'
 import {
   CONSUME_SIDE_PANEL_REQUEST_TYPE,
+  GET_SIDE_PANEL_VISIBILITY_TYPE,
   OPEN_SIDE_PANEL_CHAT_TYPE,
+  SIDE_PANEL_PRESENCE_PORT_NAME,
+  SIDE_PANEL_VISIBILITY_TYPE,
   createSidePanelChatController,
 } from './side-panel-chat.mjs'
 import {
@@ -338,6 +341,56 @@ const sidePanelChat = createSidePanelChatController({
 const videoSummarySidePanel = createVideoSummarySidePanelController({
   runtime: Browser.runtime,
   logger: videoSummaryLogger,
+})
+
+// The side panel keeps one presence port per open window. Page launchers hide
+// while their window has a panel and return when the last port for that window
+// disconnects (the panel closed, or the service worker restarted the port).
+const sidePanelPortsByWindow = new Map()
+
+function announceSidePanelVisibility(windowId, visible) {
+  Browser.tabs
+    .query({ windowId })
+    .then((tabs) =>
+      Promise.allSettled(
+        tabs.map((tab) =>
+          Browser.tabs.sendMessage(tab.id, {
+            type: SIDE_PANEL_VISIBILITY_TYPE,
+            data: { visible },
+          }),
+        ),
+      ),
+    )
+    .catch(() => {})
+}
+
+Browser.runtime.onConnect.addListener((port) => {
+  if (port.name !== SIDE_PANEL_PRESENCE_PORT_NAME || !isTrustedExtensionSender(port.sender)) {
+    return
+  }
+  let windowId = null
+  port.onMessage.addListener((message) => {
+    if (!Number.isSafeInteger(message?.windowId)) return
+    if (windowId !== null && windowId !== message.windowId) {
+      const previousPorts = sidePanelPortsByWindow.get(windowId)
+      previousPorts?.delete(port)
+    }
+    windowId = message.windowId
+    const ports = sidePanelPortsByWindow.get(windowId) ?? new Set()
+    const isFirst = ports.size === 0
+    ports.add(port)
+    sidePanelPortsByWindow.set(windowId, ports)
+    if (isFirst) announceSidePanelVisibility(windowId, true)
+  })
+  port.onDisconnect.addListener(() => {
+    if (windowId === null) return
+    const ports = sidePanelPortsByWindow.get(windowId)
+    ports?.delete(port)
+    if (ports?.size === 0) {
+      sidePanelPortsByWindow.delete(windowId)
+      announceSidePanelVisibility(windowId, false)
+    }
+  })
 })
 
 function getSenderUrl(sender) {
@@ -1033,6 +1086,15 @@ async function handleRuntimeMessage(message, sender) {
     if (message.type === 'FETCH') {
       return [null, { message: error.message }]
     }
+    if (
+      message?.type === 'YOUTUBE_PAGE_PLAYER_RESPONSE' ||
+      message?.type === 'YOUTUBE_PAGE_CAPTURE_CAPTION'
+    ) {
+      return createYouTubePageDataResponse(
+        () => Promise.reject(error),
+        message.type === 'YOUTUBE_PAGE_PLAYER_RESPONSE' ? 'player-response' : 'caption-request',
+      )
+    }
   }
 }
 
@@ -1046,6 +1108,7 @@ Browser.runtime.onMessage.addListener((message, sender) => {
       return Promise.resolve({ ok: false })
     }
     const data = message.data && typeof message.data === 'object' ? message.data : {}
+    const focusOnly = data.focusOnly === true
     // Only an authenticated top-frame video page may skip re-opening the panel.
     // The sidebar -> content relay can lose the user gesture, so the panel is
     // already open and the request is simply delivered in place.
@@ -1064,7 +1127,7 @@ Browser.runtime.onMessage.addListener((message, sender) => {
       }
     }
     // Call synchronously to preserve Chrome's user gesture for chrome.sidePanel.open().
-    const { openPromise } = sidePanelChat.launchChat({
+    const { openPromise, panelOpenPromise } = sidePanelChat.launchChat({
       tab: sender?.tab,
       itemId: typeof data.itemId === 'string' ? data.itemId : null,
       selectionText: typeof data.selectionText === 'string' ? data.selectionText : '',
@@ -1072,9 +1135,13 @@ Browser.runtime.onMessage.addListener((message, sender) => {
       draft: typeof data.draft === 'string' ? data.draft : null,
       session: data.session && typeof data.session === 'object' ? data.session : null,
       sessionName: typeof data.sessionName === 'string' ? data.sessionName : null,
+      focusOnly,
       reuseOpenPanel,
     })
-    return openPromise.then(() => ({ ok: true })).catch(() => ({ ok: false }))
+    // A focus-only launch succeeds as long as the Chat workspace is reachable,
+    // including when the standalone panel tab is used as the fallback.
+    const completionPromise = focusOnly ? panelOpenPromise : openPromise
+    return completionPromise.then(() => ({ ok: true })).catch(() => ({ ok: false }))
   }
   if (message?.type === CONSUME_SIDE_PANEL_REQUEST_TYPE) {
     if (!isTrustedExtensionSender(sender)) {
@@ -1084,6 +1151,12 @@ Browser.runtime.onMessage.addListener((message, sender) => {
     return Promise.resolve(
       sidePanelChat.consumePendingRequest(message.data?.id, message.data?.windowId),
     )
+  }
+  if (message?.type === GET_SIDE_PANEL_VISIBILITY_TYPE) {
+    if (!isTrustedExtensionSender(sender)) return Promise.resolve({ visible: false })
+    return Promise.resolve({
+      visible: sidePanelPortsByWindow.has(sender?.tab?.windowId),
+    })
   }
   if (message?.type === OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE) {
     // Must run synchronously inside the message listener: Chrome only honours

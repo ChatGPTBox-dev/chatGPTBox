@@ -809,9 +809,6 @@ test('page navigation invalidates the old fence and retains one live handle', as
       dispose() {
         this.disposed = true
       },
-      isConnected() {
-        return !this.disposed
-      },
     }
     mounts.push(handle)
     return handle
@@ -823,10 +820,6 @@ test('page navigation invalidates the old fence and retains one live handle', as
       notify = listener
       return () => {}
     },
-    findTargetElement: () => ({ id: pageIdentity.mediaId }),
-    waitForTargetElement: async () => null,
-    setIntervalFn: () => 1,
-    clearIntervalFn() {},
   })
   await controller.start()
   const oldHandle = mounts[0]

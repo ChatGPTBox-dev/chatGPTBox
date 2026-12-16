@@ -153,6 +153,33 @@ test('uses integrity already present on caption URLs without observed entries', 
   )
 })
 
+test('refreshes observed caption integrity after native capture before URL replay', async () => {
+  const playerResponse = await loadJson('player-response-authored-auto.json')
+  const timedText = await loadJson('timed-text-events.json')
+  let observedEntries = []
+  const replayed = []
+  const snapshot = await resolveYouTubeSourceSnapshot({
+    url: pageUrl,
+    playerResponse,
+    getPerformanceEntries: () => observedEntries,
+    loadCaption: async () => {
+      observedEntries = integrityEntries('late-integrity')
+      return null
+    },
+    replayCaption: async (url) => {
+      replayed.push(new URL(url))
+      return timedText
+    },
+  })
+
+  assert.equal(snapshot.nativeSubtitleTracks.length, 2)
+  assert.equal(replayed.length, 2)
+  assert.equal(
+    replayed.every((url) => url.searchParams.get('pot') === 'late-integrity'),
+    true,
+  )
+})
+
 test('uses the transcript panel once before native, Innertube, or replay', async () => {
   const playerResponse = await loadJson('player-response-authored-auto.json')
   const calls = []

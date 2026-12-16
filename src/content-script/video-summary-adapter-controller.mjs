@@ -19,10 +19,6 @@ export function createVideoSummaryAdapterController({
   getPageIdentity,
   mount,
   subscribeToPageChanges,
-  findTargetElement,
-  waitForTargetElement,
-  setIntervalFn = setInterval,
-  clearIntervalFn = clearInterval,
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
 }) {
@@ -30,9 +26,7 @@ export function createVideoSummaryAdapterController({
   let pageGeneration = 0
   let reconciliationRevision = 0
   let handle = null
-  let targetElement = null
   let unsubscribe = null
-  let monitor = null
   let disposed = false
   let requested = false
   let reconciliation = null
@@ -40,7 +34,7 @@ export function createVideoSummaryAdapterController({
   let pendingAttempts = 0
   // Set by every page-change notification and cleared once an identity lookup
   // settles. While the identity of a newly navigated route is still unknown,
-  // the previous video's launcher must not stay on the page.
+  // the previous video's host must not stay active.
   let pageChangePending = false
 
   const identitiesEqual = (left, right) =>
@@ -57,7 +51,6 @@ export function createVideoSummaryAdapterController({
   function disposeHandle() {
     handle?.dispose()
     handle = null
-    targetElement = null
   }
 
   function clearPendingRetry() {
@@ -65,27 +58,21 @@ export function createVideoSummaryAdapterController({
     pendingRetryTimer = null
   }
 
-  async function mountForPage({ expectedIdentity, expectedGeneration, target }) {
+  async function mountForPage({ expectedIdentity, expectedGeneration }) {
     const nextHandle = await mount({
       pageIdentity: expectedIdentity,
       pageGeneration: expectedGeneration,
-      targetElement: target,
       isCurrentPage: () => isCurrentPage(expectedIdentity, expectedGeneration),
     })
     if (!isCurrentPage(expectedIdentity, expectedGeneration)) {
       nextHandle?.dispose()
       return
     }
-    if (
-      !nextHandle ||
-      typeof nextHandle.dispose !== 'function' ||
-      typeof nextHandle.isConnected !== 'function'
-    ) {
+    if (!nextHandle || typeof nextHandle.dispose !== 'function') {
       nextHandle?.dispose?.()
       throw new Error('VIDEO_SUMMARY_PAGE_HANDLE_INVALID')
     }
     handle = nextHandle
-    targetElement = target
   }
 
   // The identity lookup has three outcomes: an identity, null (definitely not a
@@ -121,9 +108,9 @@ export function createVideoSummaryAdapterController({
     if (pending) {
       // Unknown is not "no video". The current page state is kept as is, with
       // one exception: the user navigated and the new route's identity is not
-      // known yet, so the previous video's launcher must come off the page
-      // rather than linger over a different video. Ask again later, unless the
-      // lookup budget for this route is spent.
+      // known yet, so the previous video's host must be released rather than
+      // answer for a different video. Ask again later, unless the lookup budget
+      // for this route is spent.
       if (pageChangePending) {
         pageChangePending = false
         pageGeneration += 1
@@ -137,34 +124,7 @@ export function createVideoSummaryAdapterController({
     clearPendingRetry()
     pendingAttempts = 0
     pageChangePending = false
-    const identityChanged = !identitiesEqual(pageIdentity, nextIdentity)
-    const disconnected = Boolean(handle && !handle.isConnected())
-    const nextTarget = nextIdentity ? findTargetElement() : null
-    const targetChanged = targetElement !== nextTarget
-    if (!identityChanged && !disconnected && !targetChanged) return
-
-    // Same video, only the mount point moved (e.g. the side panel resize replaced
-    // the launcher's parent): move the button in place so the task, results and
-    // panel subscription stay alive. Replacing the parent detaches the old button,
-    // so a detached handle must still be retargeted rather than disposed. The
-    // same applies when the site rewrote the children of an unchanged target
-    // (the player resetting #danmukuBox): the target is still valid, so the
-    // detached button is re-attached to it. The generation is deliberately not
-    // advanced, because the page identity did not change. A handle without
-    // retarget still falls through to the default remount.
-    if (!identityChanged && nextTarget && typeof handle?.retarget === 'function') {
-      handle.retarget(nextTarget)
-      targetElement = nextTarget
-      return
-    }
-
-    // Same video but the mount point is momentarily gone (hydration). Keep the
-    // host, including its task and results, and re-attach it when the target
-    // returns; the monitor keeps checking for it.
-    if (!identityChanged && !nextTarget && handle) {
-      targetElement = null
-      return
-    }
+    if (identitiesEqual(pageIdentity, nextIdentity)) return
 
     pageGeneration += 1
     const expectedGeneration = pageGeneration
@@ -172,29 +132,12 @@ export function createVideoSummaryAdapterController({
     disposeHandle()
     if (!nextIdentity) return
 
-    if (!nextTarget) {
-      void Promise.resolve(waitForTargetElement()).then((resolvedTarget) => {
-        if (!resolvedTarget || !isCurrentPage(nextIdentity, expectedGeneration)) return
-        return mountForPage({
-          expectedIdentity: nextIdentity,
-          expectedGeneration,
-          target: resolvedTarget,
-        })
-      })
-      return
-    }
-
-    await mountForPage({
-      expectedIdentity: nextIdentity,
-      expectedGeneration,
-      target: nextTarget,
-    })
+    await mountForPage({ expectedIdentity: nextIdentity, expectedGeneration })
   }
 
   // A page change (navigation) invalidates any in-flight reconciliation by
-  // advancing the revision. Monitor ticks and pending retries must not: they
-  // only ask for another pass once the current one has settled, otherwise a
-  // lookup slower than the 500ms monitor interval would be superseded forever.
+  // advancing the revision. Pending retries must not: they only ask for another
+  // pass once the current one has settled.
   function requestReconciliation({ advanceRevision = true } = {}) {
     if (disposed) return Promise.resolve()
     if (advanceRevision) {
@@ -227,16 +170,6 @@ export function createVideoSummaryAdapterController({
     async start() {
       if (disposed) return
       if (!unsubscribe) unsubscribe = subscribeToPageChanges(() => void requestReconciliation())
-      if (monitor === null) {
-        monitor = setIntervalFn(() => {
-          // Wait for the current lookup or its scheduled retry to settle.
-          if (reconciliation || pendingRetryTimer !== null) return
-          const nextTarget = pageIdentity ? findTargetElement() : null
-          if (nextTarget !== targetElement || (handle && !handle.isConnected())) {
-            void requestReconciliation({ advanceRevision: false })
-          }
-        }, 500)
-      }
       await requestReconciliation()
     },
     dispose() {
@@ -245,8 +178,6 @@ export function createVideoSummaryAdapterController({
       pageGeneration += 1
       requested = false
       clearPendingRetry()
-      if (monitor !== null) clearIntervalFn(monitor)
-      monitor = null
       unsubscribe?.()
       unsubscribe = null
       disposeHandle()

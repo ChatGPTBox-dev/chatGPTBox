@@ -310,6 +310,7 @@ export async function readYouTubeTranscriptPanel(
     'ytd-engagement-panel-section-list-renderer[target-id="PAmodern_transcript_view"]',
     'ytd-engagement-panel-section-list-renderer[target-id="engagement-panel-searchable-transcript"]',
   ].join(', ')
+  const anyPanelSelector = 'ytd-engagement-panel-section-list-renderer'
   const segmentSelector = 'ytd-transcript-segment-renderer, transcript-segment-view-model'
   const closeSelector = '#visibility-button button'
   const hasHiddenAncestor = (element) => {
@@ -333,7 +334,7 @@ export async function readYouTubeTranscriptPanel(
     element.disabled !== true &&
     element.getAttribute?.('aria-disabled') !== 'true' &&
     !hasHiddenAncestor(element)
-  const findUsable = (selectors, preferLast = false) => {
+  const findUsableAll = (selectors) => {
     const usable = []
     const seen = new Set()
     for (const selector of selectors) {
@@ -342,38 +343,49 @@ export async function readYouTubeTranscriptPanel(
         seen.add(element)
       }
     }
+    return usable
+  }
+  const findUsable = (selectors, preferLast = false) => {
+    const usable = findUsableAll(selectors)
     return preferLast ? usable.at(-1) || null : usable[0] || null
   }
   const transcriptPattern = /show transcript|transcript|显示转录稿|顯示轉錄稿|文字稿|内容转文字/i
-  const findOpener = () => {
-    const direct = findUsable(
-      [
-        'ytd-video-description-transcript-section-renderer button',
-        'button[aria-label*="transcript" i]',
-        'button[title*="transcript" i]',
-        'button[aria-label*="显示转录稿"]',
-        'button[title*="显示转录稿"]',
-        'button[aria-label*="顯示轉錄稿"]',
-        'button[title*="顯示轉錄稿"]',
-        'button[aria-label*="文字稿"]',
-        'button[title*="文字稿"]',
-        'button[aria-label*="内容转文字"]',
-        'button[title*="内容转文字"]',
-      ],
-      true,
+  const openerSelectors = [
+    'ytd-video-description-transcript-section-renderer button',
+    'button[aria-label*="transcript" i]',
+    'button[title*="transcript" i]',
+    'button[aria-label*="显示转录稿"]',
+    'button[title*="显示转录稿"]',
+    'button[aria-label*="顯示轉錄稿"]',
+    'button[title*="顯示轉錄稿"]',
+    'button[aria-label*="文字稿"]',
+    'button[title*="文字稿"]',
+    'button[aria-label*="内容转文字"]',
+    'button[title*="内容转文字"]',
+  ]
+  const elementWidth = (element) => {
+    try {
+      return element?.getBoundingClientRect?.().width || 0
+    } catch {
+      return 0
+    }
+  }
+  const findOpeners = () => {
+    const direct = findUsableAll(openerSelectors)
+    const seen = new Set(direct)
+    const fallback = Array.from(document.querySelectorAll?.('button') || []).filter((button) => {
+      const label = `${button.textContent || ''} ${button.getAttribute?.('aria-label') || ''} ${
+        button.getAttribute?.('title') || ''
+      }`
+      return !seen.has(button) && controlIsUsable(button) && transcriptPattern.test(label)
+    })
+    return [...direct, ...fallback].sort(
+      (left, right) => Number(elementWidth(right) > 0) - Number(elementWidth(left) > 0),
     )
-    if (direct) return direct
-    return Array.from(document.querySelectorAll?.('button') || [])
-      .filter((button) => {
-        const label = `${button.textContent || ''} ${button.getAttribute?.('aria-label') || ''} ${
-          button.getAttribute?.('title') || ''
-        }`
-        return controlIsUsable(button) && transcriptPattern.test(label)
-      })
-      .at(-1)
   }
   const findExpandedPanel = (requireSegments) => {
-    for (const candidate of Array.from(document.querySelectorAll?.(panelSelector) || [])) {
+    const selector = requireSegments ? anyPanelSelector : panelSelector
+    for (const candidate of Array.from(document.querySelectorAll?.(selector) || [])) {
       if (
         panelIsExpanded(candidate) &&
         (!requireSegments || candidate.querySelectorAll(segmentSelector).length > 0)
@@ -385,13 +397,16 @@ export async function readYouTubeTranscriptPanel(
   }
 
   let panel = findExpandedPanel(true)
-  const openedByExtension = !findExpandedPanel(false)
+  const openedByExtension = !panel && !findExpandedPanel(false)
   const normalizedTimeoutMs = Number.isFinite(Number(timeoutMs))
     ? Math.max(0, Number(timeoutMs))
     : 0
   const deadline = Date.now() + normalizedTimeoutMs
-  let openerClicked = false
-  if (openedByExtension) {
+  const openerAttemptIntervalMs = Math.min(1500, Math.max(25, normalizedTimeoutMs / 6))
+  const maxOpenerAttempts = 3
+  let openerAttempts = 0
+  let nextOpenerAttemptAt = 0
+  if (openedByExtension && !findOpeners().some((opener) => elementWidth(opener) > 0)) {
     findUsable([
       'tp-yt-paper-button#expand',
       '#expand-sizer',
@@ -427,10 +442,17 @@ export async function readYouTubeTranscriptPanel(
           finish()
           return
         }
-        if (openedByExtension && !openerClicked) {
-          const opener = findOpener()
+        if (
+          openedByExtension &&
+          openerAttempts < maxOpenerAttempts &&
+          Date.now() >= nextOpenerAttemptAt &&
+          !findExpandedPanel(false)
+        ) {
+          const openers = findOpeners()
+          const opener = openers[openerAttempts % Math.max(1, openers.length)]
           if (opener) {
-            openerClicked = true
+            openerAttempts += 1
+            nextOpenerAttemptAt = Date.now() + openerAttemptIntervalMs
             opener.click()
             panel = findExpandedPanel(true)
             if (panel) finish()
@@ -622,6 +644,8 @@ export async function createYouTubePageDataResponse(operation, fallbackStage) {
       errorCode,
       causeCode: EXECUTION_ERROR_NAMES.has(error?.causeCode)
         ? error.causeCode
+        : EXECUTION_ERROR_NAMES.has(error?.name)
+        ? error.name
         : error?.causeCode === 'UnknownError'
         ? 'UnknownError'
         : 'UnknownError',

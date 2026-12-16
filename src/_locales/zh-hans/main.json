@@ -275,5 +275,6 @@
   "Loading video information…": "正在加载视频信息…",
   "Video summary is not available on this page.": "此页面不支持视频总结。",
   "The video page connection was lost. Reload the page or switch tabs to reconnect.": "与视频页面的连接已断开。请重新加载页面或切换标签页以重新连接。",
-  "Could not open the video summary panel. Try again.": "无法打开视频总结侧边栏，请重试。"
+  "Could not open the video summary panel. Try again.": "无法打开视频总结侧边栏，请重试。",
+  "Could not open the chat panel. Try again.": "无法打开聊天侧边栏，请重试。"
 }

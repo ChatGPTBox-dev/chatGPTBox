@@ -1,4 +1,5 @@
 import { pageIdentitiesEqual } from '../../../video-summary/protocol.mjs'
+import { createDiagnosticLogger } from '../../../utils/diagnostic-logger.mjs'
 import {
   assertYouTubePlayability,
   assertYouTubePlayerResponseIdentity,
@@ -8,6 +9,10 @@ import {
   normalizeYouTubeCaptionTracks,
   parseYouTubeTimedText,
 } from './media-source.mjs'
+
+const logger = createDiagnosticLogger('content', {
+  allowedCodes: { has: (code) => typeof code === 'string' && /^[A-Z][A-Z0-9_]{2,63}$/.test(code) },
+})
 
 const OBSERVED_CAPTION_PARAMETERS = [
   'pot',
@@ -96,10 +101,8 @@ export async function resolveYouTubeSourceSnapshot({
   assertYouTubePlayability(resolvedPlayerResponse)
 
   const captionDescriptors = normalizeYouTubeCaptionTracks(resolvedPlayerResponse)
-  const observedCaptionRequests = readObservedCaptionRequests(
-    getPerformanceEntries(),
-    pageIdentity.videoId,
-  )
+  const getObservedCaptionRequests = () =>
+    readObservedCaptionRequests(getPerformanceEntries(), pageIdentity.videoId)
   const nativeSubtitleTracks = []
   let unavailableTrackCount = 0
 
@@ -128,11 +131,12 @@ export async function resolveYouTubeSourceSnapshot({
       }
     } catch (error) {
       if (error?.message === 'VIDEO_SOURCE_IDENTITY_CHANGED') throw error
+      logger.warn('youtube.transcript.panel.failed', { code: error?.message })
     }
   }
 
   for (const descriptor of captionDescriptors) {
-    const captionUrl = createCaptionUrl(descriptor.baseUrl, observedCaptionRequests)
+    const captionUrl = createCaptionUrl(descriptor.baseUrl, getObservedCaptionRequests())
     if (typeof loadCaption !== 'function') {
       unavailableTrackCount += 1
       continue
@@ -181,7 +185,7 @@ export async function resolveYouTubeSourceSnapshot({
     unavailableTrackCount = 0
     for (const descriptor of captionDescriptors) {
       try {
-        const captionUrl = createCaptionUrl(descriptor.baseUrl, observedCaptionRequests)
+        const captionUrl = createCaptionUrl(descriptor.baseUrl, getObservedCaptionRequests())
         const cues = parseYouTubeTimedText(await replayCaption(captionUrl, snapshotVideoId))
         assertIdentity(resolvedPlayerResponse)
         if (cues.length === 0) {

@@ -267,7 +267,14 @@ ResultActions.propTypes = {
   onDownloadMarkdown: PropTypes.func.isRequired,
 }
 
-function TaskStatus({ taskState, canCancel, canRetrySummary, onCancelTask, onRetrySummary }) {
+function TaskStatus({
+  taskState,
+  canCancel,
+  canRetrySummary,
+  retryFromCheckpoint,
+  onCancelTask,
+  onRetrySummary,
+}) {
   const { t } = useTranslation()
   const cancelPendingRef = useRef(false)
   const [cancelPending, setCancelPending] = useState(false)
@@ -320,7 +327,7 @@ function TaskStatus({ taskState, canCancel, canRetrySummary, onCancelTask, onRet
           data-action="retry-summary"
           onClick={onRetrySummary}
         >
-          {t('Retry summary only')}
+          {t(retryFromCheckpoint ? 'Retry summary only' : 'Retry')}
         </button>
       ) : null}
     </div>
@@ -330,6 +337,7 @@ function TaskStatus({ taskState, canCancel, canRetrySummary, onCancelTask, onRet
 TaskStatus.propTypes = {
   taskState: PropTypes.object,
   canCancel: PropTypes.bool.isRequired,
+  retryFromCheckpoint: PropTypes.bool,
   canRetrySummary: PropTypes.bool.isRequired,
   onCancelTask: PropTypes.func.isRequired,
   onRetrySummary: PropTypes.func.isRequired,
@@ -346,6 +354,7 @@ export default function VideoSummaryView({
   sourceActionsDisabled = false,
   canCancel = false,
   canRetrySummary = false,
+  retryFromCheckpoint = true,
   taskState,
   onSelectSubtitleTrack,
   onChooseSource,
@@ -436,6 +445,7 @@ export default function VideoSummaryView({
         taskState={taskState}
         canCancel={canCancel}
         canRetrySummary={canRetrySummary}
+        retryFromCheckpoint={retryFromCheckpoint}
         onCancelTask={onCancelTask}
         onRetrySummary={onRetrySummary}
       />
@@ -581,6 +591,7 @@ VideoSummaryView.propTypes = {
   sourceActionsDisabled: PropTypes.bool.isRequired,
   canCancel: PropTypes.bool,
   canRetrySummary: PropTypes.bool,
+  retryFromCheckpoint: PropTypes.bool,
   taskState: PropTypes.object,
   onSelectSubtitleTrack: PropTypes.func.isRequired,
   onChooseSource: PropTypes.func.isRequired,

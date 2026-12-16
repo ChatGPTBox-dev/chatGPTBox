@@ -1,13 +1,11 @@
-import { waitForElementToExistAndSelect } from '../../../utils'
 import { createVideoSummaryAdapterController } from '../../video-summary-adapter-controller.mjs'
 import { mountVideoSummaryHost } from '../../video-summary-host.mjs'
+import { findMainPlayerElement, findSeekVideoElement } from '../video-player-element.mjs'
 import { createBilibiliVideoPageBridge } from './video-page-bridge.mjs'
-
-const SUMMARY_TARGET = '#danmukuBox'
 
 // A failed identity lookup on a video route is "not known yet", not "not a
 // video". The controller retries it with backoff; it must never be collapsed
-// into null, which would unmount the launcher and stop checking.
+// into null, which would dispose the host and stop checking.
 const createPendingIdentityError = (cause) =>
   Object.assign(new Error('VIDEO_SUMMARY_PAGE_IDENTITY_PENDING'), {
     code: 'VIDEO_SUMMARY_PAGE_IDENTITY_PENDING',
@@ -18,7 +16,7 @@ export default {
   async init() {
     const bridge = createBilibiliVideoPageBridge({
       getLocationHref: () => location.href,
-      getVideoElement: () => document.querySelector('video'),
+      getVideoElement: () => findSeekVideoElement('bilibili'),
     })
     const controller = createVideoSummaryAdapterController({
       getPageIdentity: async () => {
@@ -29,18 +27,16 @@ export default {
           throw createPendingIdentityError(error)
         }
       },
-      mount: ({ pageIdentity, pageGeneration, targetElement, isCurrentPage }) =>
+      mount: ({ pageIdentity, pageGeneration, isCurrentPage }) =>
         mountVideoSummaryHost({
           platform: 'bilibili',
           bridge,
           pageIdentity,
           pageGeneration,
           isPageCurrent: isCurrentPage,
-          targetElement,
+          canOpenSummary: () => Boolean(findMainPlayerElement('bilibili')),
         }),
       subscribeToPageChanges: (listener) => bridge.subscribeToVideoChanges(listener),
-      findTargetElement: () => document.querySelector(SUMMARY_TARGET),
-      waitForTargetElement: () => waitForElementToExistAndSelect(SUMMARY_TARGET),
     })
     await controller.start()
     return false

@@ -45,9 +45,12 @@ Bilibili and YouTube use the same video-summary pipeline:
 
 1. The page bridges under `site-adapters/bilibili/` and `site-adapters/youtube/` read video identity,
    native subtitles, and available media candidates, and own local timestamp seeking.
-2. `video-summary-host.mjs` mounts the launch button and owns the video's task state. The browser
-   side panel renders `VideoSummaryView`, subscribes to display state through a tab port, and sends
-   user actions back to the page. The host sends task commands through a separate background port.
+2. `video-summary-edge-launcher.mjs` mounts the document's single icon-only launcher at the right
+   viewport edge; it opens the video summary only when the active host has registered a current
+   synchronous intent, otherwise it opens chat. `video-summary-host.mjs` owns the video's task state.
+   The browser side panel renders `VideoSummaryView`, subscribes to display state through a tab port,
+   and sends user actions back to the page. The host sends task commands through a separate background
+   port.
 3. `background/video-summary-router.mjs` derives ownership from the port sender as
    `(tabId, documentId, platform, mediaId)`, routes task events, and provides a reattachment grace
    period.
