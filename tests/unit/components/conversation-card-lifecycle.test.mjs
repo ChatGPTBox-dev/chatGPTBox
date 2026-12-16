@@ -256,6 +256,22 @@ test('Bing sessions submit through the runtime Port instead of a foreground adap
   assert.equal(state.ports[0].onMessage.size(), 1)
 })
 
+test('a chat draft prefills the composer and sends only on explicit submission', async () => {
+  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
+  const container = document.createElement('div')
+  document.body.append(container)
+  const draft = 'Video summary\n\nQuestion: '
+
+  mountCard(container, { draft })
+  await waitFor(() => state.inputBoxProps?.enabled, 'Composer did not become ready')
+  assert.equal(state.inputBoxProps.initialValue, draft)
+  assert.deepEqual(state.portMessages, [])
+
+  const question = `${draft}What was the main finding?`
+  await state.inputBoxProps.onSubmit(question)
+  assert.equal(state.portMessages.find((message) => message.session)?.session.question, question)
+})
+
 test('Stop for a Bing session is delivered through the runtime Port', async () => {
   const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
   state.foreground = true

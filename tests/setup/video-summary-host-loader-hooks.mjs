@@ -1,11 +1,12 @@
 import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
+// Stubs for the browser-bound modules the video summary host imports. The host
+// itself is plain DOM code (no Preact), so only runtime/storage/config edges are
+// replaced here. Registered by the host and adapter-controller unit tests.
 const hostStubs = new Map([
   ['webextension-polyfill', 'test:video-summary-browser'],
   ['../utils/download-blob.mjs', 'test:video-summary-download-blob'],
-  ['../components/VideoSummaryView/index.jsx', 'test:video-summary-view'],
-  ['../components/VideoSummaryView/styles.scss', 'test:video-summary-styles'],
   ['../video-summary/markdown-export.mjs', 'test:video-summary-markdown'],
   ['../video-summary/settings.mjs', 'test:video-summary-settings'],
   ['../services/local-session.mjs', 'test:video-summary-session'],
@@ -32,13 +33,6 @@ const sources = {
   'test:video-summary-side-panel-chat': `
     export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'
   `,
-  'test:video-summary-view': `
-    export default function VideoSummaryView(props) {
-      globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.set(props.platform, props)
-      return null
-    }
-  `,
-  'test:video-summary-styles': '',
   'test:video-summary-markdown': `
     export const buildVideoSummaryMarkdown = (input) => {
       globalThis.__VIDEO_SUMMARY_HOST_TEST__.markdownInputs.push(input)
@@ -55,14 +49,6 @@ const sources = {
   'test:video-summary-config': `
     export const getPreferredLanguageKey = async () => 'en-US'
     export const getUserConfig = async () => ({ modelName: 'test-model', apiMode: 'test-mode' })
-  `,
-  'test:video-summary-utils': `
-    export const createElementAtPosition = () => {
-      const element = document.createElement('div')
-      document.body.append(element)
-      globalThis.__VIDEO_SUMMARY_HOST_TEST__.toolbarContainers.push(element)
-      return element
-    }
   `,
 }
 

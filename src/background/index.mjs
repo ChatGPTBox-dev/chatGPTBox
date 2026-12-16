@@ -54,6 +54,12 @@ import {
   OPEN_SIDE_PANEL_CHAT_TYPE,
   createSidePanelChatController,
 } from './side-panel-chat.mjs'
+import {
+  CONSUME_SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE,
+  OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE,
+  authenticateVideoSummaryOpenSender,
+  createVideoSummarySidePanelController,
+} from './side-panel-video-summary.mjs'
 import { createSessionRouter, SESSION_STORE_REQUEST_TYPE } from './session-router.mjs'
 import { initDefaultSession } from '../services/local-session.mjs'
 import {
@@ -328,6 +334,10 @@ const sidePanelChat = createSidePanelChatController({
   logger: videoSummaryLogger,
   createSessionImpl: sessionRouter.store.create,
   initDefaultSessionImpl: initDefaultSession,
+})
+const videoSummarySidePanel = createVideoSummarySidePanelController({
+  runtime: Browser.runtime,
+  logger: videoSummaryLogger,
 })
 
 function getSenderUrl(sender) {
@@ -1036,14 +1046,33 @@ Browser.runtime.onMessage.addListener((message, sender) => {
       return Promise.resolve({ ok: false })
     }
     const data = message.data && typeof message.data === 'object' ? message.data : {}
+    // Only an authenticated top-frame video page may skip re-opening the panel.
+    // The sidebar -> content relay can lose the user gesture, so the panel is
+    // already open and the request is simply delivered in place.
+    let reuseOpenPanel = false
+    if (data.reuseOpenPanel === true) {
+      try {
+        authenticateVideoSummaryOpenSender({
+          sender,
+          runtime: Browser.runtime,
+          pageIdentity: data.pageIdentity,
+        })
+        reuseOpenPanel = true
+      } catch {
+        logger.warn('side-panel.open.rejected.reuse-sender')
+        return Promise.resolve({ ok: false })
+      }
+    }
     // Call synchronously to preserve Chrome's user gesture for chrome.sidePanel.open().
     const { openPromise } = sidePanelChat.launchChat({
       tab: sender?.tab,
       itemId: typeof data.itemId === 'string' ? data.itemId : null,
       selectionText: typeof data.selectionText === 'string' ? data.selectionText : '',
       prompt: typeof data.prompt === 'string' ? data.prompt : null,
+      draft: typeof data.draft === 'string' ? data.draft : null,
       session: data.session && typeof data.session === 'object' ? data.session : null,
       sessionName: typeof data.sessionName === 'string' ? data.sessionName : null,
+      reuseOpenPanel,
     })
     return openPromise.then(() => ({ ok: true })).catch(() => ({ ok: false }))
   }
@@ -1052,7 +1081,27 @@ Browser.runtime.onMessage.addListener((message, sender) => {
       logger.warn('side-panel.consume.rejected.sender')
       return Promise.resolve(null)
     }
-    return Promise.resolve(sidePanelChat.consumePendingRequest(message.data?.id))
+    return Promise.resolve(
+      sidePanelChat.consumePendingRequest(message.data?.id, message.data?.windowId),
+    )
+  }
+  if (message?.type === OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE) {
+    // Must run synchronously inside the message listener: Chrome only honours
+    // chrome.sidePanel.open() while the user-gesture token is still active.
+    const { openPromise } = videoSummarySidePanel.open({
+      sender,
+      pageIdentity: message.data?.pageIdentity,
+    })
+    return openPromise
+  }
+  if (message?.type === CONSUME_SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE) {
+    return Promise.resolve(
+      videoSummarySidePanel.consume({
+        sender,
+        windowId: message.data?.windowId,
+        id: message.data?.id,
+      }),
+    )
   }
   return handleRuntimeMessage(message, sender)
 })
@@ -1105,54 +1154,10 @@ try {
     ['requestBody'],
   )
 
-  Browser.tabs.onUpdated.addListener(async (tabId, info, tab) => {
-    const outerTryCatchError = () => {
-      logger.error('tabs.on-updated.failed')
-    }
-    try {
-      if (!tab.url) {
-        return
-      }
-
-      let sidePanelSet = false
-      try {
-        if (Browser.sidePanel && typeof Browser.sidePanel.setOptions === 'function') {
-          await Browser.sidePanel.setOptions({
-            tabId,
-            path: 'IndependentPanel.html',
-            enabled: true,
-          })
-
-          sidePanelSet = true
-        }
-      } catch {
-        logger.warn('side-panel.set-options.failed')
-      }
-
-      if (!sidePanelSet) {
-        const chromeApi = globalThis.chrome
-        if (chromeApi?.sidePanel && typeof chromeApi.sidePanel.setOptions === 'function') {
-          try {
-            await chromeApi.sidePanel.setOptions({
-              tabId,
-              path: 'IndependentPanel.html',
-              enabled: true,
-            })
-
-            sidePanelSet = true
-          } catch {
-            logger.error('side-panel.set-options-fallback.failed')
-          }
-        }
-      }
-
-      if (!sidePanelSet) {
-        logger.warn('side-panel.set-options.unavailable')
-      }
-    } catch (error) {
-      outerTryCatchError(error)
-    }
-  })
+  // The side panel is a single global panel per window supplied by the manifest's
+  // side_panel.default_path. Do not call sidePanel.setOptions({ tabId }) here: a
+  // tab-specific option set creates a distinct panel instance per tab, which would
+  // split Chat/Summary state across tabs of the same window.
 
   if (Browser.runtime?.onConnect?.addListener) {
     Browser.runtime.onConnect.addListener((port) => {

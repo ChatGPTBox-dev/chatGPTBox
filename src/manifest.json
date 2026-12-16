@@ -39,7 +39,7 @@
   },
   "action": {},
   "side_panel": {
-    "default_path": "IndependentPanel.html"
+    "default_path": "SidePanel.html"
   },
   "declarative_net_request": {
     "rule_resources": [

@@ -801,7 +801,7 @@ test('page navigation invalidates the old fence and retains one live handle', as
   let pageIdentity = identity
   let notify
   const mounts = []
-  const mountEnhanced = async ({ isCurrentPage, ...options }) => {
+  const mount = async ({ isCurrentPage, ...options }) => {
     const handle = {
       ...options,
       isCurrentPage,
@@ -818,9 +818,7 @@ test('page navigation invalidates the old fence and retains one live handle', as
   }
   const controller = createVideoSummaryAdapterController({
     getPageIdentity: () => pageIdentity,
-    resolveMode: () => 'enhanced',
-    mountEnhanced,
-    mountLegacy: async () => assert.fail('legacy mount'),
+    mount,
     subscribeToPageChanges(listener) {
       notify = listener
       return () => {}

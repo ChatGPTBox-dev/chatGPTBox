@@ -47,9 +47,19 @@ export function createSidePanelChatController({
 } = {}) {
   let pendingRequest = null
 
-  function consumePendingRequest(requestId) {
+  /**
+   * Returns and clears the pending request. `requestId` pins a specific request and
+   * `windowId` pins a specific window; both are optional so the standalone panel tab
+   * and the fallback flow, which have no window, keep working unchanged.
+   */
+  function consumePendingRequest(requestId, windowId) {
     if (!pendingRequest) return null
     if (requestId && pendingRequest.id !== requestId) return null
+    // Only compare when both sides know their window: a request without a windowId
+    // (e.g. opened without a tab) is intentionally window-agnostic.
+    if (windowId !== undefined && pendingRequest.windowId !== undefined) {
+      if (pendingRequest.windowId !== windowId) return null
+    }
     const request = pendingRequest
     pendingRequest = null
     return request
@@ -81,7 +91,7 @@ export function createSidePanelChatController({
     return await cropTextImpl(rawPrompt)
   }
 
-  async function buildRequest({ tab, itemId, selectionText, prompt, session, sessionName }) {
+  async function buildRequest({ tab, itemId, selectionText, prompt, draft, session, sessionName }) {
     if (session && typeof session === 'object') {
       const saved = await createSessionImpl(session)
       return {
@@ -91,8 +101,8 @@ export function createSidePanelChatController({
       }
     }
 
-    let resolvedPrompt = typeof prompt === 'string' ? prompt : ''
-    if (!resolvedPrompt && itemId) {
+    let resolvedPrompt = !draft && typeof prompt === 'string' ? prompt : ''
+    if (!draft && !resolvedPrompt && itemId) {
       if (itemId === 'summarizePage') {
         resolvedPrompt = await resolveSummaryPrompt(tab)
       } else if (itemId in selectionPrompts) {
@@ -107,6 +117,7 @@ export function createSidePanelChatController({
       id: generateId(),
       sessionId: saved.session.sessionId,
       prompt: resolvedPrompt || null,
+      ...(draft ? { draft } : {}),
     }
   }
 
@@ -114,22 +125,36 @@ export function createSidePanelChatController({
    * Opens the browser Side Panel synchronously (preserving the user gesture),
    * prepares the session/prompt asynchronously, and delivers the request to
    * the Side Panel (either live via runtime messaging or via pending queue on boot).
+   *
+   * `reuseOpenPanel` is for callers that already have the panel open (e.g. a
+   * sidebar action relayed through the content script). That relay can lose the
+   * user gesture, so neither `chrome.sidePanel.open()` nor the standalone-tab
+   * fallback is attempted; the request is just prepared and delivered in place.
    */
   function launchChat({
     tab,
     itemId = null,
     selectionText = '',
     prompt = null,
+    draft = null,
     session = null,
     sessionName = null,
+    reuseOpenPanel = false,
   } = {}) {
     const resolvedSidePanel = sidePanel ?? globalThis.chrome?.sidePanel
-    const openPromise = openSidePanelForTab(tab, { sidePanel: resolvedSidePanel })
+    const openPromise = reuseOpenPanel
+      ? Promise.resolve()
+      : openSidePanelForTab(tab, { sidePanel: resolvedSidePanel })
 
-    const fallbackOpenPromise = openPromise.catch((error) => {
-      logger.warn('[background] chrome.sidePanel.open failed, falling back to panel tab:', error)
-      return openUrlImpl(runtime.getURL('IndependentPanel.html?from=store'))
-    })
+    const fallbackOpenPromise = reuseOpenPanel
+      ? openPromise
+      : openPromise.catch((error) => {
+          logger.warn(
+            '[background] chrome.sidePanel.open failed, falling back to panel tab:',
+            error,
+          )
+          return openUrlImpl(runtime.getURL('IndependentPanel.html?from=store'))
+        })
 
     const preparePromise = (async () => {
       const request = await buildRequest({
@@ -137,9 +162,12 @@ export function createSidePanelChatController({
         itemId,
         selectionText,
         prompt,
+        draft,
         session,
         sessionName,
       })
+      // Lets the panel ignore requests that belong to a different window.
+      if (Number.isSafeInteger(tab?.windowId)) request.windowId = tab.windowId
       pendingRequest = request
       await fallbackOpenPromise
       try {

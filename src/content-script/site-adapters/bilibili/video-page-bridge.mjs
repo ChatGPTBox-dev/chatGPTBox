@@ -104,6 +104,10 @@ export function createBilibiliVideoPageBridge({
 
   let cachedWbiMixinKey = null
   let cachedInitialState = null
+  // The raw route the cached state was validated for. Keyed on the route rather
+  // than the parsed identity because legacy av URLs derive no videoId, so the
+  // identity alone could not tell an av route from its BV alias.
+  let cachedStatePageKey = null
 
   const scheduleInterval =
     typeof globalThis?.setInterval === 'function'
@@ -117,8 +121,16 @@ export function createBilibiliVideoPageBridge({
   const getCurrentPageIdentity = () => {
     if (!cachedInitialState) return null
     try {
+      const href = getLocationHref()
+      const identity = getBilibiliVideoIdentity(href)
+      // A BV URL carries its own video id, which the metadata check below
+      // validates against the cached state (so a multipart ?p= change is
+      // answered synchronously). Legacy av URLs derive no video id, so the
+      // cached state could belong to a different av route: only trust it while
+      // the raw route is still the one that was validated.
+      if (!identity.videoId && cachedStatePageKey !== readPageKey(href)) return null
       return resolveBilibiliSelectedPageMetadata({
-        url: getLocationHref(),
+        url: href,
         initialState: cachedInitialState,
       }).pageIdentity
     } catch {
@@ -143,8 +155,14 @@ export function createBilibiliVideoPageBridge({
     if (readPageKey(getLocationHref()) !== expectedPageKey) {
       throw new Error('VIDEO_SOURCE_IDENTITY_CHANGED')
     }
-    cachedInitialState = extractBilibiliInitialState(html)
-    return html
+    const initialState = extractBilibiliInitialState(html)
+    // Validate before caching: a transient 200 response with stale or invalid
+    // videoData must not poison the route cache, otherwise every later lookup
+    // for this route would reuse it without ever refetching.
+    const pageMetadata = resolveBilibiliSelectedPageMetadata({ url: href, initialState })
+    cachedInitialState = initialState
+    cachedStatePageKey = expectedPageKey
+    return { html, pageMetadata }
   }
 
   const loadPlayurl = async ({ bvid, cid, pageIdentity }) => {
@@ -228,20 +246,25 @@ export function createBilibiliVideoPageBridge({
 
   const resolveCurrentPageIdentity = async () => {
     const href = getLocationHref()
-    await loadHtml(href)
-    return resolveBilibiliSelectedPageMetadata({
-      url: href,
-      initialState: cachedInitialState,
-    }).pageIdentity
+    const pageKey = readPageKey(href)
+    // The identity for this exact video/part was already validated from the
+    // server-rendered state. DOM repairs (the player rewriting #danmukuBox) ask
+    // for it again; answering from the validated state avoids a refetch and
+    // keeps the known identity through a transient network failure. Any other
+    // route (another video, another part, or an av/BV alias change) refetches.
+    if (cachedInitialState && cachedStatePageKey === pageKey) {
+      return resolveBilibiliSelectedPageMetadata({
+        url: href,
+        initialState: cachedInitialState,
+      }).pageIdentity
+    }
+    const { pageMetadata } = await loadHtml(href)
+    return pageMetadata.pageIdentity
   }
 
   const getSnapshot = async () => {
     const href = getLocationHref()
-    const html = await loadHtml(href)
-    const pageMetadata = resolveBilibiliSelectedPageMetadata({
-      url: href,
-      initialState: cachedInitialState,
-    })
+    const { html, pageMetadata } = await loadHtml(href)
     const expectedPageIdentity = pageMetadata.pageIdentity
     assertCurrentPageIdentity(expectedPageIdentity)
     const snapshot = await resolveBilibiliSourceSnapshot({

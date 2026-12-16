@@ -87,6 +87,52 @@ test('Tabs supports ARIA selection, roving arrow navigation, and beforematch rev
   assert.equal(panels[2].hasAttribute('hidden'), false)
 })
 
+test('Tabs handles arrow keys even when native focusgroup is available (no double select)', () => {
+  // Simulate Chromium with focusgroup support: the manual path must still run
+  // because native focusgroup does not move focus between `tabindex="-1"` tabs.
+  const original = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'focusGroup')
+  Object.defineProperty(HTMLElement.prototype, 'focusGroup', {
+    configurable: true,
+    value: () => {},
+  })
+  try {
+    const items = [
+      { id: 'one', label: 'First', content: h('p', null, 'Panel One') },
+      { id: 'two', label: 'Second', content: h('p', null, 'Panel Two') },
+    ]
+    const selected = []
+    act(() => {
+      render(
+        h(Tabs, {
+          ariaLabel: 'Test tabs',
+          items,
+          selectedIndex: 0,
+          onSelect: (index) => selected.push(index),
+        }),
+        container,
+      )
+    })
+    const tabs = [...container.querySelectorAll('[role="tab"]')]
+    assert.equal(tabs[1].getAttribute('tabindex'), '-1')
+
+    act(() => {
+      tabs[0].dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true }))
+    })
+    // The keydown was handled (default prevented) and the controlled select fired once.
+    assert.deepEqual(selected, [1])
+    assert.equal(tabs[0].getAttribute('aria-selected'), 'true', 'controlled index unchanged')
+
+    // A focus event caused by the keyboard move must not select again.
+    act(() => {
+      tabs[1].dispatchEvent(new Event('focus'))
+    })
+    assert.deepEqual(selected, [1])
+  } finally {
+    if (original) Object.defineProperty(HTMLElement.prototype, 'focusGroup', original)
+    else delete HTMLElement.prototype.focusGroup
+  }
+})
+
 test('ConfirmDialog invokes showModal, reads returnValue on close, and resets stale values', () => {
   const events = []
   let showModalCalled = 0

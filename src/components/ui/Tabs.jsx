@@ -9,6 +9,10 @@ function supportsFocusGroup() {
  * Accessible native-pattern Tabs component.
  * Uses ARIA tablist semantics, `focusgroup="tablist nomemory"` with roving-tabindex fallback,
  * `hidden="until-found"` with `beforematch` sync for Find-in-Page, and border-based active indicator.
+ *
+ * Arrow/Home/End keys are always handled explicitly: native `focusgroup="tablist"` does not
+ * move focus between tabs that carry `tabindex="-1"` (the roving-tabindex markup this component
+ * emits for the fallback path), so relying on it alone leaves keyboard users stranded.
  */
 export function Tabs({
   items,
@@ -28,6 +32,9 @@ export function Tabs({
 
   const tabRefs = useRef([])
   const panelRefs = useRef([])
+  // Set while a keyboard handler moves focus itself, so the focus listener does
+  // not select the same tab a second time (which would double-fire onSelect).
+  const keyboardFocusRef = useRef(false)
 
   const selectIndex = (nextIndex) => {
     if (nextIndex < 0 || nextIndex >= items.length) return
@@ -84,7 +91,6 @@ export function Tabs({
   }, [items.length, isControlled, onSelect])
 
   const handleTabKeyDown = (event, index) => {
-    if (supportsFocusGroup()) return
     const listEl = event.currentTarget.parentElement
     const isRtl = listEl ? getComputedStyle(listEl).direction === 'rtl' : false
     let nextIndex = null
@@ -100,9 +106,13 @@ export function Tabs({
     }
 
     if (nextIndex !== null) {
+      // Always handle it here: native focusgroup does not move focus between
+      // `tabindex="-1"` tabs, and preventing default stops it from also acting.
       event.preventDefault()
+      keyboardFocusRef.current = true
       selectIndex(nextIndex)
       tabRefs.current[nextIndex]?.focus()
+      keyboardFocusRef.current = false
     }
   }
 
@@ -134,6 +144,9 @@ export function Tabs({
               tabIndex={isSelected ? 0 : -1}
               onClick={() => selectIndex(index)}
               onFocus={() => {
+                // Focus moved by the arrow-key handler already selected the tab;
+                // selecting again here would fire onSelect twice for controlled use.
+                if (keyboardFocusRef.current) return
                 if (supportsFocusGroup() && index !== safeIndex) selectIndex(index)
               }}
               onKeyDown={(event) => handleTabKeyDown(event, index)}

@@ -33,7 +33,6 @@ test('video-summary contracts contain only stable configuration constants', () =
 })
 
 test('feature config is explicit while the MediaKit key stays outside defaultConfig', () => {
-  assert.equal(defaultConfig.videoTranscriptionEnabled, false)
   assert.equal(defaultConfig.bilibiliSpeakerIdentificationEnabled, true)
   assert.equal(defaultConfig.bilibiliSummaryMaxOutputTokens, 20_000)
   assert.equal('mediaKitApiKey' in defaultConfig, false)

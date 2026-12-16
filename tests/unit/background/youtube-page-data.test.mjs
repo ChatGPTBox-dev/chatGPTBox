@@ -1511,3 +1511,116 @@ test('rejects non-YouTube, subframe, and mismatched requests', async () => {
   }
   assert.equal(executions, 0)
 })
+
+test('authorizes same-document navigation using the current tab URL over the stale sender URL', async () => {
+  const calls = []
+  const read = createYouTubePageDataReader({
+    executeScript: async (details) => {
+      calls.push(details)
+      return [{ frameId: 0, result: playerResponse('SYNTHVID002') }]
+    },
+  })
+  // Chrome retains the initial document URL in sender.url after history.pushState,
+  // while sender.tab.url reflects the location the tab actually shows.
+  const sender = {
+    tab: { id: 42, url: 'https://www.youtube.com/watch?v=SYNTHVID002' },
+    frameId: 0,
+    url: 'https://www.youtube.com/watch?v=SYNTHVID001',
+  }
+
+  const result = await read({ sender, expectedVideoId: 'SYNTHVID002' })
+
+  assert.deepEqual(result, playerResponse('SYNTHVID002'))
+  assert.deepEqual(calls[0].args, ['SYNTHVID002'])
+})
+
+test('rejects a stale requested video id after same-document navigation', async () => {
+  let executions = 0
+  const read = createYouTubePageDataReader({
+    executeScript: async () => {
+      executions += 1
+      return []
+    },
+  })
+  const sender = {
+    tab: { id: 42, url: 'https://www.youtube.com/watch?v=SYNTHVID002' },
+    frameId: 0,
+    url: 'https://www.youtube.com/watch?v=SYNTHVID001',
+  }
+
+  // The old id no longer matches the tab's current URL, so it must be refused.
+  await assert.rejects(() => read({ sender, expectedVideoId: 'SYNTHVID001' }), {
+    message: 'YOUTUBE_PAGE_DATA_UNAUTHORIZED',
+  })
+  assert.equal(executions, 0)
+})
+
+test('rejects a tab URL that leaves YouTube or the watch page even when sender.url is valid', async () => {
+  let executions = 0
+  const read = createYouTubePageDataReader({
+    executeScript: async () => {
+      executions += 1
+      return []
+    },
+  })
+
+  for (const tabUrl of [
+    'https://example.com/watch?v=SYNTHVID002',
+    'http://www.youtube.com/watch?v=SYNTHVID002',
+    'https://www.youtube.com/',
+    'https://m.youtube.com/watch?v=SYNTHVID002',
+    'not a url',
+  ]) {
+    const sender = {
+      tab: { id: 42, url: tabUrl },
+      frameId: 0,
+      url: 'https://www.youtube.com/watch?v=SYNTHVID001',
+    }
+    await assert.rejects(() => read({ sender, expectedVideoId: 'SYNTHVID002' }), {
+      message: 'YOUTUBE_PAGE_DATA_UNAUTHORIZED',
+    })
+  }
+  assert.equal(executions, 0)
+})
+
+test('rejects a cross-site sender URL even when the tab URL is a valid watch page', async () => {
+  let executions = 0
+  const read = createYouTubePageDataReader({
+    executeScript: async () => {
+      executions += 1
+      return []
+    },
+  })
+  const sender = {
+    tab: { id: 42, url: 'https://www.youtube.com/watch?v=SYNTHVID002' },
+    frameId: 0,
+    url: 'https://example.com/watch?v=SYNTHVID002',
+  }
+
+  await assert.rejects(() => read({ sender, expectedVideoId: 'SYNTHVID002' }), {
+    message: 'YOUTUBE_PAGE_DATA_UNAUTHORIZED',
+  })
+  assert.equal(executions, 0)
+})
+
+test('falls back to the sender URL when the browser provides no tab URL', async () => {
+  const read = createYouTubePageDataReader({
+    executeScript: async () => [{ frameId: 0, result: playerResponse(videoId) }],
+  })
+
+  // No tab.url: the sender URL remains authoritative, as before.
+  const result = await read({
+    sender: { tab: { id: 42 }, frameId: 0, url: `https://www.youtube.com/watch?v=${videoId}` },
+    expectedVideoId: videoId,
+  })
+  assert.deepEqual(result, playerResponse(videoId))
+
+  await assert.rejects(
+    () =>
+      read({
+        sender: { tab: { id: 42 }, frameId: 0, url: 'https://www.youtube.com/' },
+        expectedVideoId: videoId,
+      }),
+    { message: 'YOUTUBE_PAGE_DATA_UNAUTHORIZED' },
+  )
+})

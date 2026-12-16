@@ -609,6 +609,7 @@ function ConversationCard(props) {
         </div>
       ) : (
         <InputBox
+          initialValue={props.draft}
           enabled={isReady}
           postMessage={postMessage}
           reverseResizeDir={props.pageMode}
@@ -646,6 +647,7 @@ function ConversationCard(props) {
 ConversationCard.propTypes = {
   session: PropTypes.object.isRequired,
   question: PropTypes.string,
+  draft: PropTypes.string,
   onUpdate: PropTypes.func,
   notClampSize: PropTypes.bool,
   pageMode: PropTypes.bool,
