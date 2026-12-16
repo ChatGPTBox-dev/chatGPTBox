@@ -20,6 +20,10 @@ import {
 import { getCoreContentText } from '../utils/get-core-content-text.mjs'
 import FloatingToolbar from '../components/FloatingToolbar'
 import { EXTRACT_PAGE_CONTENT_TYPE } from '../background/side-panel-chat.mjs'
+import {
+  GET_SIDE_PANEL_VISIBILITY_TYPE,
+  SIDE_PANEL_VISIBILITY_TYPE,
+} from '../background/side-panel-chat.mjs'
 import Browser from 'webextension-polyfill'
 import { getPreferredLanguage } from '../config/language.mjs'
 import '../_locales/i18n-react'
@@ -34,6 +38,7 @@ import {
   VIDEO_SUMMARY_CHATGPT_PROXY_PORT_PREFIX,
   registerVideoSummaryChatgptProxyListener,
 } from './video-summary-chatgpt-proxy.mjs'
+import { ensureVideoSummaryEdgeLauncher } from './video-summary-edge-launcher.mjs'
 
 const logger = createDiagnosticLogger('content')
 
@@ -763,10 +768,29 @@ async function run() {
       })
       .catch(() => logger.error('preferred-language.set.failed'))
 
+    let edgeLauncher = null
+    try {
+      edgeLauncher = ensureVideoSummaryEdgeLauncher({
+        sendMessage: (message) => Browser.runtime.sendMessage(message),
+      })
+    } catch {
+      logger.error('edge-launcher.mount.failed')
+    }
+
+    // The launcher is redundant next to an open side panel. The background
+    // answers for this window on load and pushes later changes.
+    const applySidePanelVisibility = (visible) => edgeLauncher?.setVisible(visible)
+    Browser.runtime
+      .sendMessage({ type: GET_SIDE_PANEL_VISIBILITY_TYPE })
+      .then((response) => applySidePanelVisibility(response?.visible !== true))
+      .catch(() => {})
+
     Browser.runtime.onMessage.addListener(async (message) => {
       try {
         if (message.type === 'CHANGE_LANG') {
           changeLanguage(message.data.lang)
+        } else if (message.type === SIDE_PANEL_VISIBILITY_TYPE) {
+          applySidePanelVisibility(message.data?.visible !== true)
         }
       } catch {
         logger.error('runtime-message.handle.failed')

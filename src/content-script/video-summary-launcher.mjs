@@ -1,62 +1,41 @@
-import i18next from 'i18next'
-
-const LAUNCHER_CLASS = 'video-summary-launcher'
-const ERROR_CLASS = 'video-summary-launcher__error'
-
-function translate(key, fallback) {
-  const translated = i18next?.t?.(key)
-  return typeof translated === 'string' && translated.length > 0 ? translated : fallback
-}
+// Synchronous, document-scoped registry that connects the global edge launcher
+// to the active video host. The host registers its intent once the page identity
+// is current and owns the teardown; the launcher only reads it inside a native
+// click, so no promise or DOM mount point sits between the gesture and the
+// runtime message.
+let currentIntent = null
 
 /**
- * Renders the single compact "Video summary" launcher button in the page.
- * Only the button (and an optional short failure notice) lives in the site DOM.
+ * Registers the active video host's launch intent.
+ * `intent.isCurrent()` must answer synchronously and must re-check the page
+ * identity (SPA navigation) and the main player element.
+ * Returns a teardown function that removes exactly this registration.
  */
-export function createVideoSummaryLauncher({ targetElement, onClick }) {
-  const button = document.createElement('button')
-  button.type = 'button'
-  button.className = `cgb-btn cgb-btn--compact cgb-btn--tonal ${LAUNCHER_CLASS}`
-  button.dataset.videoSummaryLauncher = ''
-  // No aria-haspopup: the browser side panel is not a dialog. No aria-label:
-  // the visible text already names the button.
-  button.textContent = translate('Video summary', 'Video summary')
-  button.addEventListener('click', onClick)
-  targetElement.prepend(button)
-
-  let errorNode = null
-
-  const clearFailure = () => {
-    errorNode?.remove()
-    errorNode = null
+export function registerVideoSummaryLauncherIntent(intent) {
+  if (
+    !intent ||
+    typeof intent.isCurrent !== 'function' ||
+    !intent.pageIdentity ||
+    typeof intent.pageIdentity !== 'object'
+  ) {
+    throw new Error('VIDEO_SUMMARY_LAUNCHER_INTENT_INVALID')
   }
-
-  const showFailure = () => {
-    if (errorNode) return
-    errorNode = document.createElement('span')
-    errorNode.className = ERROR_CLASS
-    errorNode.setAttribute('role', 'alert')
-    errorNode.textContent = translate(
-      'Could not open the video summary panel. Try again.',
-      'Could not open the video summary panel. Try again.',
-    )
-    button.after(errorNode)
+  currentIntent = intent
+  let released = false
+  return () => {
+    if (released) return
+    released = true
+    if (currentIntent === intent) currentIntent = null
   }
+}
 
-  return {
-    button,
-    clearFailure,
-    showFailure,
-    retarget(nextTargetElement) {
-      nextTargetElement.prepend(button)
-      if (errorNode) button.after(errorNode)
-    },
-    dispose() {
-      button.removeEventListener('click', onClick)
-      clearFailure()
-      button.remove()
-    },
-    get isConnected() {
-      return button.isConnected
-    },
+/** The currently usable video intent, or null when the click must fall back to chat. */
+export function getVideoSummaryLauncherIntent() {
+  const intent = currentIntent
+  if (!intent) return null
+  try {
+    return intent.isCurrent() ? intent : null
+  } catch {
+    return null
   }
 }

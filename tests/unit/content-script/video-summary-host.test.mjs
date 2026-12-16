@@ -4,6 +4,7 @@ import { cwd } from 'node:process'
 import { after, before, beforeEach, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
 import { VIDEO_SUMMARY_PANEL_PORT_NAME } from '../../../src/video-summary/side-panel-contract.mjs'
+import { getVideoSummaryLauncherIntent } from '../../../src/content-script/video-summary-launcher.mjs'
 import { JSDOM } from 'jsdom'
 
 register('./tests/setup/video-summary-host-loader-hooks.mjs', pathToFileURL(cwd() + '/').href)
@@ -110,13 +111,12 @@ let fixtureSequence = 0
 function createFixture({
   pageIdentity = identity(`host-video-${(fixtureSequence += 1)}`),
   isPageCurrent = () => true,
+  canOpenSummary = () => true,
   title = 'Title',
   snapshot,
   bridge: bridgeOverrides = {},
 } = {}) {
   const { runtime, connect, state } = createRuntime()
-  const target = document.createElement('div')
-  document.body.append(target)
   const seeks = []
   const bridge = {
     getCurrentPageIdentity: () => pageIdentity,
@@ -149,12 +149,11 @@ function createFixture({
     pageIdentity,
     pageGeneration: 9,
     isPageCurrent,
-    targetElement: target,
+    canOpenSummary,
     connect,
     runtime,
-    sendMessage: (message) => runtime.sendMessage(message),
   })
-  return { host, target, seeks, state, runtime, pageIdentity }
+  return { host, seeks, state, runtime, pageIdentity }
 }
 
 async function subscribe(
@@ -212,68 +211,51 @@ after(() => {
   delete globalThis.__VIDEO_SUMMARY_HOST_TEST__
 })
 
-test('mount renders one accessible compact button and no video data in the page DOM', () => {
-  const { host, target, state } = createFixture()
-  const button = target.querySelector('button.video-summary-launcher')
-  assert.ok(button, 'launcher button missing')
-  assert.equal(button.type, 'button')
-  assert.equal(button.textContent.trim().length > 0, true)
-  // The native side panel is not a dialog, and the visible text already names
-  // the button, so neither aria-haspopup nor a duplicate aria-label is set.
-  assert.equal(button.hasAttribute('aria-haspopup'), false)
-  assert.equal(button.hasAttribute('aria-label'), false)
-  assert.equal(target.querySelectorAll('button').length, 1)
-  assert.equal(target.querySelector('.video-summary-view'), null)
-  assert.equal(target.textContent.includes('hello'), false)
-  assert.equal(state.taskPorts.length, 0, 'no idle task port from button injection')
-  assert.equal(host.isConnected(), true)
+test('mount registers a synchronous intent and no video data or idle port in the page', () => {
+  const { host, state, pageIdentity } = createFixture()
+  const intent = getVideoSummaryLauncherIntent()
+  assert.ok(intent, 'video intent missing')
+  assert.deepEqual(intent.pageIdentity, pageIdentity)
+  assert.equal(intent.isCurrent(), true)
+  assert.equal(document.querySelector('.video-summary-launcher'), null)
+  assert.equal(document.body.textContent.includes('hello'), false)
+  assert.equal(state.taskPorts.length, 0, 'no idle task port from registration')
+
   host.dispose()
-  assert.equal(target.querySelector('.video-summary-launcher'), null)
+  assert.equal(getVideoSummaryLauncherIntent(), null, 'teardown releases the intent')
   assert.equal(state.connectListeners.size, 0, 'tab port listener released on dispose')
 })
 
-test('button click opens the side panel synchronously with the page identity', async () => {
-  const { host, target, state, pageIdentity } = createFixture()
-  const button = target.querySelector('button.video-summary-launcher')
-  // The message must be sent synchronously inside the native click, before any await.
-  button.click()
-  assert.deepEqual(state.sentMessages, [
-    { type: 'OPEN_SIDE_PANEL_VIDEO_SUMMARY', data: { pageIdentity } },
-  ])
-  await flush()
-  assert.equal(target.querySelector('.video-summary-launcher__error'), null)
-  host.dispose()
+test('main-player availability gates the intent without disposing the host', async () => {
+  let playerReady = false
+  const fixture = createFixture({ canOpenSummary: () => playerReady })
+  assert.equal(getVideoSummaryLauncherIntent(), null, 'missing player must fall back to chat')
+
+  playerReady = true
+  assert.equal(getVideoSummaryLauncherIntent()?.isCurrent(), true)
+
+  playerReady = false
+  assert.equal(getVideoSummaryLauncherIntent(), null)
+  const panel = await subscribe(fixture)
+  assert.equal(lastView(panel).view.taskState.phase, 'idle', 'host stays subscribed')
+  assert.equal(fixture.state.connectListeners.size, 1)
+
+  playerReady = true
+  assert.equal(getVideoSummaryLauncherIntent()?.isCurrent(), true)
+  fixture.host.dispose()
 })
 
-test('opening failure shows a localized error near the button and allows retry', async () => {
-  const { host, target, state } = createFixture()
-  const button = target.querySelector('button.video-summary-launcher')
-  state.nextSendResult = { ok: false }
-  button.click()
-  await flush()
-  await flush()
-  const error = target.querySelector('.video-summary-launcher__error')
-  assert.ok(error, 'failure message missing')
-  assert.equal(error.getAttribute('role'), 'alert')
-  assert.equal(error.textContent.trim().length > 0, true)
+test('a stale SPA identity immediately disables the intent', () => {
+  let currentPageIdentity = identity('stale-video')
+  const fixture = createFixture({
+    pageIdentity: currentPageIdentity,
+    bridge: { getCurrentPageIdentity: () => currentPageIdentity },
+  })
+  assert.equal(getVideoSummaryLauncherIntent()?.isCurrent(), true)
 
-  state.nextSendResult = { ok: true }
-  button.click()
-  await flush()
-  await flush()
-  assert.equal(state.sentMessages.length, 2)
-  assert.equal(target.querySelector('.video-summary-launcher__error'), null)
-  host.dispose()
-})
-
-test('a rejected sendMessage also surfaces as a retryable failure', async () => {
-  const { host, target, state } = createFixture()
-  state.nextSendError = new Error('Could not establish connection')
-  target.querySelector('button.video-summary-launcher').click()
-  await flush()
-  await flush()
-  assert.ok(target.querySelector('.video-summary-launcher__error'))
-  host.dispose()
+  currentPageIdentity = identity('next-video')
+  assert.equal(getVideoSummaryLauncherIntent(), null, 'stale identity must not open video summary')
+  fixture.host.dispose()
 })
 
 test('source discovery is lazy: nothing loads until the panel subscribes', async () => {
@@ -530,120 +512,6 @@ test('archive, downloads and chat handoff work from panel actions', async () => 
   assert.equal(sent.data.sessionName, 'Bilibili Q&A: Title')
   assert.match(sent.data.draft, /Claim/)
   assert.doesNotMatch(sent.data.draft, /First line/)
-  fixture.host.dispose()
-})
-
-test('retarget keeps same-video workflow state and a different video never inherits results', async () => {
-  const fixture = createFixture()
-  const panel = await subscribe(fixture)
-  const start = await startNative(fixture, panel)
-  const taskPort = fixture.state.taskPorts.at(-1)
-  const fence = {
-    owner: {
-      tabId: 7,
-      documentId: 'doc-7',
-      platform: 'youtube',
-      mediaId: fixture.pageIdentity.mediaId,
-    },
-    taskId: start.taskId,
-    generation: 1,
-    attempt: 1,
-  }
-  taskPort.emitMessage({
-    type: 'START_ACK',
-    requestId: start.requestId,
-    taskId: start.taskId,
-    status: 'started',
-    fence,
-  })
-  await flush()
-  taskPort.emitMessage({
-    type: 'TASK_EVENT',
-    fence,
-    event: {
-      type: 'TASK_COMPLETED',
-      checkpointAvailable: true,
-      result: { status: 'complete', overview: 'done' },
-    },
-  })
-  await flush()
-  assert.equal(lastView(panel).view.taskState.phase, 'complete')
-
-  // Sidebar resize replaced the launcher's parent: same video, new target.
-  const replacement = document.createElement('div')
-  document.body.append(replacement)
-  fixture.host.retarget(replacement)
-  assert.equal(replacement.querySelector('button.video-summary-launcher') !== null, true)
-  assert.equal(fixture.target.querySelector('button.video-summary-launcher'), null)
-  assert.equal(lastView(panel).view.taskState.phase, 'complete', 'same-video state survives')
-  assert.equal(fixture.state.taskPorts.length, 1, 'retarget does not reopen the task port')
-
-  // A different video mounts a fresh host that starts idle.
-  const other = createFixture({ pageIdentity: identity('other-video') })
-  const otherPanel = await subscribe(other)
-  assert.equal(lastView(otherPanel).view.taskState.phase, 'idle')
-  assert.equal(lastView(otherPanel).view.taskState.result, null)
-  fixture.host.dispose()
-  other.host.dispose()
-})
-
-test('replacing the mount parent keeps the summary and subscription alive', async () => {
-  const fixture = createFixture()
-  const panel = await subscribe(fixture)
-  const start = await startNative(fixture, panel)
-  const taskPort = fixture.state.taskPorts[0]
-  const fence = {
-    owner: {
-      tabId: 7,
-      documentId: 'doc-7',
-      platform: 'youtube',
-      mediaId: fixture.pageIdentity.mediaId,
-    },
-    taskId: start.taskId,
-    generation: 1,
-    attempt: 1,
-  }
-  taskPort.emitMessage({
-    type: 'START_ACK',
-    requestId: start.requestId,
-    taskId: start.taskId,
-    status: 'started',
-    fence,
-  })
-  await flush()
-  taskPort.emitMessage({
-    type: 'TASK_EVENT',
-    fence,
-    event: {
-      type: 'TASK_COMPLETED',
-      checkpointAvailable: true,
-      result: { status: 'complete', overview: 'kept across resize' },
-    },
-  })
-  await flush()
-  assert.equal(lastView(panel).view.taskState.phase, 'complete')
-
-  // Real DOM semantics: the site replaces the launcher's parent element.
-  const replacement = document.createElement('div')
-  fixture.target.replaceWith(replacement)
-  assert.equal(fixture.host.isConnected(), false, 'old button is detached')
-  fixture.host.retarget(replacement)
-
-  assert.equal(replacement.querySelector('button.video-summary-launcher') !== null, true)
-  assert.equal(fixture.host.isConnected(), true)
-  assert.equal(lastView(panel).view.taskState.result.overview, 'kept across resize')
-  assert.equal(fixture.state.taskPorts.length, 1, 'retarget does not reopen the task port')
-  assert.equal(fixture.state.connectListeners.size, 1, 'panel subscription stays registered')
-
-  // The same panel port keeps receiving state after the retarget.
-  panel.emitMessage({
-    type: 'ACTION',
-    generation: lastView(panel).generation,
-    action: 'seek',
-    value: 2000,
-  })
-  await flush()
-  assert.deepEqual(fixture.seeks, [2000])
   fixture.host.dispose()
 })
 

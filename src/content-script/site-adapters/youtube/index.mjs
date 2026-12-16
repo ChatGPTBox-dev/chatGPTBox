@@ -1,12 +1,9 @@
 import Browser from 'webextension-polyfill'
-import { waitForSiteAdapterElement } from '../../../utils'
 import { createVideoSummaryAdapterController } from '../../video-summary-adapter-controller.mjs'
 import { mountVideoSummaryHost } from '../../video-summary-host.mjs'
 import { getYouTubeWatchIdentity } from './media-source.mjs'
 import { createYouTubeVideoPageBridge } from './video-page-bridge.mjs'
-
-const SECONDARY_COLUMN_SELECTOR =
-  '#secondary:not([style*="display: none"]):not(.ytd-two-column-browse-results-renderer)'
+import { findMainPlayerElement, findSeekVideoElement } from '../video-player-element.mjs'
 
 function getPageIdentity() {
   if (location.pathname !== '/watch' || isLiveWatchPage()) return null
@@ -63,18 +60,18 @@ export default {
               data: { expectedVideoId, language, sourceKind, vssId, mode },
             }),
           ),
-        getVideoElement: () => document.querySelector('video'),
+        getVideoElement: () => findSeekVideoElement('youtube'),
       })
     const controller = createVideoSummaryAdapterController({
       getPageIdentity,
-      mount: ({ pageIdentity, pageGeneration, targetElement, isCurrentPage }) =>
+      mount: ({ pageIdentity, pageGeneration, isCurrentPage }) =>
         mountVideoSummaryHost({
           platform: 'youtube',
           bridge: createBridge(),
           pageIdentity,
           pageGeneration,
           isPageCurrent: isCurrentPage,
-          targetElement,
+          canOpenSummary: () => !isLiveWatchPage() && Boolean(findMainPlayerElement('youtube')),
         }),
       subscribeToPageChanges(listener) {
         let oldUrl = location.href
@@ -85,8 +82,6 @@ export default {
         }, 250)
         return () => window.clearInterval(timer)
       },
-      findTargetElement: () => document.querySelector(SECONDARY_COLUMN_SELECTOR),
-      waitForTargetElement: () => waitForSiteAdapterElement(SECONDARY_COLUMN_SELECTOR),
     })
     await controller.start()
     return false

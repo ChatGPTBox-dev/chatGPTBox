@@ -270,5 +270,6 @@
   "Loading video information…": "正在載入影片資訊…",
   "Video summary is not available on this page.": "此頁面不支援影片摘要。",
   "The video page connection was lost. Reload the page or switch tabs to reconnect.": "與影片頁面的連線已中斷。請重新載入頁面或切換分頁以重新連線。",
-  "Could not open the video summary panel. Try again.": "無法開啟影片摘要側邊欄，請再試一次。"
+  "Could not open the video summary panel. Try again.": "無法開啟影片摘要側邊欄，請再試一次。",
+  "Could not open the chat panel. Try again.": "無法開啟聊天側邊欄，請再試一次。"
 }

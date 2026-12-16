@@ -5,7 +5,6 @@ import { createVideoSummarySettingsSnapshot } from '../video-summary/settings.mj
 import { selectPreferredSubtitleTrack } from '../video-summary/subtitle-tracks.mjs'
 import { pageIdentitiesEqual } from '../video-summary/protocol.mjs'
 import {
-  OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE,
   VIDEO_SUMMARY_PANEL_PORT_NAME,
   VIDEO_SUMMARY_PANEL_VIEW_STATE_TYPE,
   createVideoSummaryPanelView,
@@ -16,7 +15,7 @@ import { createSession, initDefaultSession } from '../services/local-session.mjs
 import { OPEN_SIDE_PANEL_CHAT_TYPE } from '../background/side-panel-chat.mjs'
 import { getPreferredLanguageKey, getUserConfig } from '../config/index.mjs'
 import { createVideoSummaryPortClient } from './video-summary-port.mjs'
-import { createVideoSummaryLauncher } from './video-summary-launcher.mjs'
+import { registerVideoSummaryLauncherIntent } from './video-summary-launcher.mjs'
 
 const PLATFORM_METADATA = Object.freeze({
   bilibili: Object.freeze({ productName: 'Bilibili', fileNameFallback: 'bilibili-summary' }),
@@ -118,16 +117,17 @@ export function mountVideoSummaryHost({
   pageIdentity: mountedPageIdentity,
   pageGeneration = 0,
   isPageCurrent = () => true,
-  targetElement,
+  // Availability of the summarizable player. Kept separate from isCurrentPage so
+  // a temporarily missing player never tears down task state or subscriptions.
+  canOpenSummary = () => true,
   connect = Browser.runtime.connect.bind(Browser.runtime),
   runtime = Browser.runtime,
-  sendMessage = (message) => runtime.sendMessage(message),
   setTimeoutFn = setTimeout,
   clearTimeoutFn = clearTimeout,
 }) {
   const metadata = PLATFORM_METADATA[platform]
   if (!metadata) throw new Error('VIDEO_SUMMARY_PLATFORM_REQUIRED')
-  if (!bridge || !targetElement) throw new Error('VIDEO_SUMMARY_HOST_TARGET_REQUIRED')
+  if (!bridge) throw new Error('VIDEO_SUMMARY_HOST_BRIDGE_REQUIRED')
   const pageIdentity = mountedPageIdentity || bridge.getCurrentPageIdentity?.()
   if (!pageIdentity) throw new Error('VIDEO_SUMMARY_PAGE_IDENTITY_REQUIRED')
   const videoId = pageIdentity.videoId
@@ -151,35 +151,23 @@ export function mountVideoSummaryHost({
   let panelPort = null
   let panelGeneration = 0
   let discoveryStarted = false
+  // The last explicit start, and which step failed, decide what "Retry" does
+  // when no task checkpoint exists to resume from.
+  let lastStartChoice = null
+  let failureKind = null
 
   const isCurrentPage = () =>
     !disposed &&
     isPageCurrent(pageIdentity, pageGeneration) &&
     pageIdentitiesEqual(bridge.getCurrentPageIdentity?.(), pageIdentity)
 
-  const launcher = createVideoSummaryLauncher({
-    targetElement,
-    onClick: () => {
-      if (!isCurrentPage()) return
-      // Runs synchronously inside the native click so the user gesture is kept.
-      let result
-      try {
-        result = sendMessage({
-          type: OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE,
-          data: { pageIdentity },
-        })
-      } catch {
-        launcher.showFailure()
-        return
-      }
-      launcher.clearFailure()
-      Promise.resolve(result).then(
-        (response) => {
-          if (response && response.ok === false) launcher.showFailure()
-        },
-        () => launcher.showFailure(),
-      )
-    },
+  // The host owns the workflow; the document's single edge launcher only needs a
+  // synchronous answer to "may this click open the video summary?". The answer
+  // re-checks the SPA identity and the adapter's player predicate at click time.
+  const unregisterLauncherIntent = registerVideoSummaryLauncherIntent({
+    pageIdentity,
+    platform,
+    isCurrent: () => isCurrentPage() && canOpenSummary() === true,
   })
 
   const publish = () => {
@@ -203,14 +191,27 @@ export function mountVideoSummaryHost({
           pendingAction !== 'cancel',
         canRetrySummary:
           ['complete', 'failed'].includes(taskState.phase) &&
-          taskState.checkpointAvailable === true &&
-          taskState.activeAttempt !== true &&
-          (taskState.phase === 'complete' || taskState.retryable === true) &&
-          pendingAction === null,
+          pendingAction === null &&
+          (canRetryFromCheckpoint(taskState) || canRestart()),
+        retryFromCheckpoint: canRetryFromCheckpoint(taskState),
         taskState,
         loading: state.loading,
       }),
     })
+  }
+
+  function canRetryFromCheckpoint(taskState) {
+    return (
+      taskState.checkpointAvailable === true &&
+      taskState.activeAttempt !== true &&
+      (taskState.phase === 'complete' || taskState.retryable === true)
+    )
+  }
+
+  function canRestart() {
+    return (
+      state.taskState.phase === 'failed' && (failureKind === 'snapshot' || lastStartChoice !== null)
+    )
   }
 
   function handleTaskEvent(event) {
@@ -244,6 +245,7 @@ export function mountVideoSummaryHost({
       pendingAction = null
       if (!state.taskState.checkpointAvailable) TASK_BY_PAGE.delete(pageKey)
     } else if (event.type === 'TASK_ERROR' || event.type === 'TASK_FAILED') {
+      failureKind = 'task'
       state.taskState = {
         ...state.taskState,
         phase: 'failed',
@@ -342,6 +344,7 @@ export function mountVideoSummaryHost({
       }
     } catch (error) {
       if (!isCurrentPage()) return
+      failureKind = 'snapshot'
       state.taskState = {
         ...state.taskState,
         phase: 'failed',
@@ -398,6 +401,8 @@ export function mountVideoSummaryHost({
     // fresh task port. Nothing is ever started automatically.
     if (!isCurrentPage() || pendingAction !== null || hasLiveTask()) return
     if (choice === 'asr' && !state.asrConfirmationVisible) return
+    lastStartChoice = choice
+    failureKind = null
     state.asrConfirmationVisible = false
     state.sourceChoice = choice
     pendingAction = 'start'
@@ -445,6 +450,7 @@ export function mountVideoSummaryHost({
       }
     } catch (error) {
       if (!isCurrentPage()) return
+      failureKind = 'start'
       TASK_BY_PAGE.delete(pageKey)
       pendingStart = null
       state.taskState = {
@@ -499,6 +505,27 @@ export function mountVideoSummaryHost({
   async function retrySummary() {
     if (!isCurrentPage() || pendingAction !== null) return
     const task = TASK_BY_PAGE.get(pageKey)
+    if (state.taskState.phase === 'failed' && !canRetryFromCheckpoint(state.taskState)) {
+      if (!canRestart()) return
+      if (failureKind === 'snapshot') {
+        state.taskState = createInitialTaskState()
+        publish()
+        discoveryStarted = false
+        void loadInitialSnapshot()
+        return
+      }
+      // A retried audio transcription is a new paid task, so it asks again.
+      if (lastStartChoice === 'asr') {
+        state.asrConfirmationVisible = true
+        state.taskState = createInitialTaskState()
+        publish()
+        return
+      }
+      // The failed task has nothing to resume, so it must not block a new one.
+      TASK_BY_PAGE.delete(pageKey)
+      void startTask(lastStartChoice)
+      return
+    }
     if (
       !task ||
       !['complete', 'failed'].includes(state.taskState.phase) ||
@@ -697,6 +724,7 @@ export function mountVideoSummaryHost({
           .attachTask(previousTask)
           .catch((error) => {
             if (!isCurrentPage() || pendingAction !== 'attach') return
+            failureKind = 'start'
             TASK_BY_PAGE.delete(pageKey)
             state.taskState = {
               ...createInitialTaskState(),
@@ -744,18 +772,10 @@ export function mountVideoSummaryHost({
   runtime.onConnect.addListener(handleConnect)
 
   return {
-    isConnected() {
-      return !disposed && launcher.isConnected
-    },
-    // Same video, new mount point (e.g. the side panel resize replaced the
-    // launcher's parent): move the button and keep the workflow state.
-    retarget(nextTargetElement) {
-      if (disposed) return
-      launcher.retarget(nextTargetElement)
-    },
     dispose() {
       if (disposed) return
       disposed = true
+      unregisterLauncherIntent()
       if (snapshotRetryTimer !== null) {
         clearTimeoutFn(snapshotRetryTimer)
         snapshotRetryTimer = null
@@ -764,7 +784,6 @@ export function mountVideoSummaryHost({
       panelPort?.disconnect?.()
       panelPort = null
       client?.dispose()
-      launcher.dispose()
     },
   }
 }

@@ -4,15 +4,11 @@ import { after, before, beforeEach, test } from 'node:test'
 
 const hookSource = `
 const stubs = new Map([
-  ['../../../utils', 'test:bilibili-utils'],
   ['../../video-summary-adapter-controller.mjs', 'test:bilibili-controller'],
   ['../../video-summary-host.mjs', 'test:bilibili-host'],
   ['./video-page-bridge.mjs', 'test:bilibili-bridge'],
 ])
 const sources = {
-  'test:bilibili-utils': \`
-    export const waitForElementToExistAndSelect = async () => globalThis.__BILIBILI_ADAPTER_TEST__.target
-  \`,
   'test:bilibili-controller': \`
     export const createVideoSummaryAdapterController = (options) => {
       globalThis.__BILIBILI_ADAPTER_TEST__.options = options
@@ -21,8 +17,7 @@ const sources = {
   \`,
   'test:bilibili-host': \`
     export const mountVideoSummaryHost = (options) => {
-      let connected = true
-      return { ...options, dispose() { connected = false }, isConnected: () => connected }
+      return { ...options, dispose() {} }
     }
   \`,
   'test:bilibili-bridge': \`
@@ -71,7 +66,9 @@ before(async () => {
       configurable: true,
       value: {
         querySelector: (selector) =>
-          selector === '#danmukuBox' ? globalThis.__BILIBILI_ADAPTER_TEST__.target : null,
+          selector.includes('bpx-player-video-wrap')
+            ? globalThis.__BILIBILI_ADAPTER_TEST__.player
+            : null,
       },
     },
     window: { configurable: true, value: { setInterval: () => 1, clearInterval() {} } },
@@ -85,7 +82,7 @@ beforeEach(() => {
   location.pathname = '/video/BV1test'
   globalThis.__BILIBILI_ADAPTER_TEST__ = {
     identity: { platform: 'bilibili', videoId: 'BV1test', mediaId: '100' },
-    target: {},
+    player: {},
     starts: 0,
     options: null,
     bridges: [],
@@ -121,21 +118,23 @@ test('Bilibili uses one controller whose identity includes BVID and CID', async 
   assert.equal(await state.options.getPageIdentity(), null)
 })
 
-test('Bilibili mounts the video summary host even when the old switch is off', async () => {
+test('Bilibili mounts the video summary host with player availability even when the old switch is off', async () => {
   await adapter.init(
     'www.bilibili.com',
     { videoTranscriptionEnabled: false },
     () => {},
     async () => assert.fail('generic card mounted'),
   )
-  const { options, target } = globalThis.__BILIBILI_ADAPTER_TEST__
+  const { options, player, bridges } = globalThis.__BILIBILI_ADAPTER_TEST__
   const pageIdentity = await options.getPageIdentity()
-  assert.equal(options.findTargetElement(), target)
-  const handle = await options.mount({ pageIdentity, pageGeneration: 2, targetElement: target })
+  const handle = await options.mount({ pageIdentity, pageGeneration: 2, isCurrentPage: () => true })
   assert.equal(handle.platform, 'bilibili')
-  assert.equal(handle.isConnected(), true)
+  assert.equal(handle.canOpenSummary(), true)
+  assert.equal(bridges[0].options.getVideoElement(), player)
+
+  globalThis.__BILIBILI_ADAPTER_TEST__.player = null
+  assert.equal(handle.canOpenSummary(), false, 'missing player must disable the video route')
   handle.dispose()
-  assert.equal(handle.isConnected(), false)
 })
 
 test('Bilibili reports a transient identity lookup failure as pending, not as a non-video page', async () => {

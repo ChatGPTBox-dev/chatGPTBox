@@ -10,6 +10,9 @@ export const SIDE_PANEL_CHAT_REQUEST_TYPE = 'SIDE_PANEL_CHAT_REQUEST'
 export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'
 export const CONSUME_SIDE_PANEL_REQUEST_TYPE = 'CONSUME_SIDE_PANEL_REQUEST'
 export const EXTRACT_PAGE_CONTENT_TYPE = 'EXTRACT_PAGE_CONTENT'
+export const SIDE_PANEL_PRESENCE_PORT_NAME = 'side-panel-presence'
+export const SIDE_PANEL_VISIBILITY_TYPE = 'SIDE_PANEL_VISIBILITY'
+export const GET_SIDE_PANEL_VISIBILITY_TYPE = 'GET_SIDE_PANEL_VISIBILITY'
 
 /**
  * Synchronously invokes chrome.sidePanel.open() so Chrome's user-gesture token
@@ -32,6 +35,19 @@ export function openSidePanelForTab(tab, { sidePanel = globalThis.chrome?.sidePa
   }
 }
 
+/**
+ * Opens (or focuses) the standalone panel tab. Unlike the shared `openUrl`
+ * helper, failures propagate so callers can report an unsuccessful launch.
+ */
+async function openStandalonePanelTab(url, tabs) {
+  const matchingTabs = await tabs.query({ url, currentWindow: true })
+  if (matchingTabs.length > 0) {
+    await tabs.update(matchingTabs[0].id, { active: true })
+  } else {
+    await tabs.create({ url })
+  }
+}
+
 export function createSidePanelChatController({
   sidePanel = globalThis.chrome?.sidePanel,
   tabs = Browser.tabs,
@@ -41,7 +57,7 @@ export function createSidePanelChatController({
   selectionPrompts = selectionToolPrompts,
   getPreferredLanguageImpl = getPreferredLanguage,
   cropTextImpl = cropText,
-  openUrlImpl = openUrl,
+  openUrlImpl = null,
   generateId = uuidv4,
   logger = console,
 } = {}) {
@@ -126,6 +142,10 @@ export function createSidePanelChatController({
    * prepares the session/prompt asynchronously, and delivers the request to
    * the Side Panel (either live via runtime messaging or via pending queue on boot).
    *
+   * `focusOnly` requests carry no session or prompt. They are queued
+   * synchronously (before `open()` settles) so a cold-boot panel can consume
+   * them, and only ask the panel to show its Chat workspace.
+   *
    * `reuseOpenPanel` is for callers that already have the panel open (e.g. a
    * sidebar action relayed through the content script). That relay can lose the
    * user gesture, so neither `chrome.sidePanel.open()` nor the standalone-tab
@@ -139,9 +159,11 @@ export function createSidePanelChatController({
     draft = null,
     session = null,
     sessionName = null,
+    focusOnly = false,
     reuseOpenPanel = false,
   } = {}) {
     const resolvedSidePanel = sidePanel ?? globalThis.chrome?.sidePanel
+    const focusOnlyRequestId = focusOnly ? generateId() : null
     const openPromise = reuseOpenPanel
       ? Promise.resolve()
       : openSidePanelForTab(tab, { sidePanel: resolvedSidePanel })
@@ -153,19 +175,25 @@ export function createSidePanelChatController({
             '[background] chrome.sidePanel.open failed, falling back to panel tab:',
             error,
           )
-          return openUrlImpl(runtime.getURL('IndependentPanel.html?from=store'))
+          const url = runtime.getURL('IndependentPanel.html?from=store')
+          if (openUrlImpl) return openUrlImpl(url)
+          // Focus-only launches report the fallback result, so they must observe
+          // real tab errors instead of the shared helper's swallowed failure.
+          return focusOnly ? openStandalonePanelTab(url, tabs) : openUrl(url)
         })
 
     const preparePromise = (async () => {
-      const request = await buildRequest({
-        tab,
-        itemId,
-        selectionText,
-        prompt,
-        draft,
-        session,
-        sessionName,
-      })
+      const request = focusOnly
+        ? { id: focusOnlyRequestId, focusOnly: true }
+        : await buildRequest({
+            tab,
+            itemId,
+            selectionText,
+            prompt,
+            draft,
+            session,
+            sessionName,
+          })
       // Lets the panel ignore requests that belong to a different window.
       if (Number.isSafeInteger(tab?.windowId)) request.windowId = tab.windowId
       pendingRequest = request
@@ -183,11 +211,16 @@ export function createSidePanelChatController({
       return request
     })().catch((error) => {
       logger.error('[background] Failed to launch side panel chat:', error)
+      // A focus-only request that never reached a panel must not be consumed by
+      // a later cold boot.
+      if (pendingRequest?.id === focusOnlyRequestId) pendingRequest = null
       return null
     })
 
     return {
       openPromise,
+      // Settles once the panel is open or the standalone-tab fallback opened.
+      panelOpenPromise: fallbackOpenPromise,
       readyPromise: preparePromise,
     }
   }

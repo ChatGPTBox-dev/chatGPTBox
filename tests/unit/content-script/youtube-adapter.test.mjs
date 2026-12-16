@@ -4,16 +4,12 @@ import { after, before, beforeEach, test } from 'node:test'
 
 const hookSource = `
 const stubs = new Map([
-  ['../../../utils', 'test:youtube-utils'],
   ['../../video-summary-adapter-controller.mjs', 'test:youtube-controller'],
   ['../../video-summary-host.mjs', 'test:youtube-host'],
   ['./video-page-bridge.mjs', 'test:youtube-bridge'],
   ['webextension-polyfill', 'test:youtube-browser'],
 ])
 const sources = {
-  'test:youtube-utils': \`
-    export const waitForSiteAdapterElement = async () => globalThis.__YOUTUBE_ADAPTER_TEST__.targetElement
-  \`,
   'test:youtube-controller': \`
     export const createVideoSummaryAdapterController = (options) => {
       globalThis.__YOUTUBE_ADAPTER_TEST__.controllerOptions.push(options)
@@ -22,8 +18,7 @@ const sources = {
   \`,
   'test:youtube-host': \`
     export const mountVideoSummaryHost = (options) => {
-      let connected = true
-      return { ...options, dispose() { connected = false }, isConnected: () => connected }
+      return { ...options, dispose() {} }
     }
   \`,
   'test:youtube-bridge': \`
@@ -74,8 +69,7 @@ before(async () => {
         querySelector(selector) {
           const state = globalThis.__YOUTUBE_ADAPTER_TEST__
           if (selector === 'ytd-watch-flexy[is-live]') return state.live ? {} : null
-          if (selector.includes('#secondary')) return state.targetElement
-          if (selector === 'video') return state.videoElement
+          if (selector.includes('html5-main-video')) return state.videoElement
           return null
         },
       },
@@ -95,7 +89,6 @@ beforeEach(() => {
   globalThis.__YOUTUBE_ADAPTER_TEST__ = {
     controllerOptions: [],
     startCount: 0,
-    targetElement: { id: 'secondary' },
     videoElement: {},
     live: false,
     bridges: [],
@@ -146,7 +139,7 @@ test('starts one controller from YouTube home and identifies supported watch pag
   assert.equal(mounts.length, 0)
 })
 
-test('YouTube mounts the video summary host even when the old switch is off', async () => {
+test('YouTube mounts the video summary host with player availability even when the old switch is off', async () => {
   setLocation('https://www.youtube.com/watch?v=SYNTHVID01A')
   const state = globalThis.__YOUTUBE_ADAPTER_TEST__
   await adapter.init(
@@ -157,14 +150,19 @@ test('YouTube mounts the video summary host even when the old switch is off', as
   )
   const options = state.controllerOptions[0]
   const pageIdentity = options.getPageIdentity()
-  assert.equal(options.findTargetElement(), state.targetElement)
   const handle = await options.mount({
     pageIdentity,
     pageGeneration: 4,
-    targetElement: state.targetElement,
+    isCurrentPage: () => true,
   })
   assert.equal(handle.platform, 'youtube')
-  assert.equal(handle.isConnected(), true)
+  assert.equal(handle.canOpenSummary(), true)
+  assert.equal(state.bridges[0].options.getVideoElement(), state.videoElement)
+
+  state.live = true
+  assert.equal(handle.canOpenSummary(), false, 'live pages must disable the video route')
+  state.live = false
+  state.videoElement = null
+  assert.equal(handle.canOpenSummary(), false, 'missing player must disable the video route')
   handle.dispose()
-  assert.equal(handle.isConnected(), false)
 })
