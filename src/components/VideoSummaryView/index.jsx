@@ -23,6 +23,8 @@ const MESSAGE_KEYS = {
     'Local media fallback is unavailable because this source requires unsupported request headers.',
   VIDEO_SUMMARY_SUBMISSION_UNKNOWN:
     'The transcription submission outcome is unknown and was not retried.',
+  VIDEO_SUMMARY_PORT_DISCONNECTED:
+    'The video summary connection was interrupted. Reopen or reload the video page to start again.',
 }
 
 function messageFor(code, t) {

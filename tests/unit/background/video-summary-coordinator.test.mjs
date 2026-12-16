@@ -517,6 +517,55 @@ test('offscreen disconnect rejects pending starts and permits a later generation
   assert.equal(harness.offscreenMessages.at(-1).fence.generation, 2)
 })
 
+test('offscreen disconnect delivers one restart failure to a running connected task', async () => {
+  const harness = createHarness()
+  await begin(harness)
+  harness.acceptAttempt()
+  harness.event({ type: 'TASK_STATUS', stage: 'summarizing', checkpointAvailable: true })
+  harness.coordinator.handleOffscreenDisconnect()
+  const failures = harness.contentMessages.filter(
+    (message) => message.event?.errorCode === 'VIDEO_SUMMARY_RUNTIME_RESTARTED',
+  )
+  assert.equal(failures.length, 1)
+  assert.equal(failures[0].type, 'TASK_EVENT')
+  assert.equal(harness.coordinator.debugState().activeSlots.length, 0)
+  await begin(harness, { ...start, requestId: 'start-2', taskId: 'task-2' })
+  assert.equal(harness.offscreenMessages.at(-1).fence.generation, 2)
+})
+
+test('offscreen disconnect preserves a completed result awaiting release', async () => {
+  const harness = createHarness()
+  await begin(harness)
+  harness.acceptAttempt()
+  harness.event({
+    type: 'TASK_COMPLETED',
+    checkpointAvailable: true,
+    result: { summary: 'done' },
+  })
+  harness.coordinator.handleOffscreenDisconnect()
+  assert.equal(harness.coordinator.debugState().retainedTasks[0].replayEvent.type, 'TASK_COMPLETED')
+  assert.equal(
+    harness.contentMessages.filter(
+      (message) => message.event?.errorCode === 'VIDEO_SUMMARY_RUNTIME_RESTARTED',
+    ).length,
+    0,
+  )
+})
+
+test('offscreen disconnect does not replace a running attempt with a second restart failure', async () => {
+  const harness = createHarness()
+  await begin(harness)
+  harness.acceptAttempt()
+  harness.event({ type: 'TASK_STATUS', stage: 'summarizing', checkpointAvailable: true })
+  harness.coordinator.handleOffscreenDisconnect()
+  assert.equal(
+    harness.contentMessages.filter(
+      (message) => message.event?.errorCode === 'VIDEO_SUMMARY_RUNTIME_RESTARTED',
+    ).length,
+    1,
+  )
+})
+
 test('attach replays active, retryable, terminal, and not-found states', async () => {
   const harness = createHarness()
   await begin(harness)

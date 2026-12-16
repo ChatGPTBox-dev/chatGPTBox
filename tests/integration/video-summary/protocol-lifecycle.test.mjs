@@ -30,11 +30,12 @@ function createLinkedPorts() {
     background.postedMessages.push(structuredClone(message))
     offscreen.emitMessage(structuredClone(message))
   }
+  const emitOffscreenDisconnect = () => offscreen.emitDisconnect()
   offscreen.postMessage = (message) => {
     offscreen.postedMessages.push(structuredClone(message))
     background.emitMessage(structuredClone(message))
   }
-  return { content, background, offscreen }
+  return { content, background, offscreen, emitOffscreenDisconnect }
 }
 
 function startCommand() {
@@ -141,4 +142,87 @@ test('production transports preserve START_ATTEMPT to ACCEPTED to AUTHORIZED FIF
   )
   assert.equal(coordinator.debugState().activeSlots.length, 0)
   assert.equal(coordinator.debugState().retainedTasks[0].replayEvent.type, 'TASK_COMPLETED')
+})
+
+test('worker disconnect aborts gateways, notifies the active task, and permits a fresh start', async () => {
+  const ports = createLinkedPorts()
+  const contentMessages = []
+  const gatewaySignals = []
+  const resets = []
+  let rpc
+  const coordinator = createVideoSummaryCoordinator({
+    clock: createClock(),
+    ensureOffscreen: async () => {},
+    sendOffscreen(command) {
+      rpc.postCommand(command)
+    },
+    sendContent(port, message) {
+      contentMessages.push(structuredClone(message))
+    },
+    resetOffscreen: async () => {
+      resets.push('reset')
+    },
+  })
+  rpc = createVideoSummaryOffscreenRpc({
+    mediaKitGateway: {},
+    modelGateway: {
+      generateText(args, { signal }) {
+        gatewaySignals.push(signal)
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      },
+    },
+    coordinator,
+    logger: {},
+  })
+  rpc.attachPort(ports.background)
+  const runtime = startVideoSummaryOffscreenRuntime({
+    port: ports.offscreen,
+    taskRunner: {
+      registerAttempt(attempt) {
+        this.registered = attempt
+      },
+      authorizeAttempt() {
+        this.registered.emit({
+          type: 'TASK_STATUS',
+          stage: 'summarizing',
+          checkpointAvailable: true,
+        })
+        void runtime.modelGateway
+          .generateText({
+            taskId: this.registered.fence.taskId,
+            modelSnapshot: this.registered.payload.modelSnapshot,
+          })
+          .catch(() => {})
+        return new Promise(() => {})
+      },
+      cancelGeneration() {},
+      releaseAttempt() {},
+      deleteTask() {},
+    },
+    logger: {},
+    clock: createClock(),
+  })
+  const router = createVideoSummaryRouter({
+    runtime: { id: 'extension-id' },
+    coordinator,
+    logger: {},
+  })
+  router.handleConnect(ports.content)
+  ports.content.emitMessage(startCommand())
+  for (let attempt = 0; attempt < 20 && !gatewaySignals.length; attempt += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 0))
+  }
+  assert.ok(gatewaySignals.length > 0)
+  ports.emitOffscreenDisconnect()
+  ports.background.emitDisconnect()
+  assert.equal(gatewaySignals[0].aborted, true)
+  assert.equal(
+    contentMessages.filter(({ event }) => event?.errorCode === 'VIDEO_SUMMARY_RUNTIME_RESTARTED')
+      .length,
+    1,
+  )
+  assert.equal(coordinator.debugState().activeSlots.length, 0)
+  assert.deepEqual(resets, [])
 })

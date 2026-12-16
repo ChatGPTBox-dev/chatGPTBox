@@ -127,6 +127,7 @@ export function mountVideoSummaryHost({
   let snapshotRetryTimer = null
   let pendingAction = null
   let pendingStart = null
+  let clientDisconnected = false
 
   const isCurrentPage = () =>
     !disposed &&
@@ -138,7 +139,7 @@ export function mountVideoSummaryHost({
     const busyPhase = ['starting', 'running', 'cancelling', 'reattaching'].includes(
       state.taskState.phase,
     )
-    const sourceActionsDisabled = busyPhase || pendingAction !== null
+    const sourceActionsDisabled = busyPhase || clientDisconnected || pendingAction !== null
     const canCancel =
       ['starting', 'running', 'cancelling'].includes(state.taskState.phase) &&
       Boolean(state.taskState.taskId) &&
@@ -256,10 +257,22 @@ export function mountVideoSummaryHost({
     },
     onDisconnect() {
       if (!isCurrentPage()) return
+      clientDisconnected = true
+      if (state.taskState.phase !== 'complete') TASK_BY_PAGE.delete(pageKey)
       state.taskState = {
         ...state.taskState,
-        phase: state.taskState.phase === 'complete' ? 'complete' : 'disconnected',
+        phase: state.taskState.phase === 'complete' ? 'complete' : 'failed',
+        activeAttempt: false,
+        retryable: false,
+        errorMessage:
+          state.taskState.phase === 'complete'
+            ? state.taskState.errorMessage
+            : state.taskState.errorMessage || 'VIDEO_SUMMARY_PORT_DISCONNECTED',
+        taskId: state.taskState.phase === 'complete' ? state.taskState.taskId : null,
+        generation: state.taskState.phase === 'complete' ? state.taskState.generation : null,
       }
+      pendingAction = null
+      pendingStart = null
       rerender()
     },
   })
@@ -347,7 +360,7 @@ export function mountVideoSummaryHost({
   }
 
   async function startTask(choice) {
-    if (!isCurrentPage() || pendingAction !== null) return
+    if (!isCurrentPage() || clientDisconnected || pendingAction !== null) return
     pendingAction = 'start'
     state.taskState = {
       ...createInitialTaskState(),
@@ -387,6 +400,15 @@ export function mountVideoSummaryHost({
         taskId: task.taskId,
         generation: task.generation,
         activeAttempt: started.fence != null,
+      }
+    } catch (error) {
+      if (!isCurrentPage()) return
+      TASK_BY_PAGE.delete(pageKey)
+      pendingStart = null
+      state.taskState = {
+        ...createInitialTaskState(),
+        phase: 'failed',
+        errorMessage: error?.message || 'VIDEO_SUMMARY_TASK_FAILED',
       }
     } finally {
       if (isCurrentPage() && pendingAction === 'start') {
@@ -555,11 +577,22 @@ export function mountVideoSummaryHost({
       activeAttempt: true,
     }
     rerender()
-    void client.attachTask(previousTask).finally(() => {
-      if (!isCurrentPage() || pendingAction !== 'attach') return
-      pendingAction = null
-      rerender()
-    })
+    void client
+      .attachTask(previousTask)
+      .catch((error) => {
+        if (!isCurrentPage() || pendingAction !== 'attach') return
+        TASK_BY_PAGE.delete(pageKey)
+        state.taskState = {
+          ...createInitialTaskState(),
+          phase: 'failed',
+          errorMessage: error?.message || 'VIDEO_SUMMARY_TASK_FAILED',
+        }
+      })
+      .finally(() => {
+        if (!isCurrentPage() || pendingAction !== 'attach') return
+        pendingAction = null
+        rerender()
+      })
   }
 
   return {

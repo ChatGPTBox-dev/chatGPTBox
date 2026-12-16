@@ -72,6 +72,9 @@ function createPort() {
     emitMessage: (message) => {
       for (const listener of messageListeners) listener(message)
     },
+    emitDisconnect: () => {
+      for (const listener of disconnectListeners) listener()
+    },
     disconnect() {},
   }
 }
@@ -388,6 +391,55 @@ test('reattach keeps source actions disabled until ATTACH_ACK resolves', async (
     'running',
   )
   second.host.dispose()
+})
+
+test('port disconnect requires reload and cannot reuse the disposed client', async () => {
+  const identity = {
+    platform: 'youtube',
+    videoId: 'port-disconnected',
+    mediaId: 'port-disconnected',
+  }
+  const { host, port } = createHostFixture({ identity })
+  await flush()
+  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
+  void props.onChooseSource('native-subtitle')
+  await flush()
+  await flush()
+  port.emitDisconnect()
+  await flush()
+  const disconnected = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
+  assert.equal(disconnected.taskState.phase, 'failed')
+  assert.equal(disconnected.taskState.errorMessage, 'VIDEO_SUMMARY_PORT_DISCONNECTED')
+  assert.equal(disconnected.sourceActionsDisabled, true)
+  const sent = port.messages.length
+  await disconnected.onChooseSource('native-subtitle')
+  assert.equal(port.messages.length, sent)
+  host.dispose()
+})
+
+test('rejected reattach clears busy state and permits a fresh task', async () => {
+  const identity = { platform: 'youtube', videoId: 'attach-rejected', mediaId: 'attach-rejected' }
+  const { host, port } = createHostFixture({ identity })
+  await flush()
+  void globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps
+    .get('youtube')
+    .onChooseSource('native-subtitle')
+  await flush()
+  await flush()
+  const start = port.messages.find((message) => message.type === 'START_TASK')
+  port.emitMessage({
+    type: 'START_ACK',
+    requestId: start.requestId,
+    taskId: start.taskId,
+    status: 'rejected',
+    errorCode: 'VIDEO_SUMMARY_OFFSCREEN_UNAVAILABLE',
+  })
+  await flush()
+  await flush()
+  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
+  assert.equal(props.sourceActionsDisabled, false)
+  assert.notEqual(props.taskState.phase, 'starting')
+  host.dispose()
 })
 
 test('downloads the selected subtitle track before summary generation', async () => {

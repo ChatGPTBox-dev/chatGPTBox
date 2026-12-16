@@ -56,6 +56,7 @@ const VIDEO_SUMMARY_OFFSCREEN_MESSAGE_TYPES = Object.freeze([
   'SOURCE_REFRESH_REQUEST',
   'GATEWAY_REQUEST',
   'CANCEL_GATEWAY_REQUEST',
+  'KEEPALIVE_PING',
 ])
 
 const platforms = new Set(VIDEO_SUMMARY_PLATFORMS)
@@ -689,7 +690,11 @@ export function parseOffscreenMessage(value) {
     fail('VIDEO_SUMMARY_PROTOCOL_TYPE_UNSUPPORTED')
   }
   let parsed
-  if (value.type === 'ATTEMPT_ACCEPTED' || value.type === 'ATTEMPT_REJECTED') {
+  if (value.type === 'KEEPALIVE_PING') {
+    exact(value, ['type'])
+    required(value, ['type'])
+    parsed = { type: value.type }
+  } else if (value.type === 'ATTEMPT_ACCEPTED' || value.type === 'ATTEMPT_REJECTED') {
     const fields = [
       'type',
       'requestId',

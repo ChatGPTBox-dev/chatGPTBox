@@ -388,8 +388,26 @@ export function createVideoSummaryCoordinator({
   function markRuntimeRestart(record) {
     record.checkpointAvailable = false
     record.state = 'retained'
-    storeReplay(record, createFailureEvent('VIDEO_SUMMARY_RUNTIME_RESTARTED'))
+    if (record.replayEvent.type === 'TASK_COMPLETED') {
+      storeReplay(record, { ...clone(record.replayEvent), checkpointAvailable: false })
+    } else {
+      storeReplay(record, createFailureEvent('VIDEO_SUMMARY_RUNTIME_RESTARTED'))
+    }
     scheduleRetainedExpiry(record)
+  }
+
+  function notifyRuntimeRestart(record) {
+    if (
+      record.port &&
+      !isTerminalEvent(record.replayEvent) &&
+      record.replayEvent.type !== 'TASK_STARTED'
+    ) {
+      sendContent(record.port, {
+        type: 'TASK_EVENT',
+        fence: clone(latestFence(record)),
+        event: createFailureEvent('VIDEO_SUMMARY_RUNTIME_RESTARTED'),
+      })
+    }
   }
 
   function rejectPending(record, errorCode) {
@@ -410,7 +428,10 @@ export function createVideoSummaryCoordinator({
       clearTimer(slot, 'acceptTimerId')
       clearTimer(slot, 'releaseTimerId')
       const retained = getRetained(slot.fence.owner, slot.fence.taskId, slot.fence.generation)
-      if (retained) markRuntimeRestart(retained)
+      if (retained) {
+        notifyRuntimeRestart(retained)
+        markRuntimeRestart(retained)
+      }
       const startRecord = getStartRecord(slot.fence.owner.documentId, slot.fence.taskId)
       if (startRecord?.state === 'pending') {
         rejectPending(startRecord, 'VIDEO_SUMMARY_RUNTIME_RESTARTED')

@@ -13,6 +13,7 @@ import {
 import { createVideoTaskRunner } from '../../video-summary/task-runner.mjs'
 
 const AUTHORIZATION_TIMEOUT_MS = 10_000
+const KEEPALIVE_INTERVAL_MS = 5_000
 const RELEASE_RETRY_MS = 1_000
 const RELEASE_SEND_LIMIT = 10
 
@@ -99,6 +100,25 @@ export function startVideoSummaryOffscreenRuntime({
   const pendingSourceRefreshes = new Map()
   const pendingExecutionReleases = new Map()
   let stopped = false
+  let keepaliveTimerId = null
+
+  function hasPendingWork() {
+    return attempts.size > 0
+  }
+
+  function syncKeepalive() {
+    if (stopped || !hasPendingWork()) {
+      if (keepaliveTimerId != null) clearTimer(keepaliveTimerId)
+      keepaliveTimerId = null
+      return
+    }
+    if (keepaliveTimerId != null) return
+    keepaliveTimerId = setTimer(() => {
+      keepaliveTimerId = null
+      post({ type: 'KEEPALIVE_PING' })
+      syncKeepalive()
+    }, KEEPALIVE_INTERVAL_MS)
+  }
 
   async function cleanupTaskMedia(key) {
     const controller = new AbortController()
@@ -315,6 +335,7 @@ export function startVideoSummaryOffscreenRuntime({
     if (fencesEqual(taskFences.get(fence.taskId), fence)) taskFences.delete(fence.taskId)
     runner.releaseAttempt(fence)
     sendRelease(fence)
+    syncKeepalive()
   }
 
   function requestSourceRefresh({ owner, taskId, reason }, { signal } = {}) {
@@ -374,6 +395,7 @@ export function startVideoSummaryOffscreenRuntime({
         authorizationTimerId: null,
       }
       attempts.set(fenceKey(command.fence), record)
+      syncKeepalive()
       post({ type: 'ATTEMPT_ACCEPTED', requestId: command.requestId, fence: command.fence })
       record.authorizationTimerId = setTimer(() => {
         if (attempts.get(fenceKey(command.fence)) !== record) return
@@ -495,6 +517,7 @@ export function startVideoSummaryOffscreenRuntime({
     }
     pendingGatewayRequests.clear()
     pendingSourceRefreshes.clear()
+    syncKeepalive()
     port.onMessage.removeListener(handleCommand)
     port.onDisconnect.removeListener(onDisconnect)
   }
