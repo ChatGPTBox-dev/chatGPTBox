@@ -6,8 +6,10 @@ import {
   getSession,
   deleteSession,
 } from '../../services/local-session.mjs'
-import { useCallback, useEffect, useRef, useState } from 'react'
+import PropTypes from 'prop-types'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import './styles.scss'
+import '../../components/VideoSummaryView/styles.scss'
 import { useConfig } from '../../hooks/use-config.mjs'
 import { useTranslation } from 'react-i18next'
 import {
@@ -26,10 +28,165 @@ import {
   CONSUME_SIDE_PANEL_REQUEST_TYPE,
   SIDE_PANEL_CHAT_REQUEST_TYPE,
 } from '../../background/side-panel-chat.mjs'
+import {
+  SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE,
+  VIDEO_SUMMARY_SIDE_PANEL_PATH,
+} from '../../video-summary/side-panel-contract.mjs'
+import {
+  createVideoSummaryPanelController,
+  createVideoSummaryRequestHandler,
+  observeActiveTab,
+} from './video-summary-panel.mjs'
+import Tabs from '../../components/ui/Tabs'
+import VideoSummaryView from '../../components/VideoSummaryView'
 import Browser from 'webextension-polyfill'
+
+/** True only for the real Chrome side panel (served from /SidePanel.html). */
+export function isVideoSummarySidePanel() {
+  return (
+    typeof window !== 'undefined' &&
+    window.location?.pathname === `/${VIDEO_SUMMARY_SIDE_PANEL_PATH}`
+  )
+}
+
+const SIDE_PANEL_TABS = Object.freeze({ chat: 0, summary: 1 })
+
+/**
+ * Side panel "Video summary" page. Renders the shared VideoSummaryView once the
+ * content script of the bound tab has published a view; otherwise shows a
+ * translated loading / unsupported / connection-lost state.
+ */
+function VideoSummaryPage({ snapshot, onAction }) {
+  const { t } = useTranslation()
+  const { connection, view } = snapshot
+
+  if (connection === 'idle') {
+    return (
+      <div className="cgb-side-panel-state" role="status">
+        <p>{t('Open a YouTube or Bilibili video in the active tab to summarize it.')}</p>
+      </div>
+    )
+  }
+  if (connection === 'connecting') {
+    return (
+      <div className="cgb-side-panel-state" role="status">
+        <p>{t('Connecting to the video…')}</p>
+      </div>
+    )
+  }
+  if (connection === 'disconnected') {
+    return (
+      <div className="cgb-side-panel-state" role="status">
+        <p>
+          {t('The video page connection was lost. Reload the page or switch tabs to reconnect.')}
+        </p>
+      </div>
+    )
+  }
+  if (!view) {
+    return (
+      <div className="cgb-side-panel-state" role="status">
+        <p>{t('Video summary is not available on this page.')}</p>
+      </div>
+    )
+  }
+  if (view.loading) {
+    return (
+      <div className="cgb-side-panel-state" role="status">
+        <p>{t('Loading video information…')}</p>
+      </div>
+    )
+  }
+  return (
+    <div className="cgb-side-panel-summary">
+      <VideoSummaryView
+        {...view}
+        onSelectSubtitleTrack={(trackId) => onAction('select-subtitle-track', trackId)}
+        onChooseSource={(choice) => onAction('choose-source', choice)}
+        onConfirmAsr={() => onAction('confirm-asr')}
+        onCancelAsrConfirmation={() => onAction('cancel-asr-confirmation')}
+        onArchive={() => onAction('archive')}
+        onAskAboutVideo={() => onAction('ask-about-video')}
+        onDownloadMarkdown={() => onAction('download-markdown')}
+        onDownloadTranscript={() => onAction('download-transcript')}
+        onSeekTo={(ms) => onAction('seek', ms)}
+        onCancelTask={() => onAction('cancel-task')}
+        onRetrySummary={() => onAction('retry-summary')}
+      />
+    </div>
+  )
+}
+
+VideoSummaryPage.propTypes = {
+  snapshot: PropTypes.shape({
+    connection: PropTypes.string,
+    view: PropTypes.object,
+  }).isRequired,
+  onAction: PropTypes.func.isRequired,
+}
+
+function useVideoSummaryPanel({ enabled }) {
+  const [snapshot, setSnapshot] = useState({
+    tabId: null,
+    connection: 'idle',
+    view: null,
+    generation: 0,
+  })
+  const controllerRef = useRef(null)
+
+  useEffect(() => {
+    if (!enabled) return undefined
+    const controller = createVideoSummaryPanelController({
+      onStateChange: setSnapshot,
+    })
+    controllerRef.current = controller
+    // The panel is per window: only bind to tabs activated in this window.
+    let ownWindowId = null
+    const stopObserving = observeActiveTab({
+      onActivated: (info) => {
+        if (Number.isSafeInteger(ownWindowId) && Number.isSafeInteger(info?.windowId)) {
+          if (info.windowId !== ownWindowId) return
+        }
+        void controller.activateTab(info.tabId)
+      },
+      onUpdated: (tabId, changeInfo) => {
+        if (tabId !== controller.getSnapshot().tabId) return
+        if (changeInfo.status === 'complete' || changeInfo.url) controller.reconnect()
+      },
+      onRemoved: (tabId) => {
+        if (tabId === controller.getSnapshot().tabId) void controller.activateTab(null)
+      },
+    })
+    void Browser.windows
+      .getCurrent()
+      .then((current) => {
+        ownWindowId = Number.isSafeInteger(current?.id) ? current.id : null
+      })
+      .catch(() => {
+        ownWindowId = null
+      })
+    void controller.start()
+    return () => {
+      stopObserving()
+      controller.dispose()
+      controllerRef.current = null
+    }
+  }, [enabled])
+
+  return [snapshot, controllerRef]
+}
 
 function App() {
   const { t, i18n } = useTranslation()
+  const isSidePanel = useMemo(() => isVideoSummarySidePanel(), [])
+  const [activeTab, setActiveTab] = useState(SIDE_PANEL_TABS.chat)
+  // Latch: set the first time the Video summary tab is shown; never reset, so the
+  // summary port stays connected across later Chat/Summary switches.
+  const [summaryActivated, setSummaryActivated] = useState(false)
+  const selectTab = useCallback((index) => {
+    setActiveTab(index)
+    if (index === SIDE_PANEL_TABS.summary) setSummaryActivated(true)
+  }, [])
   const [sidebarOpen, setSidebarOpen] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 720 : false,
   )
@@ -78,9 +235,57 @@ function App() {
       handledRequestIdsRef.current.add(request.id)
       await setSessionIdSafe(request.sessionId, request.prompt || request.draft ? request : null)
       if (window.innerWidth < 720) setSidebarOpen(false)
+      // Chat requests (including "Ask about this video") select the Chat tab.
+      if (isSidePanel) selectTab(SIDE_PANEL_TABS.chat)
     },
-    [setSessionIdSafe],
+    [setSessionIdSafe, isSidePanel, selectTab],
   )
+
+  const [summarySnapshot, summaryControllerRef] = useVideoSummaryPanel({
+    // Subscribe only once the Video summary tab has been activated (by the user or
+    // by a launcher request), then stay connected across later Chat toggles so the
+    // summary controller/session survives workspace tab switches.
+    enabled: isSidePanel && summaryActivated,
+  })
+
+  // Resolved once so chat requests from other browser windows are ignored.
+  const windowIdRef = useRef(null)
+  useEffect(() => {
+    if (!isSidePanel) return
+    Browser.windows
+      .getCurrent()
+      .then((current) => {
+        windowIdRef.current = Number.isSafeInteger(current?.id) ? current.id : null
+      })
+      .catch(() => {
+        windowIdRef.current = null
+      })
+  }, [isSidePanel])
+
+  useEffect(() => {
+    if (!isSidePanel) return undefined
+    const handler = createVideoSummaryRequestHandler({
+      onActivate: (request) => {
+        const controller = summaryControllerRef.current
+        if (controller && Number.isSafeInteger(request?.tabId)) {
+          // An in-place navigation can replace the video host while keeping the same tab ID.
+          if (controller.getSnapshot().tabId === request.tabId) controller.reconnect()
+          else void controller.activateTab(request.tabId)
+        }
+        selectTab(SIDE_PANEL_TABS.summary)
+      },
+    })
+    const onMessage = (message) => {
+      if (message?.type !== SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE || !message.data) return
+      void handler.handleLive(message.data)
+    }
+    Browser.runtime.onMessage.addListener(onMessage)
+    // Pull the queued request (cold start) now that the live listener is installed.
+    void handler.consumeQueued()
+    return () => {
+      Browser.runtime.onMessage.removeListener(onMessage)
+    }
+  }, [isSidePanel, summaryControllerRef])
 
   useEffect(() => {
     document.documentElement.dataset.theme = config.themeMode || 'auto'
@@ -106,6 +311,15 @@ function App() {
     const onMessage = (message) => {
       if (message?.type !== SIDE_PANEL_CHAT_REQUEST_TYPE || !message.data) return
       const request = message.data
+      // Scope to this window when both sides know it (the side panel is per window).
+      if (
+        isSidePanel &&
+        Number.isSafeInteger(windowIdRef.current) &&
+        Number.isSafeInteger(request.windowId) &&
+        request.windowId !== windowIdRef.current
+      ) {
+        return
+      }
       Browser.runtime
         .sendMessage({
           type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
@@ -118,7 +332,7 @@ function App() {
     return () => {
       Browser.runtime.onMessage.removeListener(onMessage)
     }
-  }, [applySidePanelRequest])
+  }, [applySidePanelRequest, isSidePanel])
 
   const createNewChat = useCallback(async () => {
     const { session, currentSessions } = await createSession()
@@ -134,6 +348,10 @@ function App() {
       try {
         pendingRequest = await Browser.runtime.sendMessage({
           type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
+          // The side panel is per window: only consume a request queued for it.
+          ...(isSidePanel && Number.isSafeInteger(windowIdRef.current)
+            ? { data: { windowId: windowIdRef.current } }
+            : {}),
         })
       } catch {
         pendingRequest = null
@@ -201,8 +419,100 @@ function App() {
     ? `${currentSession.sessionId}:${pendingRequest?.id || ''}`
     : 'empty'
 
+  // The chat workspace is rendered as-is in the standalone panel and inside the
+  // Chat tab in side panel mode. Keeping it mounted (Tabs keepMounted) preserves
+  // drafts, active generation and history across tab switches.
+  const renderChatWorkspace = () => (
+    <div className={`cgb-panel-workspace ${sidebarOpen ? 'is-sidebar-open' : ''}`}>
+      {sidebarOpen && (
+        <div
+          className="cgb-panel-backdrop"
+          aria-hidden="true"
+          onClick={() => setSidebarOpen(false)}
+        />
+      )}
+      <aside
+        id="cgb-panel-sidebar"
+        className="chat-sidebar cgb-panel-sidebar"
+        aria-label="Conversations"
+        hidden={!sidebarOpen}
+      >
+        <nav className="cgb-panel-nav" aria-label="Conversation history">
+          <ul className="chat-list cgb-session-list">
+            {sessions.map((session) => {
+              const isActive = sessionId === session.sessionId
+              return (
+                <li
+                  key={session.sessionId}
+                  className={`cgb-session-item ${isActive ? 'is-active' : ''}`}
+                >
+                  <button
+                    type="button"
+                    className="cgb-session-item__select"
+                    aria-current={isActive ? 'page' : undefined}
+                    onClick={() => {
+                      setSessionIdSafe(session.sessionId, null)
+                      if (window.innerWidth < 720) setSidebarOpen(false)
+                    }}
+                  >
+                    <span className="cgb-session-item__name">{session.sessionName}</span>
+                  </button>
+                  <DeleteButton
+                    size={14}
+                    text={t('Delete Conversation')}
+                    onConfirm={() =>
+                      deleteSession(session.sessionId).then((nextSessions) => {
+                        setSessions(nextSessions)
+                        setSessionIdSafe(nextSessions[0].sessionId, null)
+                      })
+                    }
+                  />
+                </li>
+              )
+            })}
+          </ul>
+        </nav>
+        <div className="cgb-panel-sidebar__footer">
+          <ConfirmButton
+            text={t('Clear conversations')}
+            className="cgb-btn cgb-btn--danger cgb-btn--compact cgb-panel-sidebar__clear"
+            onConfirm={clearConversations}
+          />
+        </div>
+      </aside>
+
+      <main className="chat-content cgb-panel-main">
+        {renderContent && currentSession && currentSession.conversationRecords && (
+          <div className="chatgptbox-container cgb-panel-chat-host">
+            <ConversationCard
+              key={cardKey}
+              session={currentSession}
+              question={pendingRequest?.draft ? undefined : pendingRequest?.prompt}
+              draft={pendingRequest?.draft}
+              notClampSize={true}
+              pageMode={true}
+              onUpdate={(port, session, cData) => {
+                currentPort.current = port
+                if (cData.length > 0 && cData[cData.length - 1].done) {
+                  updateSession(session).then(setSessions)
+                  setCurrentSession(session)
+                }
+              }}
+            />
+          </div>
+        )}
+      </main>
+    </div>
+  )
+
   return (
-    <div className="IndependentPanel cgb-root" data-theme={config.themeMode || 'auto'}>
+    <div
+      className="IndependentPanel cgb-root"
+      data-theme={config.themeMode || 'auto'}
+      data-active-tab={
+        isSidePanel ? (activeTab === SIDE_PANEL_TABS.summary ? 'summary' : 'chat') : undefined
+      }
+    >
       <header className="cgb-panel-topbar">
         <div className="cgb-panel-topbar__start">
           <button
@@ -224,7 +534,7 @@ function App() {
         <div className="cgb-panel-topbar__actions">
           <button
             type="button"
-            className="cgb-btn cgb-btn--tonal cgb-btn--compact"
+            className="cgb-btn cgb-btn--tonal cgb-btn--compact cgb-panel-topbar__chat-only"
             onClick={createNewChat}
           >
             <PlusIcon size={14} aria-hidden="true" />
@@ -232,7 +542,7 @@ function App() {
           </button>
           <button
             type="button"
-            className="cgb-icon-btn"
+            className="cgb-icon-btn cgb-panel-topbar__chat-only"
             title={t('Export')}
             aria-label={t('Export')}
             onClick={exportConversations}
@@ -253,86 +563,37 @@ function App() {
         </div>
       </header>
 
-      <div className={`cgb-panel-workspace ${sidebarOpen ? 'is-sidebar-open' : ''}`}>
-        {sidebarOpen && (
-          <div
-            className="cgb-panel-backdrop"
-            aria-hidden="true"
-            onClick={() => setSidebarOpen(false)}
-          />
-        )}
-        <aside
-          id="cgb-panel-sidebar"
-          className="chat-sidebar cgb-panel-sidebar"
-          aria-label="Conversations"
-          hidden={!sidebarOpen}
-        >
-          <nav className="cgb-panel-nav" aria-label="Conversation history">
-            <ul className="chat-list cgb-session-list">
-              {sessions.map((session) => {
-                const isActive = sessionId === session.sessionId
-                return (
-                  <li
-                    key={session.sessionId}
-                    className={`cgb-session-item ${isActive ? 'is-active' : ''}`}
-                  >
-                    <button
-                      type="button"
-                      className="cgb-session-item__select"
-                      aria-current={isActive ? 'page' : undefined}
-                      onClick={() => {
-                        setSessionIdSafe(session.sessionId, null)
-                        if (window.innerWidth < 720) setSidebarOpen(false)
-                      }}
-                    >
-                      <span className="cgb-session-item__name">{session.sessionName}</span>
-                    </button>
-                    <DeleteButton
-                      size={14}
-                      text={t('Delete Conversation')}
-                      onConfirm={() =>
-                        deleteSession(session.sessionId).then((nextSessions) => {
-                          setSessions(nextSessions)
-                          setSessionIdSafe(nextSessions[0].sessionId, null)
-                        })
-                      }
-                    />
-                  </li>
-                )
-              })}
-            </ul>
-          </nav>
-          <div className="cgb-panel-sidebar__footer">
-            <ConfirmButton
-              text={t('Clear conversations')}
-              className="cgb-btn cgb-btn--danger cgb-btn--compact cgb-panel-sidebar__clear"
-              onConfirm={clearConversations}
-            />
-          </div>
-        </aside>
-
-        <main className="chat-content cgb-panel-main">
-          {renderContent && currentSession && currentSession.conversationRecords && (
-            <div className="chatgptbox-container cgb-panel-chat-host">
-              <ConversationCard
-                key={cardKey}
-                session={currentSession}
-                question={pendingRequest?.draft ? undefined : pendingRequest?.prompt}
-                draft={pendingRequest?.draft}
-                notClampSize={true}
-                pageMode={true}
-                onUpdate={(port, session, cData) => {
-                  currentPort.current = port
-                  if (cData.length > 0 && cData[cData.length - 1].done) {
-                    updateSession(session).then(setSessions)
-                    setCurrentSession(session)
+      {isSidePanel ? (
+        <Tabs
+          className="cgb-side-panel-tabs"
+          selectedIndex={activeTab}
+          onSelect={selectTab}
+          ariaLabel={t('Side panel sections')}
+          variant="pills"
+          keepMounted
+          items={[
+            {
+              id: 'chat',
+              label: t('Chat'),
+              content: renderChatWorkspace(),
+            },
+            {
+              id: 'video-summary',
+              label: t('Video summary'),
+              content: (
+                <VideoSummaryPage
+                  snapshot={summarySnapshot}
+                  onAction={(action, value) =>
+                    summaryControllerRef.current?.sendAction(action, value)
                   }
-                }}
-              />
-            </div>
-          )}
-        </main>
-      </div>
+                />
+              ),
+            },
+          ]}
+        />
+      ) : (
+        renderChatWorkspace()
+      )}
     </div>
   )
 }

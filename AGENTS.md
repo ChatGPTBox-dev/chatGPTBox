@@ -21,7 +21,7 @@ Edge.
 | Content script | `src/content-script/index.jsx` | Inject chat/selection UI, run the active site adapter, read page state, and exchange messages with the extension. |
 | Background | `src/background/index.mjs` | Own privileged browser APIs, provider dispatch, cross-context routing, cookies, context menus, commands, and guarded network requests as an MV3 service worker. |
 | Popup/options | `src/popup/index.jsx` | Render settings and provider configuration; the same page is used for the toolbar popup and options UI. |
-| Independent panel | `src/pages/IndependentPanel/index.jsx` | Host the standalone conversation page, popup window, and Chromium side panel. |
+| Independent panel | `src/pages/IndependentPanel/index.jsx` | Host standalone conversations and the Chromium side panel's chat and video-summary workspaces. |
 | Video-summary offscreen document | `src/pages/VideoSummaryOffscreen/index.mjs` | Run long-lived video transcription and summary tasks without placing provider credentials in page code. |
 
 ### Main application flow
@@ -45,10 +45,12 @@ Bilibili and YouTube use the same video-summary pipeline:
 
 1. The page bridges under `site-adapters/bilibili/` and `site-adapters/youtube/` read video identity,
    native subtitles, and available media candidates, and own local timestamp seeking.
-2. `video-summary-host.mjs` renders the shared `VideoSummaryView` and sends structured-clone-safe
-   task commands through a named port. No DOM object, callback, signal, or secret crosses that boundary.
+2. `video-summary-host.mjs` mounts the launch button and owns the video's task state. The browser
+   side panel renders `VideoSummaryView`, subscribes to display state through a tab port, and sends
+   user actions back to the page. The host sends task commands through a separate background port.
 3. `background/video-summary-router.mjs` derives ownership from the port sender as
-   `(tabId, documentId, videoId)`, routes task events, and provides a reattachment grace period.
+   `(tabId, documentId, platform, mediaId)`, routes task events, and provides a reattachment grace
+   period.
 4. The Chromium offscreen runtime owns `video-summary/task-runner.mjs`, checkpoints, cancellation,
    and the media pipeline. Native subtitles enter the summarizer directly. ASR first asks Volcengine
    AI MediaKit to fetch the remote candidate; documented fetch failures may fall back to a
@@ -102,8 +104,8 @@ Production outputs are:
 - one zip beside each directory
 
 For a Chromium artifact sanity check, expect `manifest.json`, `background.js`,
-`content-script.{js,css}`, `popup.{html,js,css}`, `IndependentPanel.{html,js,css}`, `shared.js`,
-`logo.png`, `rules.json`, and `VideoSummaryOffscreen.{html,js}`.
+`content-script.{js,css}`, `popup.{html,js,css}`, `IndependentPanel.{html,js,css}`, `SidePanel.html`,
+`shared.js`, `logo.png`, `rules.json`, and `VideoSummaryOffscreen.{html,js}`.
 
 ### Browser support policy
 

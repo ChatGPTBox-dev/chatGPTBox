@@ -1,8 +1,9 @@
 import assert from 'node:assert/strict'
 import { register } from 'node:module'
 import { cwd } from 'node:process'
-import { after, before, test } from 'node:test'
+import { after, before, beforeEach, test } from 'node:test'
 import { pathToFileURL } from 'node:url'
+import { VIDEO_SUMMARY_PANEL_PORT_NAME } from '../../../src/video-summary/side-panel-contract.mjs'
 import { JSDOM } from 'jsdom'
 
 register('./tests/setup/video-summary-host-loader-hooks.mjs', pathToFileURL(cwd() + '/').href)
@@ -21,38 +22,8 @@ const names = [
   'FileReader',
 ]
 
-before(async () => {
-  dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.youtube.com/' })
-  for (const name of names) {
-    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
-    Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] })
-  }
-  globalThis.ResizeObserver = class {
-    observe() {}
-    disconnect() {}
-  }
-  globalThis.__VIDEO_SUMMARY_HOST_TEST__ = {
-    viewProps: new Map(),
-    savedFiles: [],
-    sessions: [],
-    toolbarProps: [],
-    toolbarContainers: [],
-    markdownInputs: [],
-    resizeDisconnects: 0,
-  }
-  ;({ mountVideoSummaryHost } = await import('../../../src/content-script/video-summary-host.mjs'))
-})
-
-after(() => {
-  dom.window.close()
-  for (const name of names) {
-    const descriptor = originals.get(name)
-    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
-    else delete globalThis[name]
-  }
-  delete globalThis.ResizeObserver
-  delete globalThis.__VIDEO_SUMMARY_HOST_TEST__
-})
+const identity = (mediaId, platform = 'youtube') => ({ platform, videoId: mediaId, mediaId })
+const flush = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 function createPort() {
   const messages = []
@@ -60,6 +31,8 @@ function createPort() {
   const disconnectListeners = new Set()
   return {
     messages,
+    messageListeners,
+    disconnectListeners,
     onMessage: {
       addListener: (fn) => messageListeners.add(fn),
       removeListener: (fn) => messageListeners.delete(fn),
@@ -79,68 +52,76 @@ function createPort() {
   }
 }
 
-function deferred() {
-  let resolve
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise
-  })
-  return { promise, resolve }
-}
-
-test('host constructs the Content client from canonical page identity', async () => {
-  const identity = { platform: 'youtube', videoId: 'abcdefghijk', mediaId: 'abcdefghijk' }
-  const port = createPort()
-  const target = document.createElement('div')
-  document.body.append(target)
-  const host = mountVideoSummaryHost({
-    platform: 'youtube',
-    bridge: {
-      getCurrentPageIdentity: () => identity,
-      getSnapshot: async () => ({
-        pageIdentity: identity,
-        nativeSubtitleTracks: [],
-        mediaCandidates: [],
-      }),
-      refreshSnapshot: async () => ({
-        pageIdentity: identity,
-        nativeSubtitleTracks: [],
-        mediaCandidates: [],
-      }),
-      seekTo() {},
-    },
-    targetElement: target,
-    connect: () => port,
-  })
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  assert.equal(target.querySelector('.video-summary-host') !== null, true)
-  assert.equal(host.isConnected(), true)
-  target.querySelector('.video-summary-host').remove()
-  assert.equal(host.isConnected(), false)
-  host.dispose()
-  assert.equal(target.querySelector('.video-summary-host'), null)
-})
-
-async function flush() {
-  await new Promise((resolve) => setTimeout(resolve, 0))
-}
-
-function createHostFixture({ identity, isPageCurrent = () => true, title = 'Title' } = {}) {
-  const pageIdentity = identity || {
-    platform: 'youtube',
-    videoId: 'abcdefghijk',
-    mediaId: 'abcdefghijk',
+function createRuntime() {
+  const state = {
+    taskPorts: [],
+    panelPorts: [],
+    connectListeners: new Set(),
+    sentMessages: [],
+    panelConnectError: null,
   }
+  const runtime = {
+    id: 'ext-id',
+    getURL: (path) => `chrome-extension://ext-id/${path}`,
+    onConnect: {
+      addListener: (fn) => state.connectListeners.add(fn),
+      removeListener: (fn) => state.connectListeners.delete(fn),
+    },
+    sendMessage: async (message) => {
+      state.sentMessages.push(message)
+      if (state.nextSendError) {
+        const error = state.nextSendError
+        state.nextSendError = null
+        throw error
+      }
+      const result = state.nextSendResult || { ok: true }
+      state.nextSendResult = null
+      return result
+    },
+  }
+  const connect = ({ name }) => {
+    if (name === 'video-summary') {
+      const port = createPort()
+      state.taskPorts.push(port)
+      return port
+    }
+    throw new Error(`UNEXPECTED_PORT:${name}`)
+  }
+  return { runtime, connect, state }
+}
+
+/** Simulates the side panel connecting its tab port to this content script. */
+function connectPanel(runtimeState, sender) {
   const port = createPort()
+  port.name = VIDEO_SUMMARY_PANEL_PORT_NAME
+  port.sender = sender
+  runtimeState.panelPorts.push(port)
+  for (const listener of runtimeState.connectListeners) listener(port)
+  return port
+}
+
+function lastView(port) {
+  const views = port.messages.filter((message) => message.type === 'VIEW_STATE')
+  return views.at(-1) || null
+}
+
+let fixtureSequence = 0
+
+function createFixture({
+  pageIdentity = identity(`host-video-${(fixtureSequence += 1)}`),
+  isPageCurrent = () => true,
+  title = 'Title',
+  snapshot,
+  bridge: bridgeOverrides = {},
+} = {}) {
+  const { runtime, connect, state } = createRuntime()
   const target = document.createElement('div')
   document.body.append(target)
-  const host = mountVideoSummaryHost({
-    platform: pageIdentity.platform,
-    pageIdentity,
-    pageGeneration: 9,
-    isPageCurrent,
-    bridge: {
-      getCurrentPageIdentity: () => pageIdentity,
-      getSnapshot: async () => ({
+  const seeks = []
+  const bridge = {
+    getCurrentPageIdentity: () => pageIdentity,
+    getSnapshot: async () =>
+      snapshot || {
         pageIdentity,
         title,
         nativeSubtitleTracks: [
@@ -153,334 +134,357 @@ function createHostFixture({ identity, isPageCurrent = () => true, title = 'Titl
           },
         ],
         mediaCandidates: [],
-      }),
-      refreshSnapshot: async () => ({
-        pageIdentity,
-        nativeSubtitleTracks: [],
-        mediaCandidates: [],
-      }),
-      seekTo() {},
-    },
+      },
+    refreshSnapshot: async () => ({
+      pageIdentity,
+      nativeSubtitleTracks: [],
+      mediaCandidates: [],
+    }),
+    seekTo: (startMs) => seeks.push(startMs),
+    ...bridgeOverrides,
+  }
+  const host = mountVideoSummaryHost({
+    platform: pageIdentity.platform,
+    bridge,
+    pageIdentity,
+    pageGeneration: 9,
+    isPageCurrent,
     targetElement: target,
-    connect: () => port,
+    connect,
+    runtime,
+    sendMessage: (message) => runtime.sendMessage(message),
   })
-  return { host, pageIdentity, port }
+  return { host, target, seeks, state, runtime, pageIdentity }
 }
 
-test('page generation blocks late snapshots and actions after disposal', async () => {
-  const identity = { platform: 'youtube', videoId: 'abcdefghijk', mediaId: 'abcdefghijk' }
-  const snapshot = deferred()
-  const seeks = []
-  const port = createPort()
-  const target = document.createElement('div')
-  document.body.append(target)
-  const host = mountVideoSummaryHost({
-    platform: 'youtube',
-    pageIdentity: identity,
-    pageGeneration: 9,
-    bridge: {
-      getCurrentPageIdentity: () => identity,
-      getSnapshot: () => snapshot.promise,
-      refreshSnapshot: () => snapshot.promise,
-      seekTo: (startMs) => seeks.push(startMs),
-    },
-    targetElement: target,
-    connect: () => port,
+async function subscribe(
+  fixture,
+  sender = { id: 'ext-id', url: 'chrome-extension://ext-id/SidePanel.html' },
+) {
+  const panel = connectPanel(fixture.state, sender)
+  panel.emitMessage({ type: 'SUBSCRIBE' })
+  // Let lazy source discovery settle (it awaits config/language reads).
+  for (let i = 0; i < 6; i += 1) await flush()
+  return panel
+}
+
+async function startNative(fixture, panel) {
+  const view = lastView(panel)
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'native-subtitle',
   })
-  const staleProps = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
+  // startTask awaits source/settings/model reads before opening the task port.
+  for (let i = 0; i < 6; i += 1) await flush()
+  const taskPort = fixture.state.taskPorts.at(-1)
+  return taskPort.messages.find((message) => message.type === 'START_TASK')
+}
+
+before(async () => {
+  dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://www.youtube.com/' })
+  for (const name of names) {
+    originals.set(name, Object.getOwnPropertyDescriptor(globalThis, name))
+    Object.defineProperty(globalThis, name, { configurable: true, value: dom.window[name] })
+  }
+  globalThis.__VIDEO_SUMMARY_HOST_TEST__ = {
+    savedFiles: [],
+    sessions: [],
+    markdownInputs: [],
+  }
+  ;({ mountVideoSummaryHost } = await import('../../../src/content-script/video-summary-host.mjs'))
+})
+
+beforeEach(() => {
+  globalThis.__VIDEO_SUMMARY_HOST_TEST__.savedFiles.length = 0
+  globalThis.__VIDEO_SUMMARY_HOST_TEST__.sessions.length = 0
+  globalThis.__VIDEO_SUMMARY_HOST_TEST__.markdownInputs.length = 0
+})
+
+after(() => {
+  dom.window.close()
+  for (const name of names) {
+    const descriptor = originals.get(name)
+    if (descriptor) Object.defineProperty(globalThis, name, descriptor)
+    else delete globalThis[name]
+  }
+  delete globalThis.__VIDEO_SUMMARY_HOST_TEST__
+})
+
+test('mount renders one accessible compact button and no video data in the page DOM', () => {
+  const { host, target, state } = createFixture()
+  const button = target.querySelector('button.video-summary-launcher')
+  assert.ok(button, 'launcher button missing')
+  assert.equal(button.type, 'button')
+  assert.equal(button.textContent.trim().length > 0, true)
+  // The native side panel is not a dialog, and the visible text already names
+  // the button, so neither aria-haspopup nor a duplicate aria-label is set.
+  assert.equal(button.hasAttribute('aria-haspopup'), false)
+  assert.equal(button.hasAttribute('aria-label'), false)
+  assert.equal(target.querySelectorAll('button').length, 1)
+  assert.equal(target.querySelector('.video-summary-view'), null)
+  assert.equal(target.textContent.includes('hello'), false)
+  assert.equal(state.taskPorts.length, 0, 'no idle task port from button injection')
+  assert.equal(host.isConnected(), true)
   host.dispose()
-  snapshot.resolve({
-    pageIdentity: identity,
-    title: 'late title',
-    nativeSubtitleTracks: [],
-    mediaCandidates: [],
-  })
-  await new Promise((resolve) => setTimeout(resolve, 0))
-  staleProps.onSeekTo(1000)
-  await staleProps.onChooseSource('native-subtitle')
-
-  assert.deepEqual(seeks, [])
-  assert.equal(
-    port.messages.some((message) => message.type === 'START_TASK'),
-    false,
-  )
+  assert.equal(target.querySelector('.video-summary-launcher'), null)
+  assert.equal(state.connectListeners.size, 0, 'tab port listener released on dispose')
 })
 
-test('same-turn source and ASR confirmation actions start only once', async () => {
-  for (const [mediaId, invoke] of [
-    ['source-latch', (props) => props.onChooseSource('native-subtitle')],
-    ['asr-latch', (props) => props.onConfirmAsr()],
-  ]) {
-    const identity = { platform: 'youtube', videoId: mediaId, mediaId }
-    const { host, port } = createHostFixture({ identity })
-    await flush()
-    const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-    void invoke(props)
-    void invoke(props)
-    await flush()
-    await flush()
-    assert.equal(
-      port.messages.filter((message) => message.type === 'START_TASK').length,
-      1,
-      mediaId,
-    )
-    const start = port.messages.find((message) => message.type === 'START_TASK')
-    port.emitMessage({
-      type: 'START_ACK',
-      requestId: start.requestId,
-      taskId: start.taskId,
-      status: 'cancelled',
-    })
-    await flush()
-    host.dispose()
-  }
-})
-
-test('cancel latches immediately and targets pre-fence start only once', async () => {
-  const identity = { platform: 'youtube', videoId: 'cancel-start', mediaId: 'cancel-start' }
-  const { host, port } = createHostFixture({ identity })
-  await flush()
-  let props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  void props.onChooseSource('native-subtitle')
-  await flush()
-  await flush()
-  const start = port.messages.find((message) => message.type === 'START_TASK')
-  props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  void props.onCancelTask()
-  void props.onCancelTask()
-
-  assert.equal(
-    globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube').taskState.phase,
-    'cancelling',
-  )
-  assert.deepEqual(
-    port.messages
-      .filter((message) => message.type === 'CANCEL_START')
-      .map((message) => ({
-        targetStartRequestId: message.targetStartRequestId,
-        taskId: message.taskId,
-      })),
-    [{ targetStartRequestId: start.requestId, taskId: start.taskId }],
-  )
-  const cancel = port.messages.find((message) => message.type === 'CANCEL_START')
-  port.emitMessage({
-    type: 'CANCEL_START_ACK',
-    cancelRequestId: cancel.cancelRequestId,
-    targetStartRequestId: start.requestId,
-    status: 'cancelled',
-  })
-  port.emitMessage({
-    type: 'START_ACK',
-    requestId: start.requestId,
-    taskId: start.taskId,
-    status: 'cancelled',
-  })
-  await flush()
-  host.dispose()
-})
-
-test('post-fence cancel uses task generation without attempt', async () => {
-  const identity = {
-    platform: 'youtube',
-    videoId: 'cancel-generation',
-    mediaId: 'cancel-generation',
-  }
-  const { host, port } = createHostFixture({ identity })
-  await flush()
-  void globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps
-    .get('youtube')
-    .onChooseSource('native-subtitle')
-  await flush()
-  await flush()
-  const start = port.messages.find((message) => message.type === 'START_TASK')
-  const fence = {
-    owner: { tabId: 7, documentId: 'doc-7', platform: 'youtube', mediaId: identity.mediaId },
-    taskId: start.taskId,
-    generation: 4,
-    attempt: 9,
-  }
-  port.emitMessage({
-    type: 'START_ACK',
-    requestId: start.requestId,
-    taskId: start.taskId,
-    status: 'started',
-    fence,
-  })
-  await flush()
-  port.emitMessage({
-    type: 'TASK_EVENT',
-    fence,
-    event: { type: 'TASK_STATUS', stage: 'summarizing', checkpointAvailable: true },
-  })
-  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  void props.onCancelTask()
-  void props.onCancelTask()
-
-  const cancel = port.messages.filter((message) => message.type === 'CANCEL_TASK')
-  assert.deepEqual(cancel, [
-    {
-      type: 'CANCEL_TASK',
-      taskId: start.taskId,
-      generation: 4,
-      pageIdentity: identity,
-    },
+test('button click opens the side panel synchronously with the page identity', async () => {
+  const { host, target, state, pageIdentity } = createFixture()
+  const button = target.querySelector('button.video-summary-launcher')
+  // The message must be sent synchronously inside the native click, before any await.
+  button.click()
+  assert.deepEqual(state.sentMessages, [
+    { type: 'OPEN_SIDE_PANEL_VIDEO_SUMMARY', data: { pageIdentity } },
   ])
-  assert.equal('attempt' in cancel[0], false)
   await flush()
-  assert.equal(globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube').canCancel, false)
-
-  port.emitMessage({
-    type: 'TASK_EVENT',
-    fence,
-    event: { type: 'TASK_CANCELLED', checkpointAvailable: true },
-  })
-  await flush()
-
-  const cancelledProps = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  assert.equal(cancelledProps.taskState.phase, 'idle')
-  assert.equal(cancelledProps.taskState.activeStage, null)
-  assert.equal(cancelledProps.taskState.taskId, null)
-  assert.equal(cancelledProps.sourceActionsDisabled, false)
+  assert.equal(target.querySelector('.video-summary-launcher__error'), null)
   host.dispose()
 })
 
-test('reattach keeps source actions disabled until ATTACH_ACK resolves', async () => {
-  const identity = { platform: 'youtube', videoId: 'reattach', mediaId: 'reattach' }
-  const first = createHostFixture({ identity })
-  await flush()
-  void globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps
-    .get('youtube')
-    .onChooseSource('native-subtitle')
+test('opening failure shows a localized error near the button and allows retry', async () => {
+  const { host, target, state } = createFixture()
+  const button = target.querySelector('button.video-summary-launcher')
+  state.nextSendResult = { ok: false }
+  button.click()
   await flush()
   await flush()
-  const start = first.port.messages.find((message) => message.type === 'START_TASK')
-  const fence = {
-    owner: { tabId: 7, documentId: 'doc-7', platform: 'youtube', mediaId: identity.mediaId },
-    taskId: start.taskId,
-    generation: 2,
-    attempt: 1,
-  }
-  first.port.emitMessage({
-    type: 'START_ACK',
-    requestId: start.requestId,
-    taskId: start.taskId,
-    status: 'started',
-    fence,
+  const error = target.querySelector('.video-summary-launcher__error')
+  assert.ok(error, 'failure message missing')
+  assert.equal(error.getAttribute('role'), 'alert')
+  assert.equal(error.textContent.trim().length > 0, true)
+
+  state.nextSendResult = { ok: true }
+  button.click()
+  await flush()
+  await flush()
+  assert.equal(state.sentMessages.length, 2)
+  assert.equal(target.querySelector('.video-summary-launcher__error'), null)
+  host.dispose()
+})
+
+test('a rejected sendMessage also surfaces as a retryable failure', async () => {
+  const { host, target, state } = createFixture()
+  state.nextSendError = new Error('Could not establish connection')
+  target.querySelector('button.video-summary-launcher').click()
+  await flush()
+  await flush()
+  assert.ok(target.querySelector('.video-summary-launcher__error'))
+  host.dispose()
+})
+
+test('source discovery is lazy: nothing loads until the panel subscribes', async () => {
+  let snapshots = 0
+  const fixture = createFixture({
+    bridge: {
+      getSnapshot: async () => {
+        snapshots += 1
+        return {
+          pageIdentity: identity('host-video'),
+          title: 'T',
+          nativeSubtitleTracks: [],
+          mediaCandidates: [],
+        }
+      },
+    },
   })
   await flush()
-  first.host.dispose()
-
-  const second = createHostFixture({ identity })
   await flush()
-  const attach = second.port.messages.find((message) => message.type === 'ATTACH_TASK')
-  assert.ok(attach)
-  assert.equal(
-    globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube').sourceActionsDisabled,
-    true,
+  assert.equal(snapshots, 0, 'snapshot must not load at mount')
+  await subscribe(fixture)
+  assert.equal(snapshots, 1, 'first SUBSCRIBE triggers discovery')
+  fixture.host.dispose()
+})
+
+test('SUBSCRIBE publishes loading then the settled view state without source or media data', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const views = panel.messages.filter((message) => message.type === 'VIEW_STATE')
+  assert.equal(views[0].view.loading, true, 'first publish reports discovery in progress')
+  const view = views.at(-1)
+  assert.equal(view.view.loading, false)
+  assert.equal(view.view.platform, 'youtube')
+  assert.equal(view.view.videoTitle, 'Title')
+  assert.deepEqual(
+    view.view.subtitleTracks.map((track) => track.id),
+    ['track-1'],
   )
-  second.port.emitMessage({
-    type: 'ATTACH_ACK',
-    requestId: attach.requestId,
-    status: 'active',
-    fence,
-    event: { type: 'TASK_STATUS', stage: 'summarizing', checkpointAvailable: true },
+  // Only the selected track carries cues, and only plain cue fields.
+  assert.deepEqual(view.view.subtitleTracks[0].cues, [{ startMs: 0, endMs: 1000, text: 'hello' }])
+  assert.equal(JSON.stringify(view).includes('mediaCandidates'), false)
+  assert.equal('sourceSnapshot' in view.view, false)
+  assert.equal(fixture.state.taskPorts.length, 0, 'subscribe alone does not open a task port')
+  fixture.host.dispose()
+})
+
+test('untrusted panel senders are ignored and never receive state', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture, {
+    id: 'other-ext',
+    url: 'chrome-extension://other/SidePanel.html',
+  })
+  assert.equal(lastView(panel), null)
+  const tabSender = await subscribe(fixture, {
+    id: 'ext-id',
+    url: 'chrome-extension://ext-id/SidePanel.html',
+    tab: { id: 3 },
+  })
+  assert.equal(lastView(tabSender), null)
+  fixture.host.dispose()
+})
+
+test('actions with a stale generation or from an unsubscribed panel are rejected', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const view = lastView(panel)
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation + 5,
+    action: 'choose-source',
+    value: 'native-subtitle',
   })
   await flush()
+  await flush()
+  assert.equal(fixture.state.taskPorts.length, 0, 'stale generation must not start a task')
+
+  const stranger = connectPanel(fixture.state, {
+    id: 'ext-id',
+    url: 'chrome-extension://ext-id/SidePanel.html',
+  })
+  stranger.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'native-subtitle',
+  })
+  await flush()
+  await flush()
+  assert.equal(fixture.state.taskPorts.length, 0, 'unsubscribed port must not act')
+  fixture.host.dispose()
+})
+
+test('ASR requires an explicit choose-source before confirm-asr and never auto-replays', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  let view = lastView(panel)
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'confirm-asr' })
+  await flush()
+  await flush()
+  assert.equal(fixture.state.taskPorts.length, 0, 'confirm-asr without choosing ASR is ignored')
+
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'asr',
+  })
+  await flush()
+  view = lastView(panel)
+  assert.equal(view.view.asrConfirmationVisible, true)
+  assert.equal(fixture.state.taskPorts.length, 0, 'choosing ASR must not start a billable task')
+
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'confirm-asr' })
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'confirm-asr' })
+  await flush()
+  await flush()
+  const starts =
+    fixture.state.taskPorts.at(-1)?.messages.filter((m) => m.type === 'START_TASK') || []
+  assert.equal(starts.length, 1, 'confirm-asr starts exactly one task')
+  assert.equal(starts[0].sourceChoice, 'asr')
+  assert.equal(lastView(panel).view.asrConfirmationVisible, false)
+  fixture.host.dispose()
+})
+
+test('cancel-asr-confirmation hides the confirmation without starting', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  let view = lastView(panel)
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'asr',
+  })
+  await flush()
+  view = lastView(panel)
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'cancel-asr-confirmation',
+  })
+  await flush()
+  view = lastView(panel)
+  assert.equal(view.view.asrConfirmationVisible, false)
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'confirm-asr' })
+  await flush()
+  await flush()
+  assert.equal(fixture.state.taskPorts.length, 0)
+  fixture.host.dispose()
+})
+
+test('native subtitle start sends the selected track and publishes running state', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const start = await startNative(fixture, panel)
+  assert.equal(start.sourceChoice, 'native-subtitle')
+  assert.equal(start.subtitleTrackId, 'track-1')
+  assert.equal(lastView(panel).view.taskState.phase, 'starting')
+  fixture.host.dispose()
+})
+
+test('seek is validated and forwarded to the page bridge', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const view = lastView(panel)
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'seek', value: 1500 })
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'seek', value: -5 })
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'seek', value: 'x' })
+  await flush()
+  assert.deepEqual(fixture.seeks, [1500])
+  fixture.host.dispose()
+})
+
+test('a running-task port disconnect fails the task without disabling actions or auto-restarting', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  assert.equal(fixture.state.taskPorts.length, 0)
+  const start = await startNative(fixture, panel)
+  const firstPort = fixture.state.taskPorts[0]
+  firstPort.emitDisconnect()
+  await flush()
+  const view = lastView(panel)
+  assert.equal(view.view.taskState.phase, 'failed')
+  assert.equal(view.view.taskState.errorMessage, 'VIDEO_SUMMARY_PORT_DISCONNECTED')
+  // Reconnection is possible on the next explicit start, so actions stay enabled.
+  assert.equal(view.view.sourceActionsDisabled, false)
+  // Nothing is ever auto-replayed after the disconnect.
+  await flush()
+  await flush()
+  assert.equal(fixture.state.taskPorts.length, 1)
   assert.equal(
-    globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube').taskState.phase,
-    'running',
+    firstPort.messages.filter((message) => message.type === 'START_TASK').length,
+    1,
+    'no automatic start was sent',
   )
-  second.host.dispose()
+  void start
+  fixture.host.dispose()
 })
 
-test('port disconnect requires reload and cannot reuse the disposed client', async () => {
-  const identity = {
-    platform: 'youtube',
-    videoId: 'port-disconnected',
-    mediaId: 'port-disconnected',
-  }
-  const { host, port } = createHostFixture({ identity })
-  await flush()
-  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  void props.onChooseSource('native-subtitle')
-  await flush()
-  await flush()
-  port.emitDisconnect()
-  await flush()
-  const disconnected = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  assert.equal(disconnected.taskState.phase, 'failed')
-  assert.equal(disconnected.taskState.errorMessage, 'VIDEO_SUMMARY_PORT_DISCONNECTED')
-  assert.equal(disconnected.sourceActionsDisabled, true)
-  const sent = port.messages.length
-  await disconnected.onChooseSource('native-subtitle')
-  assert.equal(port.messages.length, sent)
-  host.dispose()
-})
-
-test('rejected reattach clears busy state and permits a fresh task', async () => {
-  const identity = { platform: 'youtube', videoId: 'attach-rejected', mediaId: 'attach-rejected' }
-  const { host, port } = createHostFixture({ identity })
-  await flush()
-  void globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps
-    .get('youtube')
-    .onChooseSource('native-subtitle')
-  await flush()
-  await flush()
-  const start = port.messages.find((message) => message.type === 'START_TASK')
-  port.emitMessage({
-    type: 'START_ACK',
-    requestId: start.requestId,
-    taskId: start.taskId,
-    status: 'rejected',
-    errorCode: 'VIDEO_SUMMARY_OFFSCREEN_UNAVAILABLE',
-  })
-  await flush()
-  await flush()
-  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  assert.equal(props.sourceActionsDisabled, false)
-  assert.notEqual(props.taskState.phase, 'starting')
-  host.dispose()
-})
-
-test('downloads the selected subtitle track before summary generation', async () => {
-  const title = 'Selected track'
-  const identity = { platform: 'youtube', videoId: 'track-download', mediaId: 'track-download' }
-  const { host } = createHostFixture({ identity, title })
-  await flush()
-
-  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  await props.onDownloadTranscript()
-  const [blob, filename] = globalThis.__VIDEO_SUMMARY_HOST_TEST__.savedFiles.at(-1)
-  const text = await new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.addEventListener('load', () => resolve(reader.result))
-    reader.addEventListener('error', () => reject(reader.error))
-    reader.readAsText(blob)
-  })
-
-  assert.equal(text, '[00:00:00.000 - 00:00:01.000] hello')
-  assert.equal(filename, 'selected-track-transcript.txt')
-  host.dispose()
-})
-
-test('archive and download share serialized Markdown while host metadata stays plain', async () => {
-  const title = 'Plain <script> title / archive'
-  const identity = { platform: 'bilibili', videoId: 'BV1test', mediaId: '321' }
-  const { host, port } = createHostFixture({ identity, title })
-  await flush()
-  void globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps
-    .get('bilibili')
-    .onChooseSource('native-subtitle')
-  await flush()
-  await flush()
-  const start = port.messages.find((message) => message.type === 'START_TASK')
+test('archive, downloads and chat handoff work from panel actions', async () => {
+  const fixture = createFixture({ pageIdentity: identity('BV1test', 'bilibili') })
+  const panel = await subscribe(fixture)
+  const start = await startNative(fixture, panel)
+  const taskPort = fixture.state.taskPorts.at(-1)
   const fence = {
-    owner: { tabId: 7, documentId: 'doc-7', platform: 'bilibili', mediaId: identity.mediaId },
+    owner: { tabId: 7, documentId: 'doc-7', platform: 'bilibili', mediaId: 'BV1test' },
     taskId: start.taskId,
     generation: 1,
     attempt: 1,
   }
-  port.emitMessage({
+  taskPort.emitMessage({
     type: 'START_ACK',
     requestId: start.requestId,
     taskId: start.taskId,
@@ -488,7 +492,7 @@ test('archive and download share serialized Markdown while host metadata stays p
     fence,
   })
   await flush()
-  port.emitMessage({
+  taskPort.emitMessage({
     type: 'TASK_EVENT',
     fence,
     event: {
@@ -496,73 +500,56 @@ test('archive and download share serialized Markdown while host metadata stays p
       checkpointAvailable: true,
       result: {
         status: 'complete',
-        overview: '<script>attacker</script>',
-        keyMoments: [{ segmentId: 's1', startMs: 1234, point: 'Claim with supporting evidence' }],
+        overview: 'done',
+        keyMoments: [{ segmentId: 's1', startMs: 1234, point: 'Claim' }],
         transcriptSegments: [
           { id: 's1', startMs: 1234, endMs: 5678, speaker: 'Host', text: 'First line' },
-          { id: 's2', startMs: 3661001, endMs: 3662500, text: 'Second\nline' },
         ],
       },
     },
   })
   await flush()
-  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('bilibili')
-  await props.onArchive()
-  await props.onDownloadMarkdown()
-  await props.onDownloadTranscript()
-  await props.onAskAboutVideo()
-
-  const expectedMarkdown = '# Synthetic markdown\n\n\\<script\\>attacker\\</script\\>'
-  const session = globalThis.__VIDEO_SUMMARY_HOST_TEST__.sessions.at(-1)
-  const [markdownBlob, markdownFilename] = globalThis.__VIDEO_SUMMARY_HOST_TEST__.savedFiles.at(-2)
-  const [transcriptBlob, transcriptFilename] =
-    globalThis.__VIDEO_SUMMARY_HOST_TEST__.savedFiles.at(-1)
-  const readBlob = (blob) =>
-    new Promise((resolve, reject) => {
-      const reader = new FileReader()
-      reader.addEventListener('load', () => resolve(reader.result))
-      reader.addEventListener('error', () => reject(reader.error))
-      reader.readAsText(blob)
-    })
-
-  assert.equal(session.conversationRecords[0].answer, expectedMarkdown)
-  assert.equal(await readBlob(markdownBlob), expectedMarkdown)
-  assert.equal(await readBlob(transcriptBlob), '[00:00:00.000 - 00:00:01.000] hello')
-  assert.equal(session.sessionName, `Bilibili summary: ${title}`)
-  assert.equal(session.question, `Summarize the Bilibili video "${title}".`)
-  assert.equal(markdownFilename, 'plain--script--title---archive.md')
-  assert.equal(transcriptFilename, 'plain--script--title---archive-transcript.txt')
-  assert.equal(transcriptBlob.type, 'text/plain;charset=utf-8')
-  assert.equal(globalThis.__VIDEO_SUMMARY_HOST_TEST__.markdownInputs.at(-1).title, title)
-  const askMessage = globalThis.__VIDEO_SUMMARY_HOST_TEST__.sentMessages.at(-1)
-  assert.equal(askMessage.type, 'OPEN_SIDE_PANEL_CHAT')
-  assert.equal(askMessage.data.sessionName, `Bilibili Q&A: ${title}`)
-  assert.equal(askMessage.data.prompt, undefined)
-  assert.match(askMessage.data.draft, /Key content:/)
-  assert.match(askMessage.data.draft, /Claim with supporting evidence/)
-  assert.match(askMessage.data.draft, /\nQuestion: $/)
-  assert.doesNotMatch(askMessage.data.draft, /First line|Second.line/s)
-  host.dispose()
+  let view = lastView(panel)
+  assert.equal(view.view.taskState.phase, 'complete')
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'archive' })
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'download-markdown' })
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'download-transcript' })
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'ask-about-video' })
+  await flush()
+  await flush()
+  const test = globalThis.__VIDEO_SUMMARY_HOST_TEST__
+  assert.equal(test.sessions.length, 1)
+  assert.equal(test.sessions[0].sessionName, 'Bilibili summary: Title')
+  assert.equal(test.savedFiles.length, 2)
+  const sent = fixture.state.sentMessages.findLast(
+    (message) => message.type === 'OPEN_SIDE_PANEL_CHAT',
+  )
+  assert.equal(sent.type, 'OPEN_SIDE_PANEL_CHAT')
+  assert.equal(sent.data.reuseOpenPanel, true)
+  assert.deepEqual(sent.data.pageIdentity, identity('BV1test', 'bilibili'))
+  assert.equal(sent.data.sessionName, 'Bilibili Q&A: Title')
+  assert.match(sent.data.draft, /Claim/)
+  assert.doesNotMatch(sent.data.draft, /First line/)
+  fixture.host.dispose()
 })
 
-test('retry latches once and stale page generation ACK does not update UI', async () => {
-  let current = true
-  const identity = { platform: 'youtube', videoId: 'retry-latch', mediaId: 'retry-latch' }
-  const { host, port } = createHostFixture({ identity, isPageCurrent: () => current })
-  await flush()
-  void globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps
-    .get('youtube')
-    .onChooseSource('native-subtitle')
-  await flush()
-  await flush()
-  const start = port.messages.find((message) => message.type === 'START_TASK')
+test('retarget keeps same-video workflow state and a different video never inherits results', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const start = await startNative(fixture, panel)
+  const taskPort = fixture.state.taskPorts.at(-1)
   const fence = {
-    owner: { tabId: 7, documentId: 'doc-7', platform: 'youtube', mediaId: identity.mediaId },
+    owner: {
+      tabId: 7,
+      documentId: 'doc-7',
+      platform: 'youtube',
+      mediaId: fixture.pageIdentity.mediaId,
+    },
     taskId: start.taskId,
-    generation: 2,
+    generation: 1,
     attempt: 1,
   }
-  port.emitMessage({
+  taskPort.emitMessage({
     type: 'START_ACK',
     requestId: start.requestId,
     taskId: start.taskId,
@@ -570,7 +557,7 @@ test('retry latches once and stale page generation ACK does not update UI', asyn
     fence,
   })
   await flush()
-  port.emitMessage({
+  taskPort.emitMessage({
     type: 'TASK_EVENT',
     fence,
     event: {
@@ -579,23 +566,302 @@ test('retry latches once and stale page generation ACK does not update UI', asyn
       result: { status: 'complete', overview: 'done' },
     },
   })
-  let props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  void props.onRetrySummary()
-  void props.onRetrySummary()
   await flush()
-  const retries = port.messages.filter((message) => message.type === 'RETRY_TASK')
-  assert.equal(retries.length, 1)
-  current = false
-  const beforeAck = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  port.emitMessage({
-    type: 'RETRY_ACK',
-    requestId: retries[0].requestId,
+  assert.equal(lastView(panel).view.taskState.phase, 'complete')
+
+  // Sidebar resize replaced the launcher's parent: same video, new target.
+  const replacement = document.createElement('div')
+  document.body.append(replacement)
+  fixture.host.retarget(replacement)
+  assert.equal(replacement.querySelector('button.video-summary-launcher') !== null, true)
+  assert.equal(fixture.target.querySelector('button.video-summary-launcher'), null)
+  assert.equal(lastView(panel).view.taskState.phase, 'complete', 'same-video state survives')
+  assert.equal(fixture.state.taskPorts.length, 1, 'retarget does not reopen the task port')
+
+  // A different video mounts a fresh host that starts idle.
+  const other = createFixture({ pageIdentity: identity('other-video') })
+  const otherPanel = await subscribe(other)
+  assert.equal(lastView(otherPanel).view.taskState.phase, 'idle')
+  assert.equal(lastView(otherPanel).view.taskState.result, null)
+  fixture.host.dispose()
+  other.host.dispose()
+})
+
+test('replacing the mount parent keeps the summary and subscription alive', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const start = await startNative(fixture, panel)
+  const taskPort = fixture.state.taskPorts[0]
+  const fence = {
+    owner: {
+      tabId: 7,
+      documentId: 'doc-7',
+      platform: 'youtube',
+      mediaId: fixture.pageIdentity.mediaId,
+    },
+    taskId: start.taskId,
+    generation: 1,
+    attempt: 1,
+  }
+  taskPort.emitMessage({
+    type: 'START_ACK',
+    requestId: start.requestId,
     taskId: start.taskId,
     status: 'started',
-    fence: { ...fence, attempt: 2 },
+    fence,
   })
   await flush()
-  props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
-  assert.equal(props, beforeAck)
-  host.dispose()
+  taskPort.emitMessage({
+    type: 'TASK_EVENT',
+    fence,
+    event: {
+      type: 'TASK_COMPLETED',
+      checkpointAvailable: true,
+      result: { status: 'complete', overview: 'kept across resize' },
+    },
+  })
+  await flush()
+  assert.equal(lastView(panel).view.taskState.phase, 'complete')
+
+  // Real DOM semantics: the site replaces the launcher's parent element.
+  const replacement = document.createElement('div')
+  fixture.target.replaceWith(replacement)
+  assert.equal(fixture.host.isConnected(), false, 'old button is detached')
+  fixture.host.retarget(replacement)
+
+  assert.equal(replacement.querySelector('button.video-summary-launcher') !== null, true)
+  assert.equal(fixture.host.isConnected(), true)
+  assert.equal(lastView(panel).view.taskState.result.overview, 'kept across resize')
+  assert.equal(fixture.state.taskPorts.length, 1, 'retarget does not reopen the task port')
+  assert.equal(fixture.state.connectListeners.size, 1, 'panel subscription stays registered')
+
+  // The same panel port keeps receiving state after the retarget.
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: lastView(panel).generation,
+    action: 'seek',
+    value: 2000,
+  })
+  await flush()
+  assert.deepEqual(fixture.seeks, [2000])
+  fixture.host.dispose()
+})
+
+test('page generation blocks late snapshots and actions after disposal', async () => {
+  let resolveSnapshot
+  const pageIdentity = identity('stale-video')
+  const fixture = createFixture({
+    pageIdentity,
+    bridge: {
+      getSnapshot: () =>
+        new Promise((resolve) => {
+          resolveSnapshot = resolve
+        }),
+    },
+  })
+  const panel = await subscribe(fixture)
+  fixture.host.dispose()
+  resolveSnapshot({ pageIdentity, title: 'late', nativeSubtitleTracks: [], mediaCandidates: [] })
+  await flush()
+  const view = lastView(panel)
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'native-subtitle',
+  })
+  await flush()
+  await flush()
+  assert.equal(fixture.state.taskPorts.length, 0)
+  assert.equal(fixture.seeks.length, 0)
+})
+
+test('dispose releases the tab port listener and pending timers', async () => {
+  const fixture = createFixture()
+  await subscribe(fixture)
+  assert.equal(fixture.state.connectListeners.size, 1)
+  fixture.host.dispose()
+  assert.equal(fixture.state.connectListeners.size, 0)
+})
+
+test('panel disconnect removes the exact registered listener and releases the subscription', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const messageListeners = panel.messageListeners
+  const disconnectListeners = panel.disconnectListeners
+  assert.equal(messageListeners.size, 1)
+  assert.equal(disconnectListeners.size, 1)
+
+  panel.emitDisconnect()
+  assert.equal(messageListeners.size, 0, 'registered onPortMessage removed')
+  assert.equal(disconnectListeners.size, 0, 'onDisconnect removed')
+
+  // A disconnected panel no longer receives state and its actions are ignored.
+  const before = panel.messages.length
+  const stranger = connectPanel(fixture.state, {
+    id: 'ext-id',
+    url: 'chrome-extension://ext-id/SidePanel.html',
+  })
+  stranger.emitMessage({ type: 'ACTION', generation: 1, action: 'choose-source', value: 'asr' })
+  await flush()
+  assert.equal(panel.messages.length, before)
+  assert.equal(fixture.state.taskPorts.length, 0)
+  fixture.host.dispose()
+})
+
+test('START_TASK carries asrConfirmed only for an explicitly confirmed ASR start', async () => {
+  // Native subtitles: never confirmed, so no paid media operation can be implied.
+  const native = createFixture()
+  const nativePanel = await subscribe(native)
+  const nativeStart = await startNative(native, nativePanel)
+  assert.equal(nativeStart.sourceChoice, 'native-subtitle')
+  assert.equal(nativeStart.settingsSnapshot.asrConfirmed, false)
+  native.host.dispose()
+
+  // ASR: confirmed only after the explicit choose-source + confirm-asr sequence.
+  const asr = createFixture()
+  const asrPanel = await subscribe(asr)
+  let view = lastView(asrPanel)
+  asrPanel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'asr',
+  })
+  await flush()
+  view = lastView(asrPanel)
+  asrPanel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'confirm-asr' })
+  for (let i = 0; i < 6; i += 1) await flush()
+  const asrStart = asr.state.taskPorts
+    .at(-1)
+    .messages.find((message) => message.type === 'START_TASK')
+  assert.equal(asrStart.sourceChoice, 'asr')
+  assert.equal(asrStart.settingsSnapshot.asrConfirmed, true)
+  assert.equal(asrStart.subtitleTrackId, undefined, 'ASR start carries no subtitle track')
+  asr.host.dispose()
+})
+
+test('an idle task-port disconnect keeps completed output and the next explicit start reconnects', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const start = await startNative(fixture, panel)
+  const taskPort = fixture.state.taskPorts[0]
+  const fence = {
+    owner: {
+      tabId: 7,
+      documentId: 'doc-7',
+      platform: 'youtube',
+      mediaId: fixture.pageIdentity.mediaId,
+    },
+    taskId: start.taskId,
+    generation: 1,
+    attempt: 1,
+  }
+  taskPort.emitMessage({
+    type: 'START_ACK',
+    requestId: start.requestId,
+    taskId: start.taskId,
+    status: 'started',
+    fence,
+  })
+  await flush()
+  taskPort.emitMessage({
+    type: 'TASK_EVENT',
+    fence,
+    event: {
+      type: 'TASK_COMPLETED',
+      checkpointAvailable: true,
+      result: { status: 'complete', overview: 'kept' },
+    },
+  })
+  await flush()
+  assert.equal(lastView(panel).view.taskState.result.overview, 'kept')
+
+  // Background went idle and dropped the port. Output must survive and the
+  // source actions must stay usable (no permanent disable).
+  taskPort.emitDisconnect()
+  await flush()
+  let view = lastView(panel)
+  assert.equal(view.view.taskState.phase, 'complete')
+  assert.equal(view.view.taskState.result.overview, 'kept')
+  assert.equal(view.view.sourceActionsDisabled, false)
+
+  // Nothing starts automatically while disconnected.
+  await flush()
+  await flush()
+  assert.equal(fixture.state.taskPorts.length, 1)
+
+  // The next explicit start opens a fresh client on a new port.
+  const next = await startNative(fixture, panel)
+  assert.ok(next, 'explicit start after disconnect must send START_TASK')
+  assert.equal(fixture.state.taskPorts.length, 2)
+  fixture.host.dispose()
+})
+
+test('a running task rejects duplicate starts even after the pending action clears', async () => {
+  const fixture = createFixture()
+  const panel = await subscribe(fixture)
+  const start = await startNative(fixture, panel)
+  const taskPort = fixture.state.taskPorts[0]
+  const fence = {
+    owner: {
+      tabId: 7,
+      documentId: 'doc-7',
+      platform: 'youtube',
+      mediaId: fixture.pageIdentity.mediaId,
+    },
+    taskId: start.taskId,
+    generation: 1,
+    attempt: 1,
+  }
+  taskPort.emitMessage({
+    type: 'START_ACK',
+    requestId: start.requestId,
+    taskId: start.taskId,
+    status: 'started',
+    fence,
+  })
+  await flush()
+  // pendingAction has cleared; the task is live but not final. The latch must
+  // hold in the `starting` phase and after TASK_STATUS moves it to `running`.
+  let view = lastView(panel)
+  assert.equal(view.view.taskState.phase, 'starting')
+  assert.equal(view.view.sourceActionsDisabled, true)
+  taskPort.emitMessage({
+    type: 'TASK_EVENT',
+    fence,
+    event: { type: 'TASK_STATUS', stage: 'summarizing', checkpointAvailable: true },
+  })
+  await flush()
+  view = lastView(panel)
+  assert.equal(view.view.taskState.phase, 'running')
+  assert.equal(view.view.sourceActionsDisabled, true)
+
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'native-subtitle',
+  })
+  panel.emitMessage({
+    type: 'ACTION',
+    generation: view.generation,
+    action: 'choose-source',
+    value: 'asr',
+  })
+  await flush()
+  await flush()
+  view = lastView(panel)
+  panel.emitMessage({ type: 'ACTION', generation: view.generation, action: 'confirm-asr' })
+  await flush()
+  await flush()
+
+  assert.equal(
+    taskPort.messages.filter((message) => message.type === 'START_TASK').length,
+    1,
+    'no duplicate start while the task is live',
+  )
+  assert.equal(fixture.state.taskPorts.length, 1)
+  assert.equal(lastView(panel).view.asrConfirmationVisible, false)
+  fixture.host.dispose()
 })

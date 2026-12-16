@@ -71,6 +71,7 @@ test('launchChat opens side panel synchronously and queues selection prompt for 
     id: 'req-1',
     sessionId: 'sess-1',
     prompt: 'Translate: hello world',
+    windowId: 2,
   })
   assert.equal(savedSessions.length, 1)
   assert.deepEqual(broadcasts, [
@@ -186,6 +187,7 @@ test('launchChat stores an existing session directly without creating a prompt',
     id: 'req-existing',
     sessionId: 'existing-42',
     prompt: null,
+    windowId: 1,
   })
 })
 
@@ -213,4 +215,119 @@ test('launchChat falls back to IndependentPanel tab if chrome.sidePanel.open rej
   await readyPromise
 
   assert.deepEqual(openedUrls, ['chrome-extension://test/IndependentPanel.html?from=store'])
+})
+
+test('launchChat with reuseOpenPanel delivers the draft without reopening or falling back', async () => {
+  let openedSync = false
+  const openedUrls = []
+  const broadcasts = []
+  const controller = createSidePanelChatController({
+    sidePanel: {
+      open: () => {
+        openedSync = true
+        return Promise.reject(new Error('no user gesture'))
+      },
+    },
+    initDefaultSessionImpl: async () => ({ sessionId: 'sess-reuse', conversationRecords: [] }),
+    createSessionImpl: async (session) => ({ session, currentSessions: [session] }),
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async (msg) => {
+        broadcasts.push(msg)
+      },
+    },
+    openUrlImpl: async (url) => {
+      openedUrls.push(url)
+    },
+    generateId: () => 'req-reuse',
+    logger: { warn() {}, error() {} },
+  })
+
+  const draft = 'Summary context\n\nQuestion: '
+  const { openPromise, readyPromise } = controller.launchChat({
+    tab: { id: 21, windowId: 4 },
+    draft,
+    sessionName: 'Bilibili Q&A: Example',
+    reuseOpenPanel: true,
+  })
+
+  assert.equal(openedSync, false)
+  await openPromise
+  const request = await readyPromise
+
+  assert.deepEqual(request, {
+    id: 'req-reuse',
+    sessionId: 'sess-reuse',
+    prompt: null,
+    draft,
+    windowId: 4,
+  })
+  assert.deepEqual(broadcasts, [{ type: SIDE_PANEL_CHAT_REQUEST_TYPE, data: request }])
+  assert.deepEqual(openedUrls, [])
+  assert.deepEqual(controller.consumePendingRequest('req-reuse'), request)
+})
+
+test('launchChat without reuseOpenPanel still opens the panel and carries windowId', async () => {
+  const controller = createSidePanelChatController({
+    sidePanel: { open: () => Promise.resolve() },
+    initDefaultSessionImpl: async () => ({ sessionId: 'sess-win', conversationRecords: [] }),
+    createSessionImpl: async (session) => ({ session, currentSessions: [session] }),
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async () => {},
+    },
+    generateId: () => 'req-win',
+    logger: { warn() {}, error() {} },
+  })
+
+  const request = await controller.launchChat({
+    tab: { id: 5, windowId: 9 },
+    prompt: 'Hello',
+  }).readyPromise
+
+  assert.equal(request.windowId, 9)
+})
+
+test('consumePendingRequest only matches a window when both sides know it', async () => {
+  const controller = createSidePanelChatController({
+    sidePanel: { open: () => Promise.resolve() },
+    initDefaultSessionImpl: async () => ({ sessionId: 'sess-scope', conversationRecords: [] }),
+    createSessionImpl: async (session) => ({ session, currentSessions: [session] }),
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async () => {},
+    },
+    generateId: () => 'req-scope',
+    logger: { warn() {}, error() {} },
+  })
+
+  await controller.launchChat({ tab: { id: 5, windowId: 9 }, prompt: 'Hello' }).readyPromise
+
+  // A panel in another window must not take it, and the request stays queued.
+  assert.equal(controller.consumePendingRequest(undefined, 8), null)
+  assert.equal(controller.getPendingRequest()?.id, 'req-scope')
+  // The matching window can consume it.
+  assert.equal(controller.consumePendingRequest(undefined, 9)?.id, 'req-scope')
+  assert.equal(controller.getPendingRequest(), null)
+})
+
+test('consumePendingRequest stays window-agnostic for requests without a window', async () => {
+  const controller = createSidePanelChatController({
+    sidePanel: { open: () => Promise.resolve() },
+    initDefaultSessionImpl: async () => ({ sessionId: 'sess-nowin', conversationRecords: [] }),
+    createSessionImpl: async (session) => ({ session, currentSessions: [session] }),
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async () => {},
+    },
+    generateId: () => 'req-nowin',
+    logger: { warn() {}, error() {} },
+  })
+
+  // No tab (e.g. a command without a tab) yields a request without a windowId.
+  const request = await controller.launchChat({ prompt: 'Hello' }).readyPromise
+  assert.equal(request.windowId, undefined)
+
+  // Any window may consume it, preserving the standalone/fallback behaviour.
+  assert.equal(controller.consumePendingRequest(undefined, 42)?.id, 'req-nowin')
 })

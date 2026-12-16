@@ -560,6 +560,9 @@ async function finishOutput(outputDirSuffix, sourceBuildDir = outdir) {
     { src: `${sourceBuildDir}/IndependentPanel.js`, dst: 'IndependentPanel.js' },
     { src: `${sourceBuildDir}/IndependentPanel.css`, dst: 'IndependentPanel.css' },
     { src: 'src/pages/IndependentPanel/index.html', dst: 'IndependentPanel.html' },
+    // The Chrome side panel is the same app served from its own extension URL, so the
+    // background can authenticate the panel's runtime messages by exact URL.
+    { src: 'src/pages/IndependentPanel/index.html', dst: 'SidePanel.html' },
 
     { src: `${sourceBuildDir}/VideoSummaryOffscreen.js`, dst: 'VideoSummaryOffscreen.js' },
     { src: 'src/pages/VideoSummaryOffscreen/index.html', dst: 'VideoSummaryOffscreen.html' },

@@ -539,21 +539,45 @@ export async function readYouTubeTranscriptPanel(
   }
 }
 
-function assertAuthorizedYouTubeSender(sender, expectedVideoId) {
-  let senderUrl
+const YOUTUBE_ORIGIN = 'https://www.youtube.com'
+
+function parseYouTubeSenderUrl(value) {
   try {
-    senderUrl = new URL(String(sender?.url || sender?.documentUrl || ''))
+    return new URL(String(value || ''))
   } catch {
     throw new Error('YOUTUBE_PAGE_DATA_UNAUTHORIZED')
   }
+}
 
+/**
+ * Authorizes a YouTube page-data request.
+ *
+ * Chrome can keep `sender.url` at the document's initial URL after a same-document
+ * (SPA) navigation, so it cannot be trusted for the *current* video. When the
+ * browser provides `sender.tab.url`, that is the authoritative current location and
+ * the expected video id is checked against it. `sender.url` is still validated as a
+ * same-origin top-frame YouTube document so a cross-site or subframe sender is
+ * rejected regardless. When `tab.url` is absent, `sender.url` is used as before.
+ */
+function assertAuthorizedYouTubeSender(sender, expectedVideoId) {
   if (
     sender?.frameId !== 0 ||
     !Number.isInteger(sender?.tab?.id) ||
-    senderUrl.origin !== 'https://www.youtube.com' ||
-    senderUrl.pathname !== '/watch' ||
-    senderUrl.searchParams.get('v') !== expectedVideoId ||
     !/^[A-Za-z0-9_-]{11}$/.test(expectedVideoId)
+  ) {
+    throw new Error('YOUTUBE_PAGE_DATA_UNAUTHORIZED')
+  }
+
+  const documentUrl = parseYouTubeSenderUrl(sender?.url || sender?.documentUrl)
+  if (documentUrl.origin !== YOUTUBE_ORIGIN) {
+    throw new Error('YOUTUBE_PAGE_DATA_UNAUTHORIZED')
+  }
+
+  const currentUrl = sender?.tab?.url ? parseYouTubeSenderUrl(sender.tab.url) : documentUrl
+  if (
+    currentUrl.origin !== YOUTUBE_ORIGIN ||
+    currentUrl.pathname !== '/watch' ||
+    currentUrl.searchParams.get('v') !== expectedVideoId
   ) {
     throw new Error('YOUTUBE_PAGE_DATA_UNAUTHORIZED')
   }

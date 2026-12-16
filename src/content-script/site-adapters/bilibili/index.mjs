@@ -5,6 +5,15 @@ import { createBilibiliVideoPageBridge } from './video-page-bridge.mjs'
 
 const SUMMARY_TARGET = '#danmukuBox'
 
+// A failed identity lookup on a video route is "not known yet", not "not a
+// video". The controller retries it with backoff; it must never be collapsed
+// into null, which would unmount the launcher and stop checking.
+const createPendingIdentityError = (cause) =>
+  Object.assign(new Error('VIDEO_SUMMARY_PAGE_IDENTITY_PENDING'), {
+    code: 'VIDEO_SUMMARY_PAGE_IDENTITY_PENDING',
+    cause,
+  })
+
 export default {
   async init() {
     const bridge = createBilibiliVideoPageBridge({
@@ -16,8 +25,8 @@ export default {
         if (!location.pathname.startsWith('/video/')) return null
         try {
           return await bridge.resolveCurrentPageIdentity()
-        } catch {
-          return null
+        } catch (error) {
+          throw createPendingIdentityError(error)
         }
       },
       mount: ({ pageIdentity, pageGeneration, targetElement, isCurrentPage }) =>

@@ -30,7 +30,10 @@ const sources = {
       const state = globalThis.__BILIBILI_ADAPTER_TEST__
       const bridge = {
         options,
-        resolveCurrentPageIdentity: async () => state.identity,
+        resolveCurrentPageIdentity: async () => {
+          if (state.lookupError) throw state.lookupError
+          return state.identity
+        },
         subscribeToVideoChanges: () => () => {},
       }
       state.bridges.push(bridge)
@@ -86,6 +89,7 @@ beforeEach(() => {
     starts: 0,
     options: null,
     bridges: [],
+    lookupError: null,
   }
 })
 
@@ -132,4 +136,28 @@ test('Bilibili mounts the video summary host even when the old switch is off', a
   assert.equal(handle.isConnected(), true)
   handle.dispose()
   assert.equal(handle.isConnected(), false)
+})
+
+test('Bilibili reports a transient identity lookup failure as pending, not as a non-video page', async () => {
+  // Root cause of the disappearing launcher: a failed HTML fetch (e.g. 503) was
+  // swallowed into null, which the controller treats as "left the video page".
+  await adapter.init(
+    'www.bilibili.com',
+    {},
+    () => {},
+    async () => {},
+  )
+  const state = globalThis.__BILIBILI_ADAPTER_TEST__
+  state.lookupError = new Error('BILIBILI_PAGE_LOAD_FAILED')
+
+  await assert.rejects(() => state.options.getPageIdentity(), {
+    name: 'Error',
+    message: 'VIDEO_SUMMARY_PAGE_IDENTITY_PENDING',
+    code: 'VIDEO_SUMMARY_PAGE_IDENTITY_PENDING',
+  })
+
+  // A non-video route is still a definite null, with no lookup at all.
+  state.lookupError = new Error('BILIBILI_PAGE_LOAD_FAILED')
+  location.pathname = '/bangumi/play/ep1'
+  assert.equal(await state.options.getPageIdentity(), null)
 })

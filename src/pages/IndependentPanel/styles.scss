@@ -203,4 +203,82 @@
       padding: 0.375rem;
     }
   }
+
+  /* Side panel workspace: Chat / Video summary tabs fill the area below the topbar. */
+  .cgb-side-panel-tabs {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    row-gap: 0;
+  }
+
+  .cgb-side-panel-tabs > .cgb-tablist {
+    padding-inline: 0.75rem;
+    padding-block: 0.375rem 0.5rem;
+    background-color: var(--cgb-bg-surface);
+    border-block-end: 1px solid var(--cgb-border-subtle);
+  }
+
+  .cgb-side-panel-tabs > .cgb-tabpanel {
+    display: flex;
+    flex-direction: column;
+    min-block-size: 0;
+    overflow: hidden;
+  }
+
+  .cgb-side-panel-tabs > .cgb-tabpanel[hidden='until-found'] {
+    display: block;
+  }
+
+  .cgb-side-panel-tabs > .cgb-tabpanel > .cgb-tabpanel__body {
+    flex: 1 1 auto;
+    min-block-size: 0;
+    gap: 0;
+  }
+
+  /* The chat workspace keeps its own flex layout inside the tab panel. */
+  .cgb-side-panel-tabs .cgb-panel-workspace {
+    block-size: 100%;
+  }
+
+  /* Video summary page: an independent, full-width scrolling page. */
+  .cgb-side-panel-summary {
+    block-size: 100%;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-color: var(--cgb-scrollbar-thumb) var(--cgb-scrollbar-track);
+    scrollbar-gutter: stable;
+    padding: 0.875rem 0.875rem 1.5rem;
+    background-color: var(--cgb-bg-canvas);
+  }
+
+  /* The transcript list scrolls with the page in the side panel (no nested scroll). */
+  .cgb-side-panel-summary .video-summary-view__transcript-scroll {
+    max-block-size: none;
+    overflow: visible;
+  }
+
+  .cgb-side-panel-state {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.5rem;
+    padding: 1.25rem 0.875rem;
+    color: var(--cgb-text-secondary);
+    font-size: 0.875rem;
+    line-height: 1.5;
+    text-wrap: pretty;
+
+    p {
+      margin: 0;
+    }
+  }
+
+  /* Narrow side panel: while Video summary is active, chat-only header actions
+     (new chat, export, history toggle) are hidden so the shared header never wraps. */
+  @container cgb-panel (inline-size < 24rem) {
+    .IndependentPanel[data-active-tab='summary'] .cgb-panel-topbar__chat-only,
+    .IndependentPanel[data-active-tab='summary'] .cgb-panel-topbar__start > .cgb-icon-btn {
+      display: none;
+    }
+  }
 }
