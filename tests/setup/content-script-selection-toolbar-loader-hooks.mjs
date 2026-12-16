@@ -5,11 +5,11 @@ const contentScriptStubs = new Map([
   ['./styles.scss', 'test:styles'],
   ['../components/DecisionCard', 'test:decision-card'],
   ['./site-adapters', 'test:site-adapters'],
-  ['./selection-tools', 'test:selection-tools'],
-  ['./menu-tools', 'test:menu-tools'],
   ['../config/index.mjs', 'test:config'],
   ['../utils', 'test:utils'],
+  ['../utils/get-core-content-text.mjs', 'test:core-content'],
   ['../components/FloatingToolbar', 'test:floating-toolbar'],
+  ['../background/side-panel-chat.mjs', 'test:side-panel-chat'],
   ['webextension-polyfill', 'test:browser'],
   ['../config/language.mjs', 'test:language'],
   ['../_locales/i18n-react', 'test:i18n-react'],
@@ -23,11 +23,10 @@ const contentScriptStubs = new Map([
 
 const floatingToolbarStubs = new Map([
   ['react', 'test:floating-react'],
-  ['../ConversationCard', 'test:floating-conversation-card'],
+  ['webextension-polyfill', 'test:floating-browser'],
+  ['../../background/side-panel-chat.mjs', 'test:side-panel-chat'],
   ['../../content-script/selection-tools', 'test:floating-selection-tools'],
   ['../../utils', 'test:floating-utils'],
-  ['react-draggable', 'test:floating-draggable'],
-  ['../../hooks/use-clamp-window-size', 'test:floating-window-size'],
   ['react-i18next', 'test:floating-i18n'],
   ['../../hooks/use-config.mjs', 'test:floating-config'],
 ])
@@ -36,8 +35,11 @@ const sources = {
   'test:styles': '',
   'test:decision-card': 'export default function DecisionCard() { return null }',
   'test:site-adapters': 'export const config = {}',
-  'test:selection-tools': 'export const config = {}',
-  'test:menu-tools': 'export const config = {}',
+  'test:core-content': `export const getCoreContentText = () => 'core page content'`,
+  'test:side-panel-chat': `
+    export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'
+    export const EXTRACT_PAGE_CONTENT_TYPE = 'EXTRACT_PAGE_CONTENT'
+  `,
   'test:config': `
     export const chatgptWebModelKeys = []
     export const getPreferredLanguageKey = async () => 'en'
@@ -53,8 +55,6 @@ const sources = {
       globalThis.__SELECTION_TOOLBAR_TEST__.createdContainers.push(element)
       return element
     }
-    export const cropText = async (text) => text
-    export const endsWithQuestionMark = () => false
     export const getApiModesStringArrayFromConfig = () => []
     export const getClientPosition = () => ({ x: 0, y: 0 })
     export const getPossibleElementByQuerySelector = () => null
@@ -70,6 +70,20 @@ const sources = {
     export default {
       runtime: { onMessage: event, sendMessage: async () => {} },
       storage: { onChanged: event },
+    }
+  `,
+  'test:floating-browser': `
+    export default {
+      runtime: {
+        sendMessage(message) {
+          const state = globalThis.__FLOATING_TOOLBAR_TEST__
+          if (state) {
+            state.sentMessages = state.sentMessages || []
+            state.sentMessages.push(message)
+          }
+          return Promise.resolve({ ok: true })
+        },
+      },
     }
   `,
   'test:language': `export const getPreferredLanguage = async () => 'English'`,
@@ -105,45 +119,22 @@ const sources = {
       ]
     }
   `,
-  'test:floating-conversation-card': `
-    import { useLayoutEffect } from 'preact/hooks'
-    export default function ConversationCard(props) {
-      const state = globalThis.__FLOATING_TOOLBAR_TEST__
-      state.onClose = props.onClose
-      state.conversationRenderCount = (state.conversationRenderCount ?? 0) + 1
-      state.lastQuestion = props.question
-      useLayoutEffect(() => () => {
-        state.cleanupCount += 1
-        state.cleanupSawConnectedContainer = state.container.isConnected
-      }, [])
-      return null
-    }
-  `,
   'test:floating-selection-tools': `
     export const config = {
       testTool: {
         icon: globalThis.__FLOATING_TOOLBAR_TEST__?.toolIcon,
         label: 'Test Tool',
-        genPrompt: (selection) => globalThis.__FLOATING_TOOLBAR_TEST__.genPrompt(selection),
       },
     }
   `,
   'test:floating-utils': `
     export const getClientPosition = () => ({ x: 0, y: 0 })
     export const isMobile = () => false
-    export const setElementPositionInViewport = (_container, x, y) => ({ x, y })
   `,
-  'test:floating-draggable': `
-    export default function Draggable(props) {
-      return props.children
-    }
-  `,
-  'test:floating-window-size': 'export const useClampWindowSize = () => [1000, 1000]',
   'test:floating-i18n': 'export const useTranslation = () => ({ t: (value) => value })',
   'test:floating-config': `
     import { useLayoutEffect } from 'preact/hooks'
     const defaultConfig = {
-      alwaysPinWindow: false,
       themeMode: 'light',
       activeSelectionTools: [],
       customSelectionTools: [],

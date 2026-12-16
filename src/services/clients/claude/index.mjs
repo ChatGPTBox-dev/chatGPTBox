@@ -583,11 +583,7 @@ export class Conversation {
       attachments,
       timezone,
     }
-    let resolve, reject
-    let returnPromise = new Promise((r, j) => {
-      resolve = r
-      reject = j
-    })
+    const { promise: returnPromise, resolve, reject } = Promise.withResolvers()
     let fullResponse = ''
     await fetchSSE(
       `https://claude.ai/api/organizations/${this.claude.organizationId}/chat_conversations/${

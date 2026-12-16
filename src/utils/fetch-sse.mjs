@@ -37,12 +37,13 @@ function classifyTransportError(err, code, requestOrigin) {
     !requestOrigin || (hasCode && setErrorProperty(err, 'requestOrigin', requestOrigin))
   if (hasCode && hasRequestOrigin) return err
 
-  const classifiedError = new Error(typeof err.message === 'string' ? err.message : '')
+  const classifiedError = new Error(typeof err.message === 'string' ? err.message : '', {
+    cause: err,
+  })
   if (typeof err.name === 'string') classifiedError.name = err.name
   if (typeof err.stack === 'string') classifiedError.stack = err.stack
   classifiedError.code = code
   if (requestOrigin) classifiedError.requestOrigin = requestOrigin
-  classifiedError.cause = err
   return classifiedError
 }
 

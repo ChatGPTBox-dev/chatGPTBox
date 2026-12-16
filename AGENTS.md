@@ -58,7 +58,7 @@ This branch contains a second, explicitly gated pipeline in addition to the lega
    and builds a deterministic result with transcript coverage and failed ranges.
 
 The enhanced pipeline is enabled only when the build flag, user setting, MV3/offscreen capability,
-and Chromium 116+ runtime checks pass. `VideoSummaryOffscreen.*` is copied only into the full
+and Chromium 125+ runtime checks pass. `VideoSummaryOffscreen.*` is copied only into the full
 Chromium output. Minimal builds, unsupported pages, and disabled settings retain
 the existing subtitle-summary path. The design record is
 `docs/superpowers/specs/2026-09-27-video-transcription-summary-design.md`; prefer running code when
@@ -103,9 +103,20 @@ Production outputs are:
 - one zip beside each directory
 
 For a Chromium artifact sanity check, expect `manifest.json`, `background.js`,
-`content-script.{js,css}`, `popup.{html,js,css}`, `IndependentPanel.{html,js}`, `shared.js`,
+`content-script.{js,css}`, `popup.{html,js,css}`, `IndependentPanel.{html,js,css}`, `shared.js`,
 `logo.png`, and `rules.json`. The full Chromium package also contains
 `VideoSummaryOffscreen.{html,js}`.
+
+### Browser support policy
+
+**Browser Support:** Chrome and Edge 125+ (`minimum_chrome_version: "125"`). Use Chromium 125+
+native platform features directly (`color-scheme`, `light-dark()`, `oklch()`, `color-mix(in oklab, ...)`,
+`@layer`, `@scope`, Container Queries, `<dialog>`, `[popover]`, `@starting-style`,
+`transition-behavior: allow-discrete`, `overlay`, `scrollbar-color`, `scrollbar-gutter`,
+`accent-color`, `field-sizing: content`, `hidden="until-found"`, `AbortSignal.timeout()`,
+`Promise.withResolvers()`, `Error` `{ cause }`). Treat Chromium 126+ features (`interpolate-size`,
+`::details-content`, `corner-shape`, `<dialog closedby>`, `focusgroup`) as progressive enhancement
+with lightweight feature-detected fallbacks and no external polyfill dependencies.
 
 GitHub Actions run `pretty:check` and lint separately, and run `test:coverage` plus the production
 build for runtime changes. Tagged releases build Chromium artifacts before Chrome Web Store and Edge

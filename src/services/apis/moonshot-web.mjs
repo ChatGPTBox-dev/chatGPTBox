@@ -389,11 +389,7 @@ export class Conversation {
       use_deep_research: false,
       use_semantic_memory: false,
     }
-    let resolve, reject
-    let returnPromise = new Promise((r, j) => {
-      resolve = r
-      reject = j
-    })
+    const { promise: returnPromise, resolve, reject } = Promise.withResolvers()
     let fullResponse = ''
     await fetchSSE(`https://www.kimi.com/api/chat/${this.conversationId}/completion/stream`, {
       method: 'POST',

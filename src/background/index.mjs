@@ -46,6 +46,12 @@ import {
 } from '../services/wrappers.mjs'
 import { refreshMenu } from './menus.mjs'
 import { registerCommands } from './commands.mjs'
+import { registerActionClick } from './action-click.mjs'
+import {
+  CONSUME_SIDE_PANEL_REQUEST_TYPE,
+  OPEN_SIDE_PANEL_CHAT_TYPE,
+  createSidePanelChatController,
+} from './side-panel-chat.mjs'
 import { generateAnswersWithBardWebApi } from '../services/apis/bard-web.mjs'
 import { generateAnswersWithClaudeWebApi } from '../services/apis/claude-web.mjs'
 import { generateAnswersWithMoonshotWebApi } from '../services/apis/moonshot-web.mjs'
@@ -236,6 +242,9 @@ const videoSummaryRouter = createVideoSummaryRouter({
   coordinator: videoSummaryCoordinator,
   logger: videoSummaryLogger,
   startupReady: videoSummaryStartupReady,
+})
+const sidePanelChat = createSidePanelChatController({
+  logger: videoSummaryLogger,
 })
 
 function getSenderUrl(sender) {
@@ -791,7 +800,7 @@ async function executeApi(
   }
 }
 
-Browser.runtime.onMessage.addListener(async (message, sender) => {
+async function handleRuntimeMessage(message, sender) {
   console.debug('[background] Received message type:', message?.type, 'from sender:', sender?.id)
   try {
     switch (message.type) {
@@ -1061,6 +1070,37 @@ Browser.runtime.onMessage.addListener(async (message, sender) => {
       return [null, { message: error.message }]
     }
   }
+}
+
+Browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === OPEN_SIDE_PANEL_CHAT_TYPE) {
+    if (!isTrustedExtensionSender(sender)) {
+      console.warn('[background] Rejecting OPEN_SIDE_PANEL_CHAT from untrusted sender:', sender)
+      return Promise.resolve({ ok: false })
+    }
+    const data = message.data && typeof message.data === 'object' ? message.data : {}
+    // Call synchronously to preserve Chrome's user gesture for chrome.sidePanel.open().
+    const { openPromise } = sidePanelChat.launchChat({
+      tab: sender?.tab,
+      itemId: typeof data.itemId === 'string' ? data.itemId : null,
+      selectionText: typeof data.selectionText === 'string' ? data.selectionText : '',
+      prompt: typeof data.prompt === 'string' ? data.prompt : null,
+      session: data.session && typeof data.session === 'object' ? data.session : null,
+      sessionName: typeof data.sessionName === 'string' ? data.sessionName : null,
+    })
+    return openPromise.then(() => ({ ok: true })).catch(() => ({ ok: false }))
+  }
+  if (message?.type === CONSUME_SIDE_PANEL_REQUEST_TYPE) {
+    if (!isTrustedExtensionSender(sender)) {
+      console.warn(
+        '[background] Rejecting CONSUME_SIDE_PANEL_REQUEST from untrusted sender:',
+        sender,
+      )
+      return Promise.resolve(null)
+    }
+    return Promise.resolve(sidePanelChat.consumePendingRequest(message.data?.id))
+  }
+  return handleRuntimeMessage(message, sender)
 })
 
 try {
@@ -1239,14 +1279,21 @@ try {
 }
 
 try {
-  registerCommands()
+  registerCommands({ launchSidePanelChat: sidePanelChat.launchChat })
   console.log('[background] Commands registered successfully.')
 } catch (error) {
   console.error('[background] Error registering commands:', error)
 }
 
 try {
-  refreshMenu()
+  registerActionClick({ launchSidePanelChat: sidePanelChat.launchChat })
+  console.log('[background] Action click handler registered successfully.')
+} catch (error) {
+  console.error('[background] Error registering action click handler:', error)
+}
+
+try {
+  refreshMenu({ launchSidePanelChat: sidePanelChat.launchChat })
   console.log('[background] Menu refreshed successfully.')
 } catch (error) {
   console.error('[background] Error refreshing menu:', error)

@@ -35,6 +35,7 @@ function compile(config) {
 function createPageContext() {
   const context = {
     AbortController,
+    AbortSignal,
     TextEncoder,
     URL,
     clearTimeout,

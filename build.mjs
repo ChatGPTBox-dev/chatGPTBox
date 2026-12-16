@@ -126,7 +126,6 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
     'countries-list',
     'i18next',
     'react-i18next',
-    'react-tabs',
     './src/utils',
     './src/_locales/i18n-react',
   ]
@@ -197,7 +196,7 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
       minimizer: [
         // Use esbuild for JS minification (faster than Terser)
         new EsbuildPlugin({
-          target: 'es2017',
+          target: 'chrome125',
           legalComments: 'none',
         }),
         // Use esbuild-based CSS minify via css-minimizer plugin
@@ -382,20 +381,6 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
           : {},
         minimal
           ? {
-              test: /styles\.scss$/,
-              loader: 'string-replace-loader',
-              options: {
-                multiple: [
-                  {
-                    search: "@import '../fonts/styles.css';",
-                    replace: '',
-                  },
-                ],
-              },
-            }
-          : {},
-        minimal
-          ? {
               test: /index\.mjs$/,
               loader: 'string-replace-loader',
               options: {
@@ -573,6 +558,7 @@ async function finishOutput(outputDirSuffix, sourceBuildDir = outdir) {
     { src: 'src/popup/index.html', dst: 'popup.html' },
 
     { src: `${sourceBuildDir}/IndependentPanel.js`, dst: 'IndependentPanel.js' },
+    { src: `${sourceBuildDir}/IndependentPanel.css`, dst: 'IndependentPanel.css' },
     { src: 'src/pages/IndependentPanel/index.html', dst: 'IndependentPanel.html' },
     // Dev-only: copy external source maps for CSP-safe debugging
     ...(isProduction

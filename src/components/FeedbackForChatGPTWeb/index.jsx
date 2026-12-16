@@ -41,21 +41,29 @@ const FeedbackForChatGPTWeb = (props) => {
   }, [props, action])
 
   return (
-    <div title={t('Feedback')} className="gpt-feedback">
-      <span
+    <div role="group" aria-label={t('Feedback')} className="gpt-feedback">
+      <button
+        type="button"
+        aria-label={`${t('Feedback')}: +1`}
+        aria-pressed={action === 'thumbsUp' ? 'true' : 'false'}
         onClick={clickThumbsUp}
-        className={action === 'thumbsUp' ? 'gpt-feedback-selected gpt-util-icon' : 'gpt-util-icon'}
+        className={`cgb-icon-btn gpt-util-icon ${
+          action === 'thumbsUp' ? 'gpt-feedback-selected' : ''
+        }`.trim()}
       >
-        <ThumbsupIcon size={14} />
-      </span>
-      <span
+        <ThumbsupIcon size={14} aria-hidden="true" />
+      </button>
+      <button
+        type="button"
+        aria-label={`${t('Feedback')}: -1`}
+        aria-pressed={action === 'thumbsDown' ? 'true' : 'false'}
         onClick={clickThumbsDown}
-        className={
-          action === 'thumbsDown' ? 'gpt-feedback-selected gpt-util-icon' : 'gpt-util-icon'
-        }
+        className={`cgb-icon-btn gpt-util-icon ${
+          action === 'thumbsDown' ? 'gpt-feedback-selected' : ''
+        }`.trim()}
       >
-        <ThumbsdownIcon size={14} />
-      </span>
+        <ThumbsdownIcon size={14} aria-hidden="true" />
+      </button>
     </div>
   )
 }

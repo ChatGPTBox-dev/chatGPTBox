@@ -241,12 +241,11 @@ function createTerminalTracker({ signal, modelName }) {
   let latestText = ''
   let finishReason = null
   let settled = false
-  let resolveResult
-  let rejectResult
-  const terminalPromise = new Promise((resolve, reject) => {
-    resolveResult = resolve
-    rejectResult = reject
-  })
+  const {
+    promise: terminalPromise,
+    resolve: resolveResult,
+    reject: rejectResult,
+  } = Promise.withResolvers()
 
   const settleResolve = () => {
     if (settled) return

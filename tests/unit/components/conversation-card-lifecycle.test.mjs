@@ -237,12 +237,10 @@ test('remote runtime Port disconnect reconnects and unmount cleans the replaceme
   assert.equal(state.ports.length, 2)
 })
 
-test('close button disposes foreground transport before onClose', async () => {
+test('unmount disposes foreground transport cleanly', async () => {
   const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
   const container = document.createElement('div')
   document.body.append(container)
-  let closeCount = 0
-  let disconnectedBeforeClose = false
   let foregroundDisconnectCount = 0
   state.foreground = true
   state.generateAnswers = (fakePort) => {
@@ -255,13 +253,7 @@ test('close button disposes foreground transport before onClose', async () => {
     })
   }
 
-  mountCard(container, {
-    closeable: true,
-    onClose: () => {
-      closeCount += 1
-      disconnectedBeforeClose = state.ports[0].disconnected && foregroundDisconnectCount === 1
-    },
-  })
+  mountCard(container)
   await waitFor(
     () => typeof state.inputBoxProps?.onSubmit === 'function',
     'InputBox did not render',
@@ -270,119 +262,42 @@ test('close button disposes foreground transport before onClose', async () => {
   const submit = state.inputBoxProps.onSubmit('question')
   await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
 
-  const closeButton = Array.from(container.querySelectorAll('.gpt-util-icon')).find(
-    (element) => element.title === 'Close the Window',
-  )
-  assert.ok(closeButton)
-
-  act(() => {
-    closeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
+  act(() => render(null, container))
   await waitFor(() => foregroundDisconnectCount === 1, 'foreground Port was not disconnected')
   await submit
 
   const port = state.ports[0]
-  assert.equal(disconnectedBeforeClose, true)
-  assert.equal(closeCount, 1)
-  assert.equal(foregroundDisconnectCount, 1)
-  assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
-
-  act(() => render(null, container))
-
-  assert.equal(closeCount, 1)
   assert.equal(foregroundDisconnectCount, 1)
   assert.equal(port.disconnectCount, 1)
   assert.equal(state.ports.length, 1)
 })
 
-test('CLOSE_CHATS disposes foreground transport before onClose', async () => {
+test('Open Side Panel button sends OPEN_SIDE_PANEL_CHAT with current session', async () => {
   const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
+  state.sentMessages = []
   const container = document.createElement('div')
   document.body.append(container)
-  let closeCount = 0
-  let disconnectedBeforeClose = false
-  let foregroundDisconnectCount = 0
-  state.foreground = true
-  state.generateAnswers = (fakePort) => {
-    state.generateAnswersCount += 1
-    return new Promise((resolve) => {
-      fakePort.onDisconnect.addListener(() => {
-        foregroundDisconnectCount += 1
-        resolve()
-      })
-    })
-  }
 
-  mountCard(container, {
-    closeable: true,
-    onClose: () => {
-      closeCount += 1
-      disconnectedBeforeClose = state.ports[0].disconnected && foregroundDisconnectCount === 1
-    },
-  })
+  mountCard(container)
   await waitFor(
     () => typeof state.inputBoxProps?.onSubmit === 'function',
     'InputBox did not render',
   )
 
-  const submit = state.inputBoxProps.onSubmit('question')
-  await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
-
-  act(() => state.runtimeOnMessage.trigger({ type: 'CLOSE_CHATS' }))
-  await waitFor(() => foregroundDisconnectCount === 1, 'foreground Port was not disconnected')
-  await submit
-
-  const port = state.ports[0]
-  assert.equal(disconnectedBeforeClose, true)
-  assert.equal(closeCount, 1)
-  assert.equal(foregroundDisconnectCount, 1)
-  assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
-
-  act(() => render(null, container))
-
-  assert.equal(closeCount, 1)
-  assert.equal(foregroundDisconnectCount, 1)
-  assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
-})
-
-test('Escape config continuation does not close after unmount', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  const pendingConfig = deferred()
-  const container = document.createElement('div')
-  document.body.append(container)
-  let closeCount = 0
-
-  state.getUserConfig = () => {
-    state.configReadCount += 1
-    return pendingConfig.promise
-  }
-
-  mountCard(container, {
-    closeable: true,
-    onClose: () => {
-      closeCount += 1
-    },
-  })
+  const sidePanelButton = Array.from(container.querySelectorAll('.gpt-util-icon')).find(
+    (element) => element.title === 'Open Side Panel',
+  )
+  assert.ok(sidePanelButton)
 
   act(() => {
-    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }))
+    sidePanelButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
-  await waitFor(() => state.configReadCount === 1, 'Escape configuration read did not start')
+
+  assert.equal(state.sentMessages.length, 1)
+  assert.equal(state.sentMessages[0].type, 'OPEN_SIDE_PANEL_CHAT')
+  assert.equal(state.sentMessages[0].data.session.modelName, 'test-model')
 
   act(() => render(null, container))
-  const port = state.ports[0]
-  assert.equal(port.disconnectCount, 1)
-
-  pendingConfig.resolve({ allowEscToCloseAll: true })
-  await pendingConfig.promise
-  await nextTask()
-
-  assert.equal(closeCount, 0)
-  assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
 })
 
 test('successful clear replacement Port is disposed on unmount', async () => {

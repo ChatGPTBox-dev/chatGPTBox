@@ -63,7 +63,9 @@ function SourceChoices({
       <button
         type="button"
         data-source-choice="native-subtitle"
-        className={sourceChoice === 'native-subtitle' ? 'is-selected' : ''}
+        className={`cgb-btn cgb-btn--compact ${
+          sourceChoice === 'native-subtitle' ? 'cgb-btn--primary is-selected' : 'cgb-btn--tonal'
+        }`}
         disabled={sourceActionsDisabled || subtitleTracks.length === 0 || !selectedSubtitleTrackId}
         onClick={() => onChooseSource('native-subtitle')}
       >
@@ -72,7 +74,9 @@ function SourceChoices({
       <button
         type="button"
         data-source-choice="asr"
-        className={sourceChoice === 'asr' ? 'is-selected' : ''}
+        className={`cgb-btn cgb-btn--compact ${
+          sourceChoice === 'asr' ? 'cgb-btn--primary is-selected' : ''
+        }`}
         disabled={sourceActionsDisabled}
         onClick={() => onChooseSource('asr')}
       >
@@ -101,10 +105,21 @@ function AsrConfirmation({ disabled, onConfirmAsr, onCancelAsrConfirmation }) {
         )}
       </p>
       <div className="video-summary-view__actions">
-        <button type="button" data-action="confirm-asr" disabled={disabled} onClick={onConfirmAsr}>
+        <button
+          type="button"
+          className="cgb-btn cgb-btn--primary cgb-btn--compact"
+          data-action="confirm-asr"
+          disabled={disabled}
+          onClick={onConfirmAsr}
+        >
           {t('Confirm ASR')}
         </button>
-        <button type="button" data-action="cancel-asr" onClick={onCancelAsrConfirmation}>
+        <button
+          type="button"
+          className="cgb-btn cgb-btn--compact"
+          data-action="cancel-asr"
+          onClick={onCancelAsrConfirmation}
+        >
           {t('Cancel')}
         </button>
       </div>
@@ -138,6 +153,7 @@ function Actions({
       {canCancel ? (
         <button
           type="button"
+          className="cgb-btn cgb-btn--danger cgb-btn--compact"
           data-action="cancel-task"
           disabled={cancelPending}
           onClick={() => {
@@ -151,15 +167,27 @@ function Actions({
         </button>
       ) : null}
       {canRetrySummary ? (
-        <button type="button" data-action="retry-summary" onClick={onRetrySummary}>
+        <button
+          type="button"
+          className="cgb-btn cgb-btn--tonal cgb-btn--compact"
+          data-action="retry-summary"
+          onClick={onRetrySummary}
+        >
           {t('Retry summary only')}
         </button>
       ) : null}
-      <button type="button" data-action="archive" disabled={!hasResult} onClick={onArchive}>
+      <button
+        type="button"
+        className="cgb-btn cgb-btn--compact"
+        data-action="archive"
+        disabled={!hasResult}
+        onClick={onArchive}
+      >
         {t('Archive summary')}
       </button>
       <button
         type="button"
+        className="cgb-btn cgb-btn--compact"
         data-action="ask-about-video"
         disabled={!hasResult}
         onClick={onAskAboutVideo}
@@ -168,6 +196,7 @@ function Actions({
       </button>
       <button
         type="button"
+        className="cgb-btn cgb-btn--compact"
         data-action="download-transcript"
         disabled={!hasTranscript}
         onClick={onDownloadTranscript}
@@ -176,6 +205,7 @@ function Actions({
       </button>
       <button
         type="button"
+        className="cgb-btn cgb-btn--compact"
         data-action="download-markdown"
         disabled={!hasResult}
         onClick={onDownloadMarkdown}
@@ -202,7 +232,12 @@ Actions.propTypes = {
 function TimestampButton({ startMs, endMs = null, label, onSeekTo }) {
   const { t } = useTranslation()
   return (
-    <button type="button" data-seek-ms={String(startMs)} onClick={() => onSeekTo(startMs)}>
+    <button
+      type="button"
+      className="video-summary-view__timestamp"
+      data-seek-ms={String(startMs)}
+      onClick={() => onSeekTo(startMs)}
+    >
       {label || timestampLabel(startMs, endMs, t('Unknown'))}
     </button>
   )
@@ -270,20 +305,20 @@ export default function VideoSummaryView({
   const hasTranscript = transcriptSegments.length > 0
 
   return (
-    <section className="video-summary-view" data-platform={platform}>
+    <section className="cgb-root video-summary-view" data-platform={platform} data-theme="auto">
       <header className="video-summary-view__header">
         <h2>{videoTitle || t('Video summary')}</h2>
         <div className="video-summary-view__meta">
-          <span>
+          <span className="cgb-badge">
             {t('Choice')}: {sourceChoice || t('None')}
           </span>
-          <span>
+          <span className="cgb-badge cgb-badge--accent">
             {t('Phase')}: {taskState?.phase || t('Idle')}
           </span>
-          <span>
+          <span className="cgb-badge">
             {t('Status')}: {result?.status || t('Pending')}
           </span>
-          <span>
+          <span className="cgb-badge">
             {t('Stage')}: {taskState?.activeStage || t('Idle')}
           </span>
         </div>
@@ -345,60 +380,65 @@ export default function VideoSummaryView({
       ) : null}
       {result ? (
         <details
+          className="cgb-disclosure"
           data-section="summary"
           open={summaryOpen}
           onToggle={(event) => setSummaryOpen(event.currentTarget.open)}
         >
           <summary>{t('Summary')}</summary>
-          <div className="video-summary-view__summary-scroll">
+          <div className="cgb-disclosure__body video-summary-view__summary-scroll">
             {result.overview || result.rawSummaryText ? (
               <p>{result.overview || result.rawSummaryText}</p>
             ) : null}
             {chapters.length > 0 ? (
-              <details data-section="chapters">
+              <details className="cgb-disclosure" data-section="chapters">
                 <summary>{t('Chapters')}</summary>
-                <ul>
-                  {chapters.map((chapter) => (
-                    <li key={`${chapter.title}-${chapter.startMs}`}>
-                      {Number.isFinite(chapter.startMs) ? (
-                        <TimestampButton
-                          startMs={chapter.startMs}
-                          endMs={chapter.endMs}
-                          onSeekTo={onSeekTo}
-                        />
-                      ) : null}
-                      <strong>{chapter.title}</strong>
-                      <p>{chapter.summary}</p>
-                    </li>
-                  ))}
-                </ul>
+                <div className="cgb-disclosure__body">
+                  <ul>
+                    {chapters.map((chapter) => (
+                      <li key={`${chapter.title}-${chapter.startMs}`}>
+                        {Number.isFinite(chapter.startMs) ? (
+                          <TimestampButton
+                            startMs={chapter.startMs}
+                            endMs={chapter.endMs}
+                            onSeekTo={onSeekTo}
+                          />
+                        ) : null}
+                        <strong>{chapter.title}</strong>
+                        <p>{chapter.summary}</p>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </details>
             ) : null}
             {keyMoments.length > 0 ? (
-              <details data-section="key-content">
+              <details className="cgb-disclosure" data-section="key-content">
                 <summary>{t('Key content')}</summary>
-                <ul>
-                  {keyMoments.map((item) => (
-                    <li key={`${item.point}-${item.startMs}`}>
-                      {Number.isFinite(item.startMs) ? (
-                        <TimestampButton
-                          startMs={item.startMs}
-                          label={timestampLabel(item.startMs, null, t('Unknown'))}
-                          onSeekTo={onSeekTo}
-                        />
-                      ) : null}
-                      <span>{item.point}</span>
-                    </li>
-                  ))}
-                </ul>
+                <div className="cgb-disclosure__body">
+                  <ul>
+                    {keyMoments.map((item) => (
+                      <li key={`${item.point}-${item.startMs}`}>
+                        {Number.isFinite(item.startMs) ? (
+                          <TimestampButton
+                            startMs={item.startMs}
+                            label={timestampLabel(item.startMs, null, t('Unknown'))}
+                            onSeekTo={onSeekTo}
+                          />
+                        ) : null}
+                        <span>{item.point}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               </details>
             ) : null}
           </div>
         </details>
       ) : null}
-      <details data-section="transcript">
+      <details className="cgb-disclosure" data-section="transcript">
         <summary>{t('Transcript')}</summary>
-        <div className="video-summary-view__transcript-scroll">
+        <div className="cgb-disclosure__body video-summary-view__transcript-scroll">
           <ul>
             {transcriptSegments.map((segment) => (
               <li key={segment.id || `${segment.startMs}-${segment.endMs}`}>

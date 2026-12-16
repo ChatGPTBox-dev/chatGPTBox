@@ -1,0 +1,184 @@
+@layer cgb.tokens {
+  :root,
+  .cgb-root {
+    color-scheme: light dark;
+    interpolate-size: allow-keywords;
+
+    /* Typography */
+    --cgb-font-sans: system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'PingFang SC',
+      'Hiragino Sans GB', 'Microsoft YaHei', sans-serif;
+    --cgb-font-mono: ui-monospace, 'SFMono-Regular', 'Cascadia Code', 'JetBrains Mono', Menlo,
+      Consolas, monospace;
+
+    /* Palette primitives (light / dark raw values for composability) */
+    --cgb-canvas-light: oklch(98.4% 0.004 250);
+    --cgb-canvas-dark: oklch(19.5% 0.008 260);
+    --cgb-surface-light: oklch(100% 0 0);
+    --cgb-surface-dark: oklch(24% 0.01 260);
+    --cgb-tonal-light: oklch(95.4% 0.012 252);
+    --cgb-tonal-dark: oklch(28.5% 0.014 260);
+    --cgb-elevated-light: oklch(100% 0 0);
+    --cgb-elevated-dark: oklch(26.5% 0.012 260);
+
+    --cgb-text-primary-light: oklch(22% 0.015 260);
+    --cgb-text-primary-dark: oklch(93% 0.008 250);
+    --cgb-text-secondary-light: oklch(45% 0.018 255);
+    --cgb-text-secondary-dark: oklch(75% 0.012 252);
+
+    --cgb-border-subtle-light: oklch(88% 0.012 252);
+    --cgb-border-subtle-dark: oklch(36% 0.014 260);
+    --cgb-border-strong-light: oklch(64% 0.018 252);
+    --cgb-border-strong-dark: oklch(56% 0.016 255);
+
+    --cgb-accent-light: oklch(51% 0.19 258);
+    --cgb-accent-dark: oklch(76% 0.14 255);
+    --cgb-accent-on-light: oklch(99% 0 0);
+    --cgb-accent-on-dark: oklch(18% 0.03 258);
+    --cgb-accent-soft-light: oklch(93% 0.045 255);
+    --cgb-accent-soft-dark: oklch(31% 0.065 258);
+
+    --cgb-danger-light: oklch(50% 0.19 25);
+    --cgb-danger-dark: oklch(73% 0.15 24);
+    --cgb-danger-soft-light: oklch(95% 0.03 25);
+    --cgb-danger-soft-dark: oklch(30% 0.06 25);
+
+    --cgb-success-light: oklch(46% 0.15 152);
+    --cgb-success-dark: oklch(75% 0.14 152);
+    --cgb-success-soft-light: oklch(94.5% 0.035 152);
+    --cgb-success-soft-dark: oklch(29% 0.055 152);
+
+    --cgb-warning-light: oklch(50% 0.14 68);
+    --cgb-warning-dark: oklch(80% 0.14 75);
+    --cgb-warning-soft-light: oklch(95.5% 0.035 75);
+    --cgb-warning-soft-dark: oklch(30% 0.055 72);
+
+    /* Semantic tokens via light-dark() */
+    --cgb-bg-canvas: light-dark(var(--cgb-canvas-light), var(--cgb-canvas-dark));
+    --cgb-bg-surface: light-dark(var(--cgb-surface-light), var(--cgb-surface-dark));
+    --cgb-bg-tonal: light-dark(var(--cgb-tonal-light), var(--cgb-tonal-dark));
+    --cgb-bg-elevated: light-dark(var(--cgb-elevated-light), var(--cgb-elevated-dark));
+    --cgb-bg-hover: color-mix(in oklab, var(--cgb-text-primary) 7%, transparent);
+    --cgb-bg-active: color-mix(in oklab, var(--cgb-text-primary) 12%, transparent);
+    --cgb-bg-code: light-dark(oklch(96.4% 0.008 252), oklch(17% 0.009 260));
+    --cgb-bg-inline-code: light-dark(oklch(94% 0.012 252), oklch(31% 0.014 260));
+    --cgb-backdrop: light-dark(oklch(18% 0.01 260 / 0.36), oklch(8% 0.01 260 / 0.6));
+
+    --cgb-text-primary: light-dark(var(--cgb-text-primary-light), var(--cgb-text-primary-dark));
+    --cgb-text-secondary: light-dark(
+      var(--cgb-text-secondary-light),
+      var(--cgb-text-secondary-dark)
+    );
+    --cgb-text-muted: color-mix(in oklab, var(--cgb-text-secondary) 86%, transparent);
+
+    --cgb-border-subtle: light-dark(var(--cgb-border-subtle-light), var(--cgb-border-subtle-dark));
+    --cgb-border-strong: light-dark(var(--cgb-border-strong-light), var(--cgb-border-strong-dark));
+
+    --cgb-accent: light-dark(var(--cgb-accent-light), var(--cgb-accent-dark));
+    --cgb-accent-hover: color-mix(in oklab, var(--cgb-accent) 88%, var(--cgb-text-primary));
+    --cgb-accent-on: light-dark(var(--cgb-accent-on-light), var(--cgb-accent-on-dark));
+    --cgb-accent-soft: light-dark(var(--cgb-accent-soft-light), var(--cgb-accent-soft-dark));
+
+    --cgb-danger: light-dark(var(--cgb-danger-light), var(--cgb-danger-dark));
+    --cgb-danger-on: light-dark(oklch(99% 0 0), oklch(16% 0.03 25));
+    --cgb-danger-soft: light-dark(var(--cgb-danger-soft-light), var(--cgb-danger-soft-dark));
+
+    --cgb-success: light-dark(var(--cgb-success-light), var(--cgb-success-dark));
+    --cgb-success-soft: light-dark(var(--cgb-success-soft-light), var(--cgb-success-soft-dark));
+
+    --cgb-warning: light-dark(var(--cgb-warning-light), var(--cgb-warning-dark));
+    --cgb-warning-soft: light-dark(var(--cgb-warning-soft-light), var(--cgb-warning-soft-dark));
+
+    --cgb-focus-ring: var(--cgb-accent);
+
+    /* Scrollbars (>= 3:1 contrast against track and surface) */
+    --cgb-scrollbar-thumb: light-dark(oklch(55% 0.015 255), oklch(62% 0.015 255));
+    --cgb-scrollbar-track: light-dark(oklch(95% 0.006 250), oklch(22% 0.009 260));
+
+    /* Radii */
+    --cgb-radius-xs: 6px;
+    --cgb-radius-sm: 8px;
+    --cgb-radius-md: 12px;
+    --cgb-radius-lg: 16px;
+    --cgb-radius-pill: 999px;
+
+    /* Elevation */
+    --cgb-shadow-sm: light-dark(
+      0 1px 2px oklch(20% 0.02 260 / 0.07),
+      0 1px 2px oklch(5% 0.01 260 / 0.35)
+    );
+    --cgb-shadow-md: light-dark(
+      0 4px 16px oklch(20% 0.02 260 / 0.1),
+      0 6px 20px oklch(5% 0.01 260 / 0.45)
+    );
+    --cgb-shadow-lg: light-dark(
+      0 10px 32px oklch(20% 0.02 260 / 0.16),
+      0 12px 36px oklch(5% 0.01 260 / 0.6)
+    );
+
+    /* Spacing */
+    --cgb-space-1: 0.25rem;
+    --cgb-space-2: 0.5rem;
+    --cgb-space-3: 0.75rem;
+    --cgb-space-4: 1rem;
+    --cgb-space-5: 1.25rem;
+    --cgb-space-6: 1.5rem;
+
+    /* Motion */
+    --cgb-duration-fast: 140ms;
+    --cgb-duration-normal: 220ms;
+    --cgb-ease-standard: cubic-bezier(0.2, 0, 0, 1);
+
+    accent-color: var(--cgb-accent);
+    scrollbar-color: var(--cgb-scrollbar-thumb) var(--cgb-scrollbar-track);
+  }
+
+  :root[data-theme='light'],
+  .cgb-root[data-theme='light'],
+  [data-theme='light'] {
+    color-scheme: light;
+  }
+
+  :root[data-theme='dark'],
+  .cgb-root[data-theme='dark'],
+  [data-theme='dark'] {
+    color-scheme: dark;
+  }
+
+  :root[data-theme='auto'],
+  .cgb-root[data-theme='auto'],
+  [data-theme='auto'] {
+    color-scheme: light dark;
+  }
+
+  @media (prefers-contrast: more) {
+    :root,
+    .cgb-root {
+      --cgb-border-subtle: var(--cgb-border-strong);
+      --cgb-text-secondary: var(--cgb-text-primary);
+    }
+  }
+
+  @media (forced-colors: active) {
+    :root,
+    .cgb-root {
+      --cgb-bg-canvas: Canvas;
+      --cgb-bg-surface: Canvas;
+      --cgb-bg-tonal: Canvas;
+      --cgb-bg-elevated: Canvas;
+      --cgb-bg-hover: Canvas;
+      --cgb-bg-active: Highlight;
+      --cgb-text-primary: CanvasText;
+      --cgb-text-secondary: CanvasText;
+      --cgb-border-subtle: ButtonBorder;
+      --cgb-border-strong: ButtonBorder;
+      --cgb-accent: Highlight;
+      --cgb-accent-on: HighlightText;
+      --cgb-accent-soft: Canvas;
+      --cgb-danger: LinkText;
+      --cgb-focus-ring: Highlight;
+      --cgb-shadow-sm: none;
+      --cgb-shadow-md: none;
+      --cgb-shadow-lg: none;
+    }
+  }
+}

@@ -1,57 +1,38 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { useEffect, useRef, useState } from 'react'
 import PropTypes from 'prop-types'
+import { ConfirmDialog } from '../ui/ConfirmDialog.jsx'
 
 ConfirmButton.propTypes = {
   onConfirm: PropTypes.func.isRequired,
   text: PropTypes.string.isRequired,
+  description: PropTypes.string,
+  className: PropTypes.string,
 }
 
-function ConfirmButton({ onConfirm, text }) {
+function ConfirmButton({ onConfirm, text, description, className = 'cgb-btn cgb-btn--danger' }) {
   const { t } = useTranslation()
-  const [waitConfirm, setWaitConfirm] = useState(false)
-  const confirmRef = useRef(null)
-
-  useEffect(() => {
-    if (waitConfirm) confirmRef.current.focus()
-  }, [waitConfirm])
+  const [open, setOpen] = useState(false)
 
   return (
-    <span>
-      <button
-        ref={confirmRef}
-        type="button"
-        className="normal-button"
-        style={{
-          ...(waitConfirm ? {} : { display: 'none' }),
-        }}
-        onMouseDown={(e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        }}
-        onBlur={() => {
-          setWaitConfirm(false)
-        }}
-        onClick={() => {
-          setWaitConfirm(false)
-          onConfirm()
-        }}
-      >
-        {t('Confirm')}
-      </button>
-      <button
-        type="button"
-        className="normal-button"
-        style={{
-          ...(waitConfirm ? { display: 'none' } : {}),
-        }}
-        onClick={() => {
-          setWaitConfirm(true)
-        }}
-      >
+    <>
+      <button type="button" className={className} onClick={() => setOpen(true)}>
         {text}
       </button>
-    </span>
+      <ConfirmDialog
+        open={open}
+        title={text}
+        description={description}
+        confirmLabel={t('Confirm')}
+        cancelLabel={t('Cancel')}
+        tone="danger"
+        onConfirm={() => {
+          setOpen(false)
+          onConfirm()
+        }}
+        onCancel={() => setOpen(false)}
+      />
+    </>
   )
 }
 

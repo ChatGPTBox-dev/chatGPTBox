@@ -421,23 +421,11 @@ export function ApiModes({ config, updateConfig }) {
   }
 
   const editingComponent = (
-    <div style={{ display: 'flex', flexDirection: 'column', '--spacing': '4px' }}>
-      <div style={{ display: 'flex', gap: '12px' }}>
-        <button
-          onClick={(e) => {
-            e.preventDefault()
-            setEditing(false)
-            clearPendingProviderChanges()
-            closeProviderEditor()
-          }}
-        >
-          {t('Cancel')}
-        </button>
-        <button onClick={onSaveEditing}>{t('Save')}</button>
-      </div>
-      <div style={{ display: 'flex', gap: '4px', alignItems: 'center', whiteSpace: 'nowrap' }}>
-        {t('Type')}
+    <div className="cgb-settings-editor">
+      <div className="cgb-field">
+        <label className="cgb-field__label">{t('Type')}</label>
         <select
+          className="cgb-select"
           value={editingApiMode.groupName}
           onChange={(e) => {
             const groupName = e.target.value
@@ -467,73 +455,94 @@ export function ApiModes({ config, updateConfig }) {
           ))}
         </select>
       </div>
-      <div style={{ display: 'flex', gap: '4px', alignItems: 'center', whiteSpace: 'nowrap' }}>
-        {t('Mode')}
-        <select
-          value={editingApiMode.itemName}
-          onChange={(e) => {
-            const itemName = e.target.value
-            const isCustom = itemName === 'custom'
-            setEditingApiMode({ ...editingApiMode, itemName, isCustom })
-          }}
-        >
-          {ModelGroups[editingApiMode.groupName].value.map((itemName) => (
-            <option key={itemName} value={itemName}>
-              {modelNameToDesc(itemName, t)}
-            </option>
-          ))}
-          {!AlwaysCustomGroups.includes(editingApiMode.groupName) && (
-            <option value="custom">{t('Custom')}</option>
-          )}
-        </select>
-        {(editingApiMode.isCustom || AlwaysCustomGroups.includes(editingApiMode.groupName)) && (
-          <input
-            type="text"
-            value={editingApiMode.customName}
-            placeholder={t('Model Name')}
-            onChange={(e) => setEditingApiMode({ ...editingApiMode, customName: e.target.value })}
-          />
-        )}
-      </div>
-      {shouldEditProvider && (
-        <div style={{ display: 'flex', gap: '4px', alignItems: 'center', whiteSpace: 'nowrap' }}>
-          {t('Provider')}
+      <div className="cgb-field">
+        <label className="cgb-field__label">{t('Mode')}</label>
+        <div className="cgb-settings-split">
           <select
-            ref={providerSelectorRef}
-            value={providerSelector}
+            className="cgb-select"
+            value={editingApiMode.itemName}
             onChange={(e) => {
-              const value = e.target.value
-              setProviderSelector(value)
-              setProviderSelectionValidation(false)
-              setEditingApiMode({ ...editingApiMode, providerId: value })
-              if (isProviderEditorOpen) {
-                closeProviderEditor()
-              }
-              setProviderDraftValidation(defaultProviderDraftValidation)
+              const itemName = e.target.value
+              const isCustom = itemName === 'custom'
+              setEditingApiMode({ ...editingApiMode, itemName, isCustom })
             }}
-            aria-invalid={providerSelectionValidation}
-            style={providerSelectionValidation ? { borderColor: 'red' } : undefined}
           >
-            <option value="">{t('Select a provider')}</option>
-            <option value={LEGACY_CUSTOM_PROVIDER_ID}>{t('Custom Provider')}</option>
-            {getSelectableProviders(effectiveProviders).map((provider) => (
-              <option key={provider.id} value={provider.id}>
-                {provider.name}
+            {ModelGroups[editingApiMode.groupName].value.map((itemName) => (
+              <option key={itemName} value={itemName}>
+                {modelNameToDesc(itemName, t)}
               </option>
             ))}
+            {!AlwaysCustomGroups.includes(editingApiMode.groupName) && (
+              <option value="custom">{t('Custom')}</option>
+            )}
           </select>
-          <button onClick={openCreateProviderEditor}>{t('New')}</button>
-          <button onClick={openEditProviderEditor} disabled={!selectedCustomProvider}>
-            {t('Edit')}
-          </button>
+          {(editingApiMode.isCustom || AlwaysCustomGroups.includes(editingApiMode.groupName)) && (
+            <input
+              className="cgb-input"
+              type="text"
+              value={editingApiMode.customName}
+              placeholder={t('Model Name')}
+              onChange={(e) => setEditingApiMode({ ...editingApiMode, customName: e.target.value })}
+            />
+          )}
+        </div>
+      </div>
+      {shouldEditProvider && (
+        <div className="cgb-field">
+          <label className="cgb-field__label">{t('Provider')}</label>
+          <div className="cgb-settings-row">
+            <select
+              className="cgb-select"
+              style={{ flex: '1 1 12rem' }}
+              ref={providerSelectorRef}
+              value={providerSelector}
+              onChange={(e) => {
+                const value = e.target.value
+                setProviderSelector(value)
+                setProviderSelectionValidation(false)
+                setEditingApiMode({ ...editingApiMode, providerId: value })
+                if (isProviderEditorOpen) {
+                  closeProviderEditor()
+                }
+                setProviderDraftValidation(defaultProviderDraftValidation)
+              }}
+              aria-invalid={providerSelectionValidation}
+            >
+              <option value="">{t('Select a provider')}</option>
+              <option value={LEGACY_CUSTOM_PROVIDER_ID}>{t('Custom Provider')}</option>
+              {getSelectableProviders(effectiveProviders).map((provider) => (
+                <option key={provider.id} value={provider.id}>
+                  {provider.name}
+                </option>
+              ))}
+            </select>
+            <button
+              type="button"
+              className="cgb-btn cgb-btn--compact"
+              onClick={openCreateProviderEditor}
+            >
+              {t('New')}
+            </button>
+            <button
+              type="button"
+              className="cgb-btn cgb-btn--compact"
+              onClick={openEditProviderEditor}
+              disabled={!selectedCustomProvider}
+            >
+              {t('Edit')}
+            </button>
+          </div>
         </div>
       )}
       {shouldEditProvider && providerSelectionValidation && (
-        <div style={{ color: 'red' }}>{t('Please select a provider')}</div>
+        <p className="cgb-field__error" role="alert">
+          {t('Please select a provider')}
+        </p>
       )}
       {shouldEditProvider && isProviderEditorOpen && (
-        <>
+        <div className="cgb-card">
           <input
+            className="cgb-input"
             type="text"
             ref={providerNameInputRef}
             value={providerDraft.name}
@@ -548,10 +557,13 @@ export function ApiModes({ config, updateConfig }) {
               }
             }}
             aria-invalid={providerDraftValidation.name}
-            style={providerDraftValidation.name ? { borderColor: 'red' } : undefined}
           />
           <input
-            type="text"
+            className="cgb-input"
+            type="url"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             ref={providerBaseUrlInputRef}
             value={providerDraft.apiUrl}
             placeholder="https://api.example.com/v1/chat/completions"
@@ -566,31 +578,34 @@ export function ApiModes({ config, updateConfig }) {
               }
             }}
             aria-invalid={providerDraftValidation.apiUrl}
-            style={providerDraftValidation.apiUrl ? { borderColor: 'red' } : undefined}
           />
           {providerDraftValidation.apiUrl && (
-            <div style={{ color: 'red' }}>{t('Please enter a full Chat Completions URL')}</div>
+            <p className="cgb-field__error" role="alert">
+              {t('Please enter a full Chat Completions URL')}
+            </p>
           )}
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: `repeat(${providerEditingId ? 3 : 2}, minmax(0, 1fr))`,
-              gap: '12px',
-            }}
-          >
-            <button type="button" onClick={closeProviderEditor}>
-              {t('Cancel')}
-            </button>
-            <button type="button" onClick={onSaveProviderEditing}>
+          <div className="cgb-settings-row">
+            <button
+              type="button"
+              className="cgb-btn cgb-btn--primary cgb-btn--compact"
+              onClick={onSaveProviderEditing}
+            >
               {t('Save')}
+            </button>
+            <button
+              type="button"
+              className="cgb-btn cgb-btn--compact"
+              onClick={closeProviderEditor}
+            >
+              {t('Cancel')}
             </button>
             {providerEditingId && (
               <span
                 title={providerDeleteDisabledReasonKey ? t(providerDeleteDisabledReasonKey) : ''}
-                style={{ display: 'grid' }}
               >
                 <button
                   type="button"
+                  className="cgb-btn cgb-btn--danger cgb-btn--compact"
                   onClick={onDeleteProviderEditing}
                   disabled={isDeleteProviderDisabled}
                 >
@@ -599,114 +614,158 @@ export function ApiModes({ config, updateConfig }) {
               </span>
             )}
           </div>
-        </>
+        </div>
       )}
+      <div className="cgb-settings-row">
+        <button
+          type="button"
+          className="cgb-btn cgb-btn--primary cgb-btn--compact"
+          onClick={onSaveEditing}
+        >
+          {t('Save')}
+        </button>
+        <button
+          type="button"
+          className="cgb-btn cgb-btn--compact"
+          onClick={(e) => {
+            e.preventDefault()
+            setEditing(false)
+            clearPendingProviderChanges()
+            closeProviderEditor()
+          }}
+        >
+          {t('Cancel')}
+        </button>
+      </div>
     </div>
   )
 
   return (
-    <>
-      {apiModes.map(
-        (apiMode, index) =>
-          shouldRenderApiModeRow(apiMode) &&
-          (editing && editingIndex === index ? (
-            editingComponent
-          ) : (
-            <label key={index} style={{ display: 'flex', alignItems: 'center' }}>
-              <input
-                type="checkbox"
-                checked={apiMode.active}
-                onChange={(e) => {
-                  const customApiModes = [...apiModes]
-                  customApiModes[index] = { ...apiMode, active: e.target.checked }
-                  const selectionPatch = e.target.checked
-                    ? {}
-                    : getSelectionPatchWhenApiModeDisabled(apiMode, apiModes, config)
-                  updateConfig(
-                    buildApiModeListConfigUpdate(config, customApiModes, { selectionPatch }),
-                  )
-                }}
-              />
-              {getApiModeDisplayLabel(apiMode, t, effectiveProviders)}
-              <div style={{ flexGrow: 1 }} />
-              <div style={{ display: 'flex', gap: '12px' }}>
-                <div
-                  style={{ cursor: 'pointer' }}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    setEditing(true)
-                    const isCustomApiMode = apiMode.groupName === 'customApiModelKeys'
-                    const providerId = isCustomApiMode
-                      ? resolveEditingProviderSelection(
-                          apiMode.providerId,
-                          effectiveProviders,
-                          LEGACY_CUSTOM_PROVIDER_ID,
-                        )
-                      : ''
-                    setEditingApiMode({
-                      ...defaultApiMode,
-                      ...apiMode,
-                      providerId,
-                    })
-                    setProviderSelector(isCustomApiMode ? providerId : LEGACY_CUSTOM_PROVIDER_ID)
-                    setProviderSelectionValidation(isCustomApiMode && !providerId)
-                    setProviderDraft(defaultProviderDraft)
-                    setProviderDraftValidation(defaultProviderDraftValidation)
-                    setIsProviderEditorOpen(false)
-                    setProviderEditingId('')
-                    clearPendingProviderChanges()
-                    setEditingIndex(index)
-                  }}
-                >
-                  <PencilIcon />
-                </div>
-                <div
-                  style={{ cursor: 'pointer' }}
-                  onClick={(e) => {
-                    e.preventDefault()
-                    const customApiModes = [...apiModes]
-                    customApiModes.splice(index, 1)
-                    updateConfig(
-                      buildApiModeListConfigUpdate(config, customApiModes, {
-                        selectionPatch: getSelectionPatchWhenApiModeDisabled(
-                          apiMode,
-                          apiModes,
-                          config,
-                        ),
-                      }),
-                    )
-                  }}
-                >
-                  <TrashIcon />
+    <section className="cgb-card">
+      <div className="cgb-settings-list">
+        {apiModes.map(
+          (apiMode, index) =>
+            shouldRenderApiModeRow(apiMode) &&
+            (editing && editingIndex === index ? (
+              <div key={index}>{editingComponent}</div>
+            ) : (
+              <div key={index} className="cgb-settings-list-item">
+                <label className="cgb-settings-list-item__label">
+                  <input
+                    type="checkbox"
+                    role="switch"
+                    className="cgb-switch"
+                    checked={apiMode.active}
+                    onChange={(e) => {
+                      const customApiModes = [...apiModes]
+                      customApiModes[index] = { ...apiMode, active: e.target.checked }
+                      const selectionPatch = e.target.checked
+                        ? {}
+                        : getSelectionPatchWhenApiModeDisabled(apiMode, apiModes, config)
+                      updateConfig(
+                        buildApiModeListConfigUpdate(config, customApiModes, { selectionPatch }),
+                      )
+                    }}
+                    {...{ switch: '' }}
+                  />
+                  <span>{getApiModeDisplayLabel(apiMode, t, effectiveProviders)}</span>
+                </label>
+                <div className="cgb-settings-list-item__actions">
+                  <button
+                    type="button"
+                    className="cgb-icon-btn"
+                    title={t('Edit')}
+                    aria-label={`${t('Edit')} ${getApiModeDisplayLabel(
+                      apiMode,
+                      t,
+                      effectiveProviders,
+                    )}`}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      setEditing(true)
+                      const isCustomApiMode = apiMode.groupName === 'customApiModelKeys'
+                      const providerId = isCustomApiMode
+                        ? resolveEditingProviderSelection(
+                            apiMode.providerId,
+                            effectiveProviders,
+                            LEGACY_CUSTOM_PROVIDER_ID,
+                          )
+                        : ''
+                      setEditingApiMode({
+                        ...defaultApiMode,
+                        ...apiMode,
+                        providerId,
+                      })
+                      setProviderSelector(isCustomApiMode ? providerId : LEGACY_CUSTOM_PROVIDER_ID)
+                      setProviderSelectionValidation(isCustomApiMode && !providerId)
+                      setProviderDraft(defaultProviderDraft)
+                      setProviderDraftValidation(defaultProviderDraftValidation)
+                      setIsProviderEditorOpen(false)
+                      setProviderEditingId('')
+                      clearPendingProviderChanges()
+                      setEditingIndex(index)
+                    }}
+                  >
+                    <PencilIcon size={14} aria-hidden="true" />
+                  </button>
+                  <button
+                    type="button"
+                    className="cgb-icon-btn"
+                    title={t('Delete')}
+                    aria-label={`${t('Delete')} ${getApiModeDisplayLabel(
+                      apiMode,
+                      t,
+                      effectiveProviders,
+                    )}`}
+                    onClick={(e) => {
+                      e.preventDefault()
+                      const customApiModes = [...apiModes]
+                      customApiModes.splice(index, 1)
+                      updateConfig(
+                        buildApiModeListConfigUpdate(config, customApiModes, {
+                          selectionPatch: getSelectionPatchWhenApiModeDisabled(
+                            apiMode,
+                            apiModes,
+                            config,
+                          ),
+                        }),
+                      )
+                    }}
+                  >
+                    <TrashIcon size={14} aria-hidden="true" />
+                  </button>
                 </div>
               </div>
-            </label>
-          )),
-      )}
-      <div style={{ height: '30px' }} />
+            )),
+        )}
+      </div>
       {editing ? (
         editingIndex === -1 ? (
           editingComponent
-        ) : undefined
+        ) : null
       ) : (
-        <button
-          onClick={(e) => {
-            e.preventDefault()
-            setEditing(true)
-            setEditingApiMode(defaultApiMode)
-            setProviderSelector(LEGACY_CUSTOM_PROVIDER_ID)
-            setProviderSelectionValidation(false)
-            setProviderDraft(defaultProviderDraft)
-            setProviderDraftValidation(defaultProviderDraftValidation)
-            setIsProviderEditorOpen(false)
-            setProviderEditingId('')
-            clearPendingProviderChanges()
-            setEditingIndex(-1)
-          }}
-        >
-          {t('New')}
-        </button>
+        <div className="cgb-settings-row">
+          <button
+            type="button"
+            className="cgb-btn cgb-btn--tonal cgb-btn--compact"
+            onClick={(e) => {
+              e.preventDefault()
+              setEditing(true)
+              setEditingApiMode(defaultApiMode)
+              setProviderSelector(LEGACY_CUSTOM_PROVIDER_ID)
+              setProviderSelectionValidation(false)
+              setProviderDraft(defaultProviderDraft)
+              setProviderDraftValidation(defaultProviderDraftValidation)
+              setIsProviderEditorOpen(false)
+              setProviderEditingId('')
+              clearPendingProviderChanges()
+              setEditingIndex(-1)
+            }}
+          >
+            {t('New')}
+          </button>
+        </div>
       )}
-    </>
+    </section>
   )
 }

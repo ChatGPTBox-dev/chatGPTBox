@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import PropTypes from 'prop-types'
-import { Tab, TabList, TabPanel, Tabs } from 'react-tabs'
+import { Tabs } from '../../components/ui/Tabs.jsx'
 import { ApiModes } from './ApiModes'
 import { SelectionTools } from './SelectionTools'
 import { SiteAdapters } from './SiteAdapters'
@@ -13,25 +13,23 @@ ModulesPart.propTypes = {
 export function ModulesPart({ config, updateConfig }) {
   const { t } = useTranslation()
 
-  return (
-    <>
-      <Tabs selectedTabClassName="popup-tab--selected">
-        <TabList>
-          <Tab className="popup-tab">{t('API Modes')}</Tab>
-          <Tab className="popup-tab">{t('Selection Tools')}</Tab>
-          <Tab className="popup-tab">{t('Sites')}</Tab>
-        </TabList>
+  const items = [
+    {
+      id: 'api-modes',
+      label: t('API Modes'),
+      content: <ApiModes config={config} updateConfig={updateConfig} />,
+    },
+    {
+      id: 'selection-tools',
+      label: t('Selection Tools'),
+      content: <SelectionTools config={config} updateConfig={updateConfig} />,
+    },
+    {
+      id: 'site-adapters',
+      label: t('Sites'),
+      content: <SiteAdapters config={config} updateConfig={updateConfig} />,
+    },
+  ]
 
-        <TabPanel>
-          <ApiModes config={config} updateConfig={updateConfig} />
-        </TabPanel>
-        <TabPanel>
-          <SelectionTools config={config} updateConfig={updateConfig} />
-        </TabPanel>
-        <TabPanel>
-          <SiteAdapters config={config} updateConfig={updateConfig} />
-        </TabPanel>
-      </Tabs>
-    </>
-  )
+  return <Tabs ariaLabel={t('Modules')} items={items} variant="pills" />
 }

@@ -482,7 +482,9 @@ test('archive and download share serialized Markdown while host metadata stays p
   assert.equal(transcriptFilename, 'plain--script--title---archive-transcript.txt')
   assert.equal(transcriptBlob.type, 'text/plain;charset=utf-8')
   assert.equal(globalThis.__VIDEO_SUMMARY_HOST_TEST__.markdownInputs.at(-1).title, title)
-  const prompt = globalThis.__VIDEO_SUMMARY_HOST_TEST__.toolbarProps.at(-1).prompt
+  const askMessage = globalThis.__VIDEO_SUMMARY_HOST_TEST__.sentMessages.at(-1)
+  assert.equal(askMessage.type, 'OPEN_SIDE_PANEL_CHAT')
+  const prompt = askMessage.data.prompt
   assert.match(prompt, /Key content:/)
   assert.match(prompt, /Claim with supporting evidence/)
   assert.doesNotMatch(prompt, /Key points:/)

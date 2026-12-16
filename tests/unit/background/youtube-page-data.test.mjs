@@ -1473,6 +1473,7 @@ test('executeScript functions remain self-contained after serialization', async 
     const context = {
       URL,
       AbortController,
+      AbortSignal,
       TextEncoder,
       setTimeout,
       clearTimeout,

@@ -1,6 +1,6 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import PropTypes from 'prop-types'
-import { isMobile, updateRefHeight } from '../../utils'
+import { isMobile } from '../../utils'
 import { useTranslation } from 'react-i18next'
 import { getUserConfig } from '../../config/index.mjs'
 import {
@@ -15,44 +15,19 @@ import { shouldHandleInputAction } from './input-action.mjs'
 
 export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir }) {
   const { t } = useTranslation()
+  const autoId = useId()
   const [value, setValue] = useState('')
   const inputRef = useRef(null)
-  const resizedRef = useRef(false)
   const resizeHandleRef = useRef(null)
   const resizeStartRef = useRef(null)
   const hasTopResizeHandle = Boolean(reverseResizeDir && !isMobile())
   const [inputHeight, setInputHeight] = useState(DEFAULT_INPUT_HEIGHT)
   const [maxInputHeight, setMaxInputHeight] = useState(DEFAULT_INPUT_HEIGHT)
+  const inputId = hasTopResizeHandle ? 'chatgptbox-independent-input' : autoId
 
   useEffect(() => {
-    inputRef.current.focus()
+    inputRef.current?.focus()
   }, [])
-
-  useEffect(() => {
-    if (hasTopResizeHandle) return
-
-    const input = inputRef.current
-    const onResizeY = () => {
-      if (input.h !== input.offsetHeight) {
-        input.h = input.offsetHeight
-        if (!resizedRef.current) {
-          resizedRef.current = true
-          input.style.maxHeight = ''
-        }
-      }
-    }
-    input.h = input.offsetHeight
-    input.addEventListener('mousemove', onResizeY)
-    return () => input.removeEventListener('mousemove', onResizeY)
-  }, [hasTopResizeHandle])
-
-  useEffect(() => {
-    if (!resizedRef.current && !hasTopResizeHandle) {
-      updateRefHeight(inputRef)
-      inputRef.current.h = inputRef.current.offsetHeight
-      inputRef.current.style.maxHeight = `${DEFAULT_INPUT_HEIGHT}px`
-    }
-  })
 
   const getMaxInputHeight = () => {
     const container = inputRef.current?.closest('.gpt-inner')
@@ -140,7 +115,7 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir }) {
     if (e.currentTarget.hasPointerCapture(e.pointerId)) {
       e.currentTarget.releasePointerCapture(e.pointerId)
     }
-    if (restoreInputFocus) inputRef.current.focus()
+    if (restoreInputFocus) inputRef.current?.focus()
   }
 
   const handleResizeKeyDown = (e) => {
@@ -155,7 +130,7 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir }) {
   }
 
   return (
-    <div className="input-box">
+    <div className="input-box cgb-composer">
       {hasTopResizeHandle && (
         <div
           ref={resizeHandleRef}
@@ -177,15 +152,23 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir }) {
         />
       )}
       <div
-        className={hasTopResizeHandle ? 'input-resize-content' : undefined}
+        className={
+          hasTopResizeHandle ? 'input-resize-content cgb-composer__shell' : 'cgb-composer__shell'
+        }
         style={hasTopResizeHandle ? { height: `${inputHeight}px` } : undefined}
       >
+        <label htmlFor={inputId} className="cgb-sr-only">
+          {t('Type your question here')}
+        </label>
         <textarea
-          id={hasTopResizeHandle ? 'chatgptbox-independent-input' : undefined}
+          id={inputId}
           dir="auto"
           ref={inputRef}
           disabled={false}
-          className="interact-input"
+          enterKeyHint="send"
+          className={
+            hasTopResizeHandle ? 'interact-input' : 'interact-input cgb-textarea--autogrow'
+          }
           style={{
             resize: hasTopResizeHandle ? 'none' : 'vertical',
             minHeight: `${MIN_INPUT_HEIGHT}px`,
@@ -199,16 +182,16 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir }) {
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={handleKeyDownOrClick}
         />
+        <button
+          type="button"
+          className={`submit-button cgb-btn cgb-btn--compact ${
+            enabled ? 'cgb-btn--primary' : 'cgb-btn--danger-solid'
+          }`}
+          onClick={handleKeyDownOrClick}
+        >
+          {enabled ? t('Ask') : t('Stop')}
+        </button>
       </div>
-      <button
-        className="submit-button"
-        style={{
-          backgroundColor: enabled ? '#30a14e' : '#cf222e',
-        }}
-        onClick={handleKeyDownOrClick}
-      >
-        {enabled ? t('Ask') : t('Stop')}
-      </button>
     </div>
   )
 }

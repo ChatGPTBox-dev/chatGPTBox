@@ -15,7 +15,7 @@ register(
 let dom
 let FloatingToolbar
 const originalDescriptors = new Map()
-const globalNames = ['window', 'document', 'Node', 'HTMLElement']
+const globalNames = ['window', 'document', 'Node', 'Event', 'MouseEvent', 'HTMLElement']
 const toolbarContainers = new Set()
 
 const getCapture = (options) => (typeof options === 'boolean' ? options : Boolean(options?.capture))
@@ -54,7 +54,6 @@ const createListenerTracker = () => {
   }
 }
 
-const resizeListeners = createListenerTracker()
 const selectionListeners = createListenerTracker()
 
 const waitFor = async (predicate, message) => {
@@ -87,9 +86,8 @@ const getNewSetEntry = (entries, previousEntries, label) => {
   return addedEntries[0]
 }
 
-const createToolbar = async (id) => {
+const createToolbar = async () => {
   const state = globalThis.__FLOATING_SUBSCRIPTION_TEST__
-  const previousResizeListeners = resizeListeners.snapshot()
   const previousSelectionListeners = selectionListeners.snapshot()
   const previousStorageListeners = new Set(state.storageListeners)
   const container = document.createElement('div')
@@ -99,13 +97,8 @@ const createToolbar = async (id) => {
   await act(async () => {
     render(
       h(FloatingToolbar, {
-        session: { id },
         selection: 'selected text',
         container,
-        triggered: true,
-        closeable: true,
-        dockable: false,
-        prompt: 'prompt',
       }),
       container,
     )
@@ -113,22 +106,21 @@ const createToolbar = async (id) => {
     await Promise.resolve()
   })
 
-  const getCloseCallback = () => globalThis.__FLOATING_SUBSCRIPTION_TEST__.onCloseBySession.get(id)
   await waitFor(
-    () => typeof getCloseCallback() === 'function',
-    `close callback was not rendered for ${id}`,
+    () => Boolean(container.querySelector('.chatgptbox-selection-toolbar-button')),
+    'selection button was not rendered',
   )
 
-  const onClose = getCloseCallback()
   return {
     container,
     listeners: {
-      resize: getNewListener(resizeListeners, previousResizeListeners, 'resize'),
       selection: getNewListener(selectionListeners, previousSelectionListeners, 'selection'),
       storage: getNewSetEntry(state.storageListeners, previousStorageListeners, 'storage'),
     },
     close: () => {
-      onClose()
+      container
+        .querySelector('.chatgptbox-selection-toolbar-button')
+        .dispatchEvent(new MouseEvent('click', { bubbles: true }))
     },
   }
 }
@@ -144,17 +136,6 @@ before(async () => {
     })
   }
 
-  const originalWindowAddEventListener = window.addEventListener.bind(window)
-  const originalWindowRemoveEventListener = window.removeEventListener.bind(window)
-  window.addEventListener = (type, listener, options) => {
-    if (type === 'resize') resizeListeners.add(listener, options)
-    return originalWindowAddEventListener(type, listener, options)
-  }
-  window.removeEventListener = (type, listener, options) => {
-    if (type === 'resize') resizeListeners.remove(listener, options)
-    return originalWindowRemoveEventListener(type, listener, options)
-  }
-
   const originalDocumentAddEventListener = document.addEventListener.bind(document)
   const originalDocumentRemoveEventListener = document.removeEventListener.bind(document)
   document.addEventListener = (type, listener, options) => {
@@ -167,7 +148,7 @@ before(async () => {
   }
 
   globalThis.__FLOATING_SUBSCRIPTION_TEST__ = {
-    onCloseBySession: new Map(),
+    toolIcon: h('span', null),
     storageListeners: new Set(),
   }
   ;({ default: FloatingToolbar } = await import(
@@ -182,9 +163,7 @@ afterEach(() => {
   for (const container of toolbarContainers) container.remove()
   toolbarContainers.clear()
   document.body.replaceChildren()
-  resizeListeners.clear()
   selectionListeners.clear()
-  globalThis.__FLOATING_SUBSCRIPTION_TEST__.onCloseBySession.clear()
   globalThis.__FLOATING_SUBSCRIPTION_TEST__.storageListeners.clear()
 })
 
@@ -200,41 +179,37 @@ after(() => {
 
 test('listener tracking keeps registrations when capture does not match', () => {
   const listener = () => {}
-  window.addEventListener('resize', listener, { capture: true })
+  document.addEventListener('selectionchange', listener, { capture: true })
   try {
-    window.removeEventListener('resize', listener, { capture: false })
-    assert.equal(resizeListeners.size, 1)
+    document.removeEventListener('selectionchange', listener, { capture: false })
+    assert.equal(selectionListeners.size, 1)
   } finally {
-    window.removeEventListener('resize', listener, { capture: true })
+    document.removeEventListener('selectionchange', listener, { capture: true })
   }
 
-  assert.equal(resizeListeners.size, 0)
+  assert.equal(selectionListeners.size, 0)
 })
 
-test('closing a floating toolbar removes its real hook subscriptions', async () => {
+test('closing a selection toolbar removes its real hook subscriptions', async () => {
   const state = globalThis.__FLOATING_SUBSCRIPTION_TEST__
-  const toolbar = await createToolbar('one')
+  const toolbar = await createToolbar()
 
-  assert.equal(resizeListeners.size, 1)
   assert.equal(selectionListeners.size, 1)
   assert.equal(state.storageListeners.size, 1)
-  assert.equal(toolbar.listeners.resize.capture, false)
   assert.equal(toolbar.listeners.selection.capture, false)
 
   act(() => toolbar.close())
 
   assert.equal(toolbar.container.isConnected, false)
-  assert.equal(resizeListeners.size, 0)
   assert.equal(selectionListeners.size, 0)
   assert.equal(state.storageListeners.size, 0)
 })
 
 test('closing one toolbar leaves another toolbar subscriptions active', async () => {
   const state = globalThis.__FLOATING_SUBSCRIPTION_TEST__
-  const first = await createToolbar('first')
-  const second = await createToolbar('second')
+  const first = await createToolbar()
+  const second = await createToolbar()
 
-  assert.equal(resizeListeners.size, 2)
   assert.equal(selectionListeners.size, 2)
   assert.equal(state.storageListeners.size, 2)
 
@@ -242,16 +217,13 @@ test('closing one toolbar leaves another toolbar subscriptions active', async ()
 
   assert.equal(first.container.isConnected, false)
   assert.equal(second.container.isConnected, true)
-  assert.equal(resizeListeners.has(first.listeners.resize), false)
   assert.equal(selectionListeners.has(first.listeners.selection), false)
   assert.equal(state.storageListeners.has(first.listeners.storage), false)
-  assert.equal(resizeListeners.has(second.listeners.resize), true)
   assert.equal(selectionListeners.has(second.listeners.selection), true)
   assert.equal(state.storageListeners.has(second.listeners.storage), true)
 
   act(() => second.close())
 
-  assert.equal(resizeListeners.size, 0)
   assert.equal(selectionListeners.size, 0)
   assert.equal(state.storageListeners.size, 0)
 })

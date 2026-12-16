@@ -3,8 +3,6 @@ import { unmountComponentAtNode } from 'react-dom'
 import { render } from 'preact'
 import DecisionCard from '../components/DecisionCard'
 import { config as siteConfig } from './site-adapters'
-import { config as toolsConfig } from './selection-tools'
-import { config as menuConfig } from './menu-tools'
 import {
   chatgptWebModelKeys,
   getPreferredLanguageKey,
@@ -15,13 +13,13 @@ import {
 } from '../config/index.mjs'
 import {
   createElementAtPosition,
-  cropText,
-  endsWithQuestionMark,
   getApiModesStringArrayFromConfig,
   getClientPosition,
   getPossibleElementByQuerySelector,
 } from '../utils'
+import { getCoreContentText } from '../utils/get-core-content-text.mjs'
 import FloatingToolbar from '../components/FloatingToolbar'
+import { EXTRACT_PAGE_CONTENT_TYPE } from '../background/side-panel-chat.mjs'
 import Browser from 'webextension-polyfill'
 import { getPreferredLanguage } from '../config/language.mjs'
 import '../_locales/i18n-react'
@@ -49,33 +47,31 @@ async function mountComponent(siteName, siteConfig) {
   try {
     const userConfig = await getUserConfig()
 
-    if (!userConfig.alwaysFloatingSidebar) {
-      const retry = 10
-      let oldUrl = location.href
-      for (let i = 1; i <= retry; i++) {
-        console.debug(`[content] mountComponent retry ${i}/${retry} for element detection.`)
-        if (location.href !== oldUrl) {
-          console.log('[content] URL changed during retry, stopping mountComponent.')
+    const retry = 10
+    let oldUrl = location.href
+    for (let i = 1; i <= retry; i++) {
+      console.debug(`[content] mountComponent retry ${i}/${retry} for element detection.`)
+      if (location.href !== oldUrl) {
+        console.log('[content] URL changed during retry, stopping mountComponent.')
+        return
+      }
+      const e =
+        (siteConfig &&
+          (getPossibleElementByQuerySelector(siteConfig.sidebarContainerQuery) ||
+            getPossibleElementByQuerySelector(siteConfig.appendContainerQuery) ||
+            getPossibleElementByQuerySelector(siteConfig.resultsContainerQuery))) ||
+        getPossibleElementByQuerySelector([userConfig.prependQuery]) ||
+        getPossibleElementByQuerySelector([userConfig.appendQuery])
+      if (e) {
+        console.log('[content] Element found for mounting component:', e)
+        break
+      } else {
+        console.debug(`[content] Element not found on retry ${i}.`)
+        if (i === retry) {
+          console.warn('[content] Element not found after all retries for mountComponent.')
           return
         }
-        const e =
-          (siteConfig &&
-            (getPossibleElementByQuerySelector(siteConfig.sidebarContainerQuery) ||
-              getPossibleElementByQuerySelector(siteConfig.appendContainerQuery) ||
-              getPossibleElementByQuerySelector(siteConfig.resultsContainerQuery))) ||
-          getPossibleElementByQuerySelector([userConfig.prependQuery]) ||
-          getPossibleElementByQuerySelector([userConfig.appendQuery])
-        if (e) {
-          console.log('[content] Element found for mounting component:', e)
-          break
-        } else {
-          console.debug(`[content] Element not found on retry ${i}.`)
-          if (i === retry) {
-            console.warn('[content] Element not found after all retries for mountComponent.')
-            return
-          }
-          await new Promise((r) => setTimeout(r, 500))
-        }
+        await new Promise((r) => setTimeout(r, 500))
       }
     }
 
@@ -112,45 +108,7 @@ async function mountComponent(siteName, siteConfig) {
       }
     })
 
-    if (userConfig.alwaysFloatingSidebar && question) {
-      console.log('[content] Rendering floating sidebar.')
-      const position = {
-        x: window.innerWidth - 300 - Math.floor((20 / 100) * window.innerWidth),
-        y: window.innerHeight / 2 - 200,
-      }
-      const toolbarContainer = createElementAtPosition(position.x, position.y)
-      toolbarContainer.className = 'chatgptbox-toolbar-container-not-queryable'
-
-      let triggered = false
-      if (userConfig.triggerMode === 'always') triggered = true
-      else if (
-        userConfig.triggerMode === 'questionMark' &&
-        question &&
-        endsWithQuestionMark(question.trim())
-      )
-        triggered = true
-      console.debug('[content] Floating sidebar triggered:', triggered)
-
-      render(
-        <FloatingToolbar
-          session={initSession({
-            modelName: userConfig.modelName,
-            apiMode: userConfig.apiMode,
-            extraCustomModelName: userConfig.customModelName,
-          })}
-          selection=""
-          container={toolbarContainer}
-          triggered={triggered}
-          closeable={true}
-          prompt={question}
-        />,
-        toolbarContainer,
-      )
-      console.log('[content] Floating sidebar rendered.')
-      return
-    }
-
-    if (!question && !userConfig.alwaysFloatingSidebar) {
+    if (!question) {
       console.log('[content] No question found; rendering DecisionCard fallback.')
     }
 
@@ -253,7 +211,7 @@ const createSelectionTools = async (toolbarContainerElement, selection, creation
   )
   try {
     toolbarContainerElement.className = 'chatgptbox-toolbar-container'
-    const userConfig = await getUserConfig()
+    await getUserConfig()
     if (
       creationVersion !== toolbarCreationVersion ||
       toolbarContainerElement !== toolbarContainer ||
@@ -263,16 +221,7 @@ const createSelectionTools = async (toolbarContainerElement, selection, creation
       return
     }
     render(
-      <FloatingToolbar
-        session={initSession({
-          modelName: userConfig.modelName,
-          apiMode: userConfig.apiMode,
-          extraCustomModelName: userConfig.customModelName,
-        })}
-        selection={selection}
-        container={toolbarContainerElement}
-        dockable={true}
-      />,
+      <FloatingToolbar selection={selection} container={toolbarContainerElement} />,
       toolbarContainerElement,
     )
     console.log('[content] Selection tools rendered.')
@@ -474,76 +423,23 @@ async function prepareForSelectionToolsTouch() {
   })
 }
 
-let menuX, menuY
 let rightClickMenuInitialized = false
 
 async function prepareForRightClickMenu() {
   if (rightClickMenuInitialized) {
-    console.debug('[content] Right-click menu already initialized, skipping.')
+    console.debug('[content] Page content message handler already initialized, skipping.')
     return
   }
   rightClickMenuInitialized = true
-  console.log('[content] Initializing right-click menu handler.')
-  document.addEventListener('contextmenu', (e) => {
-    menuX = e.clientX
-    menuY = e.clientY
-    console.debug(`[content] Context menu opened at X: ${menuX}, Y: ${menuY}`)
-  })
+  console.log('[content] Initializing page content extraction handler for side panel.')
 
-  Browser.runtime.onMessage.addListener(async (message) => {
-    if (message.type === 'CREATE_CHAT') {
-      console.log('[content] Received CREATE_CHAT message:', message)
+  Browser.runtime.onMessage.addListener((message) => {
+    if (message?.type === EXTRACT_PAGE_CONTENT_TYPE) {
       try {
-        const data = message.data
-        let prompt = ''
-        if (data.itemId in toolsConfig) {
-          console.debug('[content] Generating prompt from toolsConfig for item:', data.itemId)
-          prompt = await toolsConfig[data.itemId].genPrompt(data.selectionText)
-        } else if (data.itemId in menuConfig) {
-          console.debug('[content] Generating prompt from menuConfig for item:', data.itemId)
-          const menuItem = menuConfig[data.itemId]
-          if (!menuItem.genPrompt) {
-            console.warn('[content] No genPrompt for menu item:', data.itemId)
-            return
-          }
-          prompt = await menuItem.genPrompt()
-          if (prompt) {
-            const preferredLanguage = await getPreferredLanguage()
-            prompt = await cropText(`Reply in ${preferredLanguage}.\n` + prompt)
-          }
-        } else {
-          console.warn('[content] Unknown itemId for CREATE_CHAT:', data.itemId)
-          return
-        }
-        console.debug('[content] Generated prompt:', prompt)
-
-        const useMenuPosition =
-          data.useMenuPosition && Number.isFinite(menuX) && Number.isFinite(menuY)
-        const position = useMenuPosition
-          ? { x: menuX, y: menuY }
-          : { x: window.innerWidth / 2 - 300, y: window.innerHeight / 2 - 200 }
-        console.debug('[content] Toolbar position for CREATE_CHAT:', position)
-        const container = createElementAtPosition(position.x, position.y)
-        container.className = 'chatgptbox-toolbar-container-not-queryable'
-        const userConfig = await getUserConfig()
-        render(
-          <FloatingToolbar
-            session={initSession({
-              modelName: userConfig.modelName,
-              apiMode: userConfig.apiMode,
-              extraCustomModelName: userConfig.customModelName,
-            })}
-            selection={data.selectionText}
-            container={container}
-            triggered={true}
-            closeable={true}
-            prompt={prompt}
-          />,
-          container,
-        )
-        console.log('[content] CREATE_CHAT toolbar rendered.')
+        return Promise.resolve({ content: getCoreContentText() || '' })
       } catch (error) {
-        console.error('[content] Error processing CREATE_CHAT message:', error, message)
+        console.error('[content] Error extracting page content:', error)
+        return Promise.resolve({ content: '' })
       }
     }
   })
@@ -756,7 +652,11 @@ async function prepareForJumpBackNotification() {
                   if ((isNetworkError || isPermissionError) && !promiseSettled) {
                     promiseSettled = true
                     cleanup()
-                    reject(new Error(`Failed to get Claude session key due to: ${rawMessage}`))
+                    reject(
+                      new Error(`Failed to get Claude session key due to: ${rawMessage}`, {
+                        cause: err,
+                      }),
+                    )
                     return
                   }
                 }

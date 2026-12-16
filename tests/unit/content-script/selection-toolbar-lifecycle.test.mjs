@@ -13,7 +13,6 @@ register(
 )
 
 const baseConfig = {
-  alwaysFloatingSidebar: false,
   inputQuery: '',
   prependQuery: '',
   appendQuery: '',
@@ -99,9 +98,13 @@ before(async () => {
     getUserConfig: async () => baseConfig,
   }
   globalThis.__FLOATING_TOOLBAR_TEST__ = {
-    onClose: null,
-    cleanupCount: 0,
-    cleanupSawConnectedContainer: false,
+    toolIcon: h('span', null),
+    sentMessages: [],
+    config: {
+      themeMode: 'light',
+      activeSelectionTools: ['testTool'],
+      customSelectionTools: [],
+    },
     container: null,
   }
 
@@ -172,38 +175,33 @@ test('tracked toolbar deletion unmounts before removing its container', async ()
   selectionText = 'selected text'
 })
 
-test('toolbar close unmounts its component tree before removing the container', async () => {
+test('clicking a selection toolbar button dispatches side panel open and removes container', async () => {
   const state = globalThis.__FLOATING_TOOLBAR_TEST__
   const container = document.createElement('div')
   container.className = 'chatgptbox-toolbar-container'
   document.documentElement.append(container)
 
-  state.onClose = null
-  state.cleanupCount = 0
-  state.cleanupSawConnectedContainer = false
+  state.sentMessages = []
   state.container = container
 
   render(
     h(FloatingToolbar, {
-      session: {},
       selection: 'selected text',
       container,
-      triggered: true,
-      closeable: true,
-      dockable: false,
-      prompt: 'prompt',
     }),
     container,
   )
 
   await waitFor(
-    () => typeof state.onClose === 'function',
-    'toolbar close callback was not rendered',
+    () => Boolean(container.querySelector('.chatgptbox-selection-toolbar-button')),
+    'selection toolbar button was not rendered',
   )
-  state.onClose()
+  container
+    .querySelector('.chatgptbox-selection-toolbar-button')
+    .dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
-  assert.equal(state.cleanupCount, 1)
-  assert.equal(state.cleanupSawConnectedContainer, true)
+  assert.equal(state.sentMessages.length, 1)
+  assert.equal(state.sentMessages[0].type, 'OPEN_SIDE_PANEL_CHAT')
   assert.equal(container.isConnected, false)
 })
 

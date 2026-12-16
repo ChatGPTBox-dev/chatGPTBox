@@ -1,15 +1,14 @@
 import { h, render } from 'preact'
 import Browser from 'webextension-polyfill'
-import FileSaver from 'file-saver'
-import FloatingToolbar from '../components/FloatingToolbar'
+import { downloadBlob } from '../utils/download-blob.mjs'
 import VideoSummaryView from '../components/VideoSummaryView/index.jsx'
 import '../components/VideoSummaryView/styles.scss'
 import { buildVideoSummaryMarkdown } from '../video-summary/markdown-export.mjs'
 import { createVideoSummarySettingsSnapshot } from '../video-summary/settings.mjs'
 import { selectPreferredSubtitleTrack } from '../video-summary/subtitle-tracks.mjs'
 import { pageIdentitiesEqual } from '../video-summary/protocol.mjs'
-import { createElementAtPosition } from '../utils'
 import { createSession, initDefaultSession } from '../services/local-session.mjs'
+import { OPEN_SIDE_PANEL_CHAT_TYPE } from '../background/side-panel-chat.mjs'
 import { getPreferredLanguageKey, getUserConfig } from '../config/index.mjs'
 import { createVideoSummaryPortClient } from './video-summary-port.mjs'
 import { createVideoSummaryHostWidthController } from './video-summary-host-width.mjs'
@@ -80,42 +79,6 @@ function buildAskPrompt({ title, result }) {
   ].join('\n')
 }
 
-function createToolbarLauncher() {
-  let toolbarContainer = null
-  return {
-    async open(prompt, isCurrent = () => true) {
-      const session = await initDefaultSession()
-      if (!isCurrent()) return
-      if (toolbarContainer?.isConnected) {
-        render(null, toolbarContainer)
-        toolbarContainer.remove()
-      }
-      toolbarContainer = createElementAtPosition(
-        Math.max(32, window.innerWidth - 420),
-        Math.max(32, window.innerHeight / 2 - 220),
-      )
-      toolbarContainer.className = 'chatgptbox-toolbar-container-not-queryable'
-      render(
-        h(FloatingToolbar, {
-          session,
-          selection: '',
-          container: toolbarContainer,
-          triggered: true,
-          closeable: true,
-          prompt,
-        }),
-        toolbarContainer,
-      )
-    },
-    dispose() {
-      if (!toolbarContainer) return
-      render(null, toolbarContainer)
-      toolbarContainer.remove()
-      toolbarContainer = null
-    },
-  }
-}
-
 function createInitialTaskState() {
   return {
     phase: 'idle',
@@ -152,7 +115,6 @@ export function mountVideoSummaryHost({
   container.className = 'video-summary-host'
   targetElement.prepend(container)
   const widthController = createVideoSummaryHostWidthController({ container, targetElement })
-  const toolbarLauncher = createToolbarLauncher()
   const state = {
     videoTitle: '',
     sourceChoice: null,
@@ -532,12 +494,22 @@ export function mountVideoSummaryHost({
     await createSession(session)
   }
 
-  async function askAboutVideo() {
+  function askAboutVideo() {
     if (!isCurrentPage() || !state.taskState.result) return
-    await toolbarLauncher.open(
-      buildAskPrompt({ title: state.videoTitle, result: state.taskState.result }),
-      isCurrentPage,
-    )
+    const displayTitle = state.videoTitle || videoId
+    const prompt = buildAskPrompt({ title: state.videoTitle, result: state.taskState.result })
+    const sendResult = Browser.runtime.sendMessage({
+      type: OPEN_SIDE_PANEL_CHAT_TYPE,
+      data: {
+        prompt,
+        sessionName: `${metadata.productName} Q&A: ${displayTitle}`,
+      },
+    })
+    if (sendResult && typeof sendResult.catch === 'function') {
+      sendResult.catch((error) => {
+        console.error('[video-summary-host] Failed to open side panel for video Q&A:', error)
+      })
+    }
   }
 
   function downloadTranscript() {
@@ -554,7 +526,7 @@ export function mountVideoSummaryHost({
     const transcript = buildTranscriptText(segments)
     const blob = new Blob([transcript], { type: 'text/plain;charset=utf-8' })
     const filename = sanitizeFileName(state.videoTitle, metadata.fileNameFallback)
-    FileSaver.saveAs(blob, `${filename}-transcript.txt`)
+    downloadBlob(blob, `${filename}-transcript.txt`)
   }
 
   async function downloadMarkdown() {
@@ -567,7 +539,7 @@ export function mountVideoSummaryHost({
       preferredLanguage,
     })
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
-    FileSaver.saveAs(blob, `${sanitizeFileName(state.videoTitle, metadata.fileNameFallback)}.md`)
+    downloadBlob(blob, `${sanitizeFileName(state.videoTitle, metadata.fileNameFallback)}.md`)
   }
 
   rerender()
@@ -601,7 +573,6 @@ export function mountVideoSummaryHost({
         snapshotRetryTimer = null
       }
       widthController.dispose()
-      toolbarLauncher.dispose()
       client.dispose()
       render(null, container)
       container.remove()

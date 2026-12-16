@@ -55,9 +55,9 @@ export const getSession = async (sessionId) => {
 export const updateSession = async (newSession) => {
   newSession.updatedAt = new Date().toISOString()
   const currentSessions = await getSessions()
-  currentSessions[
-    currentSessions.findIndex((session) => session.sessionId === newSession.sessionId)
-  ] = newSession
+  const index = currentSessions.findIndex((session) => session.sessionId === newSession.sessionId)
+  if (index >= 0) currentSessions[index] = newSession
+  else currentSessions.unshift(newSession)
   await Browser.storage.local.set({ sessions: currentSessions })
   return currentSessions
 }

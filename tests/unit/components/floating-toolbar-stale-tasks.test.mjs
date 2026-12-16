@@ -12,14 +12,6 @@ register(
   pathToFileURL(cwd() + '/').href,
 )
 
-const deferred = () => {
-  let resolve
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise
-  })
-  return { promise, resolve }
-}
-
 const nextTask = () => new Promise((resolve) => setTimeout(resolve, 0))
 
 let dom
@@ -28,7 +20,6 @@ const originalDescriptors = new Map()
 const globalNames = ['window', 'document', 'Node', 'Event', 'MouseEvent', 'HTMLElement']
 
 const defaultConfig = () => ({
-  alwaysPinWindow: false,
   themeMode: 'light',
   activeSelectionTools: ['testTool'],
   customSelectionTools: [],
@@ -36,14 +27,9 @@ const defaultConfig = () => ({
 
 const resetState = () => {
   const state = globalThis.__FLOATING_TOOLBAR_TEST__
-  state.onClose = null
-  state.cleanupCount = 0
-  state.cleanupSawConnectedContainer = false
   state.container = null
-  state.conversationRenderCount = 0
-  state.lastQuestion = null
+  state.sentMessages = []
   state.config = defaultConfig()
-  state.genPrompt = async () => 'prompt'
   state.deferConfigLoad = false
   state.pendingConfigLoad = null
   state.observeStateUpdates = false
@@ -61,13 +47,8 @@ const mountToolbar = (container) => {
   act(() => {
     render(
       h(FloatingToolbar, {
-        session: {},
         selection: 'selected text',
         container,
-        triggered: false,
-        closeable: true,
-        dockable: false,
-        prompt: '',
       }),
       container,
     )
@@ -110,69 +91,8 @@ after(() => {
   }
 })
 
-test('the newest async selection-tool result wins when completions arrive out of order', async () => {
-  const firstPrompt = deferred()
-  const secondPrompt = deferred()
+test('clicking a built-in selection tool sends OPEN_SIDE_PANEL_CHAT synchronously and removes toolbar', () => {
   const state = globalThis.__FLOATING_TOOLBAR_TEST__
-  let promptCall = 0
-  state.genPrompt = () => {
-    promptCall += 1
-    return promptCall === 1 ? firstPrompt.promise : secondPrompt.promise
-  }
-
-  const container = createContainer()
-  container.style.left = '17px'
-  mountToolbar(container)
-
-  let button = container.querySelector('.chatgptbox-selection-toolbar-button')
-  assert.ok(button)
-  act(() => {
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-
-  await nextTask()
-  assert.equal(container.style.left, '17px')
-
-  button = container.querySelector('.chatgptbox-selection-toolbar-button')
-  assert.ok(button)
-  act(() => {
-    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  assert.equal(promptCall, 2)
-
-  state.observeStateUpdates = true
-  await act(async () => {
-    secondPrompt.resolve('second prompt')
-    await secondPrompt.promise
-    await Promise.resolve()
-  })
-  state.observeStateUpdates = false
-
-  assert.deepEqual(state.observedStateUpdates, ['second prompt', true])
-  assert.equal(state.lastQuestion, 'second prompt')
-  const renderCount = state.conversationRenderCount
-
-  state.observedStateUpdates = []
-  state.observeStateUpdates = true
-  await act(async () => {
-    firstPrompt.resolve('stale first prompt')
-    await firstPrompt.promise
-    await Promise.resolve()
-  })
-  state.observeStateUpdates = false
-
-  assert.deepEqual(state.observedStateUpdates, [])
-  assert.equal(state.lastQuestion, 'second prompt')
-  assert.equal(state.conversationRenderCount, renderCount)
-
-  act(() => render(null, container))
-})
-
-test('a pending selection-tool result is ignored after unmount', async () => {
-  const pendingPrompt = deferred()
-  const state = globalThis.__FLOATING_TOOLBAR_TEST__
-  state.genPrompt = () => pendingPrompt.promise
-
   const container = createContainer()
   mountToolbar(container)
 
@@ -182,22 +102,50 @@ test('a pending selection-tool result is ignored after unmount', async () => {
     button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
 
+  assert.deepEqual(state.sentMessages, [
+    {
+      type: 'OPEN_SIDE_PANEL_CHAT',
+      data: {
+        itemId: 'testTool',
+        selectionText: 'selected text',
+      },
+    },
+  ])
+  assert.equal(container.isConnected, false)
+})
+
+test('clicking a custom selection tool sends interpolated prompt to OPEN_SIDE_PANEL_CHAT', () => {
+  const state = globalThis.__FLOATING_TOOLBAR_TEST__
+  state.config = {
+    themeMode: 'light',
+    activeSelectionTools: [],
+    customSelectionTools: [
+      {
+        name: 'Custom Ask',
+        iconKey: 'testTool',
+        prompt: 'Explain {{selection}} simply',
+        active: true,
+      },
+    ],
+  }
+  const container = createContainer()
+  mountToolbar(container)
+
+  const button = container.querySelector('.chatgptbox-selection-toolbar-button')
+  assert.ok(button)
   act(() => {
-    render(null, container)
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
   })
-  const renderCount = state.conversationRenderCount
 
-  state.observeStateUpdates = true
-  await act(async () => {
-    pendingPrompt.resolve('late prompt')
-    await pendingPrompt.promise
-    await Promise.resolve()
-  })
-  state.observeStateUpdates = false
-
-  assert.deepEqual(state.observedStateUpdates, [])
-  assert.equal(state.lastQuestion, null)
-  assert.equal(state.conversationRenderCount, renderCount)
+  assert.deepEqual(state.sentMessages, [
+    {
+      type: 'OPEN_SIDE_PANEL_CHAT',
+      data: {
+        prompt: 'Explain selected text simply',
+      },
+    },
+  ])
+  assert.equal(container.isConnected, false)
 })
 
 test('unmount cancels the deferred positioning task before it can touch the container', async () => {

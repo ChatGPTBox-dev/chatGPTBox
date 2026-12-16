@@ -2,10 +2,10 @@ import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 
 const floatingToolbarStubs = new Map([
-  ['../ConversationCard', 'test:subscription-conversation-card'],
   ['../../content-script/selection-tools', 'test:subscription-selection-tools'],
   ['../../utils', 'test:subscription-utils'],
-  ['react-draggable', 'test:subscription-draggable'],
+  ['../../background/side-panel-chat.mjs', 'test:subscription-side-panel-chat'],
+  ['webextension-polyfill', 'test:subscription-browser'],
   ['react-i18next', 'test:subscription-i18n'],
 ])
 
@@ -15,29 +15,26 @@ const useConfigStubs = new Map([
 ])
 
 const sources = {
-  'test:subscription-conversation-card': `
-    export default function ConversationCard(props) {
-      globalThis.__FLOATING_SUBSCRIPTION_TEST__.onCloseBySession.set(props.session.id, props.onClose)
-      return null
+  'test:subscription-side-panel-chat': `
+    export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'
+  `,
+  'test:subscription-selection-tools': `
+    export const config = {
+      testTool: {
+        icon: globalThis.__FLOATING_SUBSCRIPTION_TEST__?.toolIcon,
+        label: 'Test Tool',
+      },
     }
   `,
-  'test:subscription-selection-tools': 'export const config = {}',
   'test:subscription-utils': `
     export const getClientPosition = () => ({ x: 0, y: 0 })
     export const isMobile = () => true
-    export const setElementPositionInViewport = (_container, x, y) => ({ x, y })
-  `,
-  'test:subscription-draggable': `
-    export default function Draggable(props) {
-      return props.children
-    }
   `,
   'test:subscription-i18n': 'export const useTranslation = () => ({ t: (value) => value })',
   'test:subscription-config': `
     export const defaultConfig = {
-      alwaysPinWindow: false,
       themeMode: 'light',
-      activeSelectionTools: [],
+      activeSelectionTools: ['testTool'],
       customSelectionTools: [],
     }
     export const getUserConfig = async () => defaultConfig
@@ -45,6 +42,9 @@ const sources = {
   'test:subscription-browser': `
     const state = globalThis.__FLOATING_SUBSCRIPTION_TEST__
     export default {
+      runtime: {
+        sendMessage: async () => ({ ok: true }),
+      },
       storage: {
         local: {
           onChanged: {
@@ -63,10 +63,6 @@ const sources = {
 
 export async function resolve(specifier, context, nextResolve) {
   if (context.parentURL?.endsWith('/src/components/FloatingToolbar/index.jsx')) {
-    if (specifier === '../../hooks/use-clamp-window-size') {
-      return nextResolve('../../hooks/use-clamp-window-size.mjs', context)
-    }
-
     const stubUrl = floatingToolbarStubs.get(specifier)
     if (stubUrl) return { url: stubUrl, shortCircuit: true }
   }

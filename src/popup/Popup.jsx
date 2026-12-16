@@ -1,4 +1,3 @@
-import '@picocss/pico'
 import { useEffect, useRef, useState } from 'react'
 import {
   defaultConfig,
@@ -6,12 +5,9 @@ import {
   getUserConfig,
   setUserConfig,
 } from '../config/index.mjs'
-import { Tab, TabList, TabPanel, Tabs } from 'react-tabs'
-import 'react-tabs/style/react-tabs.css'
 import './styles.scss'
 import { MarkGithubIcon } from '@primer/octicons-react'
 import Browser from 'webextension-polyfill'
-import { useWindowTheme } from '../hooks/use-window-theme.mjs'
 import { isMobile } from '../utils/index.mjs'
 import { useTranslation } from 'react-i18next'
 import {
@@ -24,42 +20,43 @@ import { GeneralPart } from './sections/GeneralPart'
 import { FeaturePages } from './sections/FeaturePages'
 import { AdvancedPart } from './sections/AdvancedPart'
 import { ModulesPart } from './sections/ModulesPart'
+import { Tabs } from '../components/ui/Tabs.jsx'
+
+const logo = Browser.runtime.getURL('logo.png')
 
 // eslint-disable-next-line react/prop-types
 function Footer({ currentVersion, latestVersion }) {
   const { t } = useTranslation()
 
   return (
-    <div className="footer">
-      <div>
-        {`${t('Current Version')}: ${currentVersion} `}
-        {currentVersion >= latestVersion ? (
-          `(${t('Latest')})`
-        ) : (
-          <>
-            ({`${t('Latest')}: `}
+    <footer className="cgb-popup-footer">
+      <div className="cgb-popup-footer__version">
+        <span>{`${t('Current Version')}: ${currentVersion}`}</span>
+        {currentVersion && latestVersion ? (
+          currentVersion >= latestVersion ? (
+            <span className="cgb-badge cgb-badge--success">{t('Latest')}</span>
+          ) : (
             <a
+              className="cgb-badge cgb-badge--accent"
               href={'https://github.com/ChatGPTBox-dev/chatGPTBox/releases/tag/v' + latestVersion}
               target="_blank"
               rel="nofollow noopener noreferrer"
             >
-              {latestVersion}
+              {`${t('Latest')}: ${latestVersion}`}
             </a>
-            )
-          </>
-        )}
+          )
+        ) : null}
       </div>
-      <div>
-        <a
-          href="https://github.com/ChatGPTBox-dev/chatGPTBox"
-          target="_blank"
-          rel="nofollow noopener noreferrer"
-        >
-          <span>{t('Help | Changelog ')}</span>
-          <MarkGithubIcon />
-        </a>
-      </div>
-    </div>
+      <a
+        className="cgb-popup-footer__link"
+        href="https://github.com/ChatGPTBox-dev/chatGPTBox"
+        target="_blank"
+        rel="nofollow noopener noreferrer"
+      >
+        <span>{t('Help | Changelog ')}</span>
+        <MarkGithubIcon size={15} aria-hidden="true" />
+      </a>
+    </footer>
   )
 }
 
@@ -70,14 +67,9 @@ function Popup() {
   const [currentVersion, setCurrentVersion] = useState('')
   const [latestVersion, setLatestVersion] = useState('')
   const [tabIndex, setTabIndex] = useState(0)
-  const theme = useWindowTheme()
   const initialConfigLoadGateRef = useRef(null)
   if (!initialConfigLoadGateRef.current) {
-    let resolve
-    const promise = new Promise((nextResolve) => {
-      resolve = nextResolve
-    })
-    initialConfigLoadGateRef.current = { promise, resolve }
+    initialConfigLoadGateRef.current = Promise.withResolvers()
   }
   const updateConfigRequestIdRef = useRef(0)
   const latestTouchedRequestByKeyRef = useRef({})
@@ -135,18 +127,20 @@ function Popup() {
       i18n.changeLanguage(lang)
     })
     setCurrentVersion(Browser.runtime.getManifest().version.replace('v', ''))
-    fetch('https://api.github.com/repos/ChatGPTBox-dev/chatGPTBox/releases/latest').then(
-      (response) =>
-        response.json().then((data) => {
-          setLatestVersion(data.tag_name.replace('v', ''))
-        }),
-    )
+    fetch('https://api.github.com/repos/ChatGPTBox-dev/chatGPTBox/releases/latest')
+      .then((response) => response.json())
+      .then((data) => {
+        if (data?.tag_name) setLatestVersion(data.tag_name.replace('v', ''))
+      })
+      .catch(() => {
+        // Ignore offline or rate-limited GitHub release checks.
+      })
     const initialConfigLoadGate = initialConfigLoadGateRef.current
     getUserConfig()
-      .then((config) => {
-        persistedConfigRef.current = config
-        latestConfigRef.current = config
-        setConfig(config)
+      .then((loadedConfig) => {
+        persistedConfigRef.current = loadedConfig
+        latestConfigRef.current = loadedConfig
+        setConfig(loadedConfig)
       })
       .catch((error) => {
         console.error('[popup] Failed to load initial config', error)
@@ -158,52 +152,83 @@ function Popup() {
   }, [])
 
   useEffect(() => {
-    document.documentElement.dataset.theme = config.themeMode === 'auto' ? theme : config.themeMode
-  }, [config.themeMode, theme])
+    document.documentElement.dataset.theme = config.themeMode || 'auto'
+  }, [config.themeMode])
+
+  useEffect(() => {
+    if (i18n.language) {
+      document.documentElement.lang = i18n.language
+    }
+  }, [i18n.language])
 
   const search = new URLSearchParams(window.location.search)
-  const popup = !isMobile() && search.get('popup') // manifest v2
+  const isPopupMode = !isMobile() && search.get('popup') === 'true'
+
+  const tabItems = [
+    {
+      id: 'general',
+      label: t('General'),
+      content: (
+        <GeneralPart
+          config={config}
+          updateConfig={updateConfig}
+          getPersistedConfig={getPersistedConfig}
+          getCommittedConfig={getCommittedConfig}
+          setTabIndex={setTabIndex}
+        />
+      ),
+    },
+    {
+      id: 'feature-pages',
+      label: t('Feature Pages'),
+      content: <FeaturePages config={config} updateConfig={updateConfig} />,
+    },
+    {
+      id: 'modules',
+      label: t('Modules'),
+      content: <ModulesPart config={config} updateConfig={updateConfig} />,
+    },
+    {
+      id: 'advanced',
+      label: t('Advanced'),
+      content: <AdvancedPart config={config} updateConfig={updateConfig} />,
+    },
+  ]
 
   return (
-    <div className={popup === 'true' ? 'container-popup-mode' : 'container-page-mode'}>
-      {configLoaded ? (
-        <form style="width:100%;">
-          <Tabs
-            selectedTabClassName="popup-tab--selected"
-            selectedIndex={tabIndex}
-            onSelect={(index) => {
-              setTabIndex(index)
+    <div
+      className={`cgb-root cgb-popup-shell ${
+        isPopupMode ? 'container-popup-mode' : 'container-page-mode'
+      }`}
+      data-theme={config.themeMode || 'auto'}
+    >
+      <header className="cgb-popup-header">
+        <div className="cgb-popup-header__brand">
+          <img src={logo} alt="" width="24" height="24" className="cgb-popup-header__logo" />
+          <h1 className="cgb-popup-header__title">ChatGPTBox</h1>
+        </div>
+        {currentVersion ? <span className="cgb-badge">v{currentVersion}</span> : null}
+      </header>
+
+      <main className="cgb-popup-main">
+        {configLoaded ? (
+          <form
+            className="cgb-popup-form"
+            onSubmit={(event) => {
+              event.preventDefault()
             }}
           >
-            <TabList>
-              <Tab className="popup-tab">{t('General')}</Tab>
-              <Tab className="popup-tab">{t('Feature Pages')}</Tab>
-              <Tab className="popup-tab">{t('Modules')}</Tab>
-              <Tab className="popup-tab">{t('Advanced')}</Tab>
-            </TabList>
+            <Tabs
+              ariaLabel="Settings sections"
+              items={tabItems}
+              selectedIndex={tabIndex}
+              onSelect={setTabIndex}
+              variant="underline"
+            />
+          </form>
+        ) : null}
+      </main>
 
-            <TabPanel>
-              <GeneralPart
-                config={config}
-                updateConfig={updateConfig}
-                getPersistedConfig={getPersistedConfig}
-                getCommittedConfig={getCommittedConfig}
-                setTabIndex={setTabIndex}
-              />
-            </TabPanel>
-            <TabPanel>
-              <FeaturePages config={config} updateConfig={updateConfig} />
-            </TabPanel>
-            <TabPanel>
-              <ModulesPart config={config} updateConfig={updateConfig} />
-            </TabPanel>
-            <TabPanel>
-              <AdvancedPart config={config} updateConfig={updateConfig} />
-            </TabPanel>
-          </Tabs>
-        </form>
-      ) : null}
-      <br />
       <Footer currentVersion={currentVersion} latestVersion={latestVersion} />
     </div>
   )
