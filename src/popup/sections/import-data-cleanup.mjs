@@ -140,12 +140,20 @@ export function prepareImportData(data) {
   return { normalizedData, keysToRemove }
 }
 
-export async function importDataIntoStorage(storageArea, data) {
+export async function importDataIntoStorage(storageArea, data, { replaceSessions } = {}) {
   const { normalizedData, keysToRemove } = prepareImportData(data)
 
   await preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
 
-  await storageArea.set(normalizedData)
+  const { sessions, ...otherData } = normalizedData
+  await storageArea.set(otherData)
+  // Imported history replaces existing history (explicit user action). It goes
+  // through the serialized session store so it cannot interleave with other
+  // session writes.
+  if (Array.isArray(sessions)) {
+    if (typeof replaceSessions === 'function') await replaceSessions(sessions)
+    else await storageArea.set({ sessions })
+  }
 
   if (keysToRemove.length > 0) {
     await storageArea.remove(keysToRemove)

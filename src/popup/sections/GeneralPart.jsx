@@ -22,6 +22,12 @@ import PropTypes from 'prop-types'
 import { config as menuConfig } from '../../content-script/menu-tools'
 import { PencilIcon } from '@primer/octicons-react'
 import { importDataIntoStorage } from './import-data-cleanup.mjs'
+import {
+  getSessions,
+  migrateSessions,
+  replaceSessions,
+  rollbackSessionMigration,
+} from '../../services/local-session.mjs'
 import { resolveOpenAICompatibleRequest } from '../../services/apis/provider-registry.mjs'
 import {
   getApiModeDisplayLabel,
@@ -43,7 +49,6 @@ import {
   createProviderSecretOverrideCommitSelectionSignature,
   hasSelectedModeOwnProviderSecretOverride,
   resolveProviderSecretTargetId,
-  rollbackProviderSecretOverrideSessionMigration,
 } from './provider-secret-utils.mjs'
 import { buildExportCredentialWarningMessage } from './VideoSummarySettings.jsx'
 
@@ -73,13 +78,6 @@ function getProviderApiKeySetupUrl(providerId) {
       return 'https://console.mistral.ai/api-keys'
     default:
       return ''
-  }
-}
-
-function normalizeLoadedSessionsResult(stored) {
-  return {
-    ok: true,
-    sessions: Array.isArray(stored?.sessions) ? stored.sessions : [],
   }
 }
 
@@ -187,8 +185,8 @@ export function GeneralPart({
 
   const loadLatestSessions = async () => {
     try {
-      const stored = await Browser.storage.local.get('sessions')
-      return normalizeLoadedSessionsResult(stored)
+      const sessions = await getSessions()
+      return { ok: true, sessions }
     } catch {
       return { ok: false, sessions: [] }
     }
@@ -245,7 +243,7 @@ export function GeneralPart({
           return
         }
         const latestSessions = committedSessionsResult.sessions
-        const updatedSessions = committedSessionsResult.migratedSessions
+        let updatedSessions = committedSessionsResult.migratedSessions
         if (
           !isOverrideCommitCurrent(
             commitGeneration,
@@ -257,9 +255,11 @@ export function GeneralPart({
           return
         }
 
-        if (updatedSessions !== latestSessions) {
+        if (sessionMigration) {
           try {
-            await Browser.storage.local.set({ sessions: updatedSessions })
+            // Apply inside the background queue against the latest sessions so a
+            // concurrent session update is not overwritten by this snapshot.
+            updatedSessions = await migrateSessions(sessionMigration)
           } catch (error) {
             console.error(
               '[popup] Failed to persist migrated sessions for provider override',
@@ -270,28 +270,15 @@ export function GeneralPart({
         }
 
         const rollbackMigratedSessions = async (message, error) => {
-          if (updatedSessions === latestSessions || !sessionMigration) return
+          if (!sessionMigration) return
           if (error) {
             console.error(message, error)
           } else {
             console.error(message)
           }
 
-          const currentSessionsResult = await loadLatestSessions()
-          if (!currentSessionsResult.ok) {
-            console.error(
-              '[popup] Failed to reload sessions for provider override selective rollback',
-            )
-            return
-          }
-          const rolledBackSessions = rollbackProviderSecretOverrideSessionMigration(
-            currentSessionsResult.sessions,
-            latestSessions,
-            sessionMigration,
-          )
-          if (rolledBackSessions === currentSessionsResult.sessions) return
           try {
-            await Browser.storage.local.set({ sessions: rolledBackSessions })
+            await rollbackSessionMigration(sessionMigration, latestSessions)
           } catch (rollbackError) {
             console.error(
               '[popup] Failed to persist selective rollback for provider override sessions',
@@ -938,7 +925,7 @@ export function GeneralPart({
                   throw new Error('Invalid backup file')
                 }
 
-                await importDataIntoStorage(Browser.storage.local, parsedData)
+                await importDataIntoStorage(Browser.storage.local, parsedData, { replaceSessions })
                 window.location.reload()
               } catch (error) {
                 console.error('[popup] Failed to import data', error)

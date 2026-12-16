@@ -5,15 +5,67 @@ import {
   deleteSession,
   getSession,
   getSessions,
+  initDefaultSession,
   resetSessions,
+  replaceSessions,
   updateSession,
 } from '../../../src/services/local-session.mjs'
 import { initSession } from '../../../src/services/init-session.mjs'
+import { createSessionRouter } from '../../../src/background/session-router.mjs'
+import Browser from 'webextension-polyfill'
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i
 
 beforeEach(() => {
   globalThis.__TEST_BROWSER_SHIM__.clearStorage()
+  globalThis.__TEST_BROWSER_SHIM__.setSessionRouter(
+    createSessionRouter({
+      storage: Browser.storage.local,
+      defaultSessionFactory: initDefaultSession,
+      runtimeId: Browser.runtime.id,
+    }),
+  )
+})
+
+test('deleteSession with a missing id leaves the last session intact', async () => {
+  const s1 = initSession({ sessionName: 'First' })
+  const s2 = initSession({ sessionName: 'Second' })
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ sessions: [s1, s2] })
+
+  const remaining = await deleteSession('missing-id')
+
+  assert.deepEqual(
+    remaining.map((session) => session.sessionId),
+    [s1.sessionId, s2.sessionId],
+  )
+})
+
+test('concurrent updates through the router both survive', async () => {
+  const s1 = initSession({ sessionName: 'First' })
+  const s2 = initSession({ sessionName: 'Second' })
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ sessions: [s1, s2] })
+
+  await Promise.all([
+    updateSession({ ...s1, sessionName: 'First2' }),
+    updateSession({ ...s2, sessionName: 'Second2' }),
+  ])
+
+  const sessions = await getSessions()
+  assert.equal(sessions.find((session) => session.sessionId === s1.sessionId).sessionName, 'First2')
+  assert.equal(
+    sessions.find((session) => session.sessionId === s2.sessionId).sessionName,
+    'Second2',
+  )
+})
+
+test('replaceSessions replaces history through the store', async () => {
+  await createSession(initSession({ sessionName: 'Old' }))
+  const imported = [initSession({ sessionName: 'Imported' })]
+
+  const sessions = await replaceSessions(imported)
+
+  assert.deepEqual(sessions, imported)
+  assert.equal(globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions.length, 1)
 })
 
 test('createSession without argument creates a new default session', async () => {

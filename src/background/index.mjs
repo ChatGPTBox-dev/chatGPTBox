@@ -52,6 +52,12 @@ import {
   OPEN_SIDE_PANEL_CHAT_TYPE,
   createSidePanelChatController,
 } from './side-panel-chat.mjs'
+import { createSessionRouter, SESSION_STORE_REQUEST_TYPE } from './session-router.mjs'
+import { initDefaultSession } from '../services/local-session.mjs'
+import {
+  applyProviderSecretOverrideSessionMigration,
+  rollbackProviderSecretOverrideSessionMigration,
+} from '../popup/sections/provider-secret-utils.mjs'
 import { generateAnswersWithBardWebApi } from '../services/apis/bard-web.mjs'
 import { generateAnswersWithClaudeWebApi } from '../services/apis/claude-web.mjs'
 import { generateAnswersWithMoonshotWebApi } from '../services/apis/moonshot-web.mjs'
@@ -243,8 +249,19 @@ const videoSummaryRouter = createVideoSummaryRouter({
   logger: videoSummaryLogger,
   startupReady: videoSummaryStartupReady,
 })
+const sessionRouter = createSessionRouter({
+  storage: Browser.storage.local,
+  defaultSessionFactory: initDefaultSession,
+  runtimeId: Browser.runtime.id,
+  migrationAppliers: {
+    migrate: applyProviderSecretOverrideSessionMigration,
+    rollback: rollbackProviderSecretOverrideSessionMigration,
+  },
+})
 const sidePanelChat = createSidePanelChatController({
   logger: videoSummaryLogger,
+  createSessionImpl: sessionRouter.store.create,
+  initDefaultSessionImpl: initDefaultSession,
 })
 
 function getSenderUrl(sender) {
@@ -1073,6 +1090,9 @@ async function handleRuntimeMessage(message, sender) {
 }
 
 Browser.runtime.onMessage.addListener((message, sender) => {
+  if (message?.type === SESSION_STORE_REQUEST_TYPE) {
+    return sessionRouter.handle(message, sender)
+  }
   if (message?.type === OPEN_SIDE_PANEL_CHAT_TYPE) {
     if (!isTrustedExtensionSender(sender)) {
       console.warn('[background] Rejecting OPEN_SIDE_PANEL_CHAT from untrusted sender:', sender)

@@ -1,5 +1,10 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
+import Browser from 'webextension-polyfill'
+import { getSessions } from '../../../src/services/local-session.mjs'
+import { initSession } from '../../../src/services/init-session.mjs'
+import { initDefaultSession } from '../../../src/services/local-session.mjs'
+import { createSessionRouter } from '../../../src/background/session-router.mjs'
 import {
   applySelectedProviderToApiMode,
   applyDeletedProviderSecrets,
@@ -820,6 +825,30 @@ test('loadSavedConversationState keeps provider guards fail-closed when saved co
   assert.deepEqual(result.sessions, [])
   assert.equal(result.sessionsLoaded, false)
   assert.match(String(result.error), /storage unavailable/)
+})
+
+test('loadSavedConversationState receives sessions when wired to the real getSessions loader', async () => {
+  globalThis.__TEST_BROWSER_SHIM__.clearStorage()
+  globalThis.__TEST_BROWSER_SHIM__.setSessionRouter(
+    createSessionRouter({
+      storage: Browser.storage.local,
+      defaultSessionFactory: initDefaultSession,
+      runtimeId: Browser.runtime.id,
+    }),
+  )
+  const saved = initSession({ sessionName: 'Saved' })
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ sessions: [saved] })
+
+  // ApiModes must adapt the array returned by getSessions into the
+  // { sessions } shape this helper expects.
+  const result = await loadSavedConversationState(async () => ({ sessions: await getSessions() }))
+
+  assert.equal(result.sessionsLoaded, true)
+  assert.equal(result.error, null)
+  assert.deepEqual(
+    result.sessions.map((session) => session.sessionId),
+    [saved.sessionId],
+  )
 })
 
 test('persistApiModeConfigUpdate only runs success effects after config write succeeds', async () => {

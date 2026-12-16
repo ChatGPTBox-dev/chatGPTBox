@@ -1,6 +1,7 @@
 import { useTranslation } from 'react-i18next'
 import PropTypes from 'prop-types'
 import Browser from 'webextension-polyfill'
+import { getSessions } from '../../services/local-session.mjs'
 import { getApiModesFromConfig, isApiModeSelected, modelNameToDesc } from '../../utils/index.mjs'
 import { PencilIcon, TrashIcon } from '@primer/octicons-react'
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -118,7 +119,7 @@ export function ApiModes({ config, updateConfig }) {
       setSessionsLoaded(true)
     }
 
-    loadSavedConversationState(() => Browser.storage.local.get('sessions')).then(
+    loadSavedConversationState(async () => ({ sessions: await getSessions() })).then(
       ({ sessions, sessionsLoaded, error }) => {
         if (!isMounted) return
         if (error) {
