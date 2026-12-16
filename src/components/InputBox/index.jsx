@@ -13,10 +13,10 @@ import {
 } from './resize.mjs'
 import { shouldHandleInputAction } from './input-action.mjs'
 
-export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir }) {
+export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, initialValue = '' }) {
   const { t } = useTranslation()
   const autoId = useId()
-  const [value, setValue] = useState('')
+  const [value, setValue] = useState(initialValue)
   const inputRef = useRef(null)
   const resizeHandleRef = useRef(null)
   const resizeStartRef = useRef(null)
@@ -26,7 +26,10 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir }) {
   const inputId = hasTopResizeHandle ? 'chatgptbox-independent-input' : autoId
 
   useEffect(() => {
-    inputRef.current?.focus()
+    const input = inputRef.current
+    if (!input) return
+    input.focus()
+    input.setSelectionRange(input.value.length, input.value.length)
   }, [])
 
   const getMaxInputHeight = () => {
@@ -200,6 +203,7 @@ InputBox.propTypes = {
   onSubmit: PropTypes.func.isRequired,
   enabled: PropTypes.bool.isRequired,
   reverseResizeDir: PropTypes.bool,
+  initialValue: PropTypes.string,
   postMessage: PropTypes.func.isRequired,
 }
 

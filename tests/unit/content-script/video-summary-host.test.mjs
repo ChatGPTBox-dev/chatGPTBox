@@ -134,7 +134,7 @@ function createHostFixture({ identity, isPageCurrent = () => true, title = 'Titl
   const target = document.createElement('div')
   document.body.append(target)
   const host = mountVideoSummaryHost({
-    platform: 'youtube',
+    platform: pageIdentity.platform,
     pageIdentity,
     pageGeneration: 9,
     isPageCurrent,
@@ -465,17 +465,17 @@ test('downloads the selected subtitle track before summary generation', async ()
 
 test('archive and download share serialized Markdown while host metadata stays plain', async () => {
   const title = 'Plain <script> title / archive'
-  const identity = { platform: 'youtube', videoId: 'sink-wiring', mediaId: 'sink-wiring' }
+  const identity = { platform: 'bilibili', videoId: 'BV1test', mediaId: '321' }
   const { host, port } = createHostFixture({ identity, title })
   await flush()
   void globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps
-    .get('youtube')
+    .get('bilibili')
     .onChooseSource('native-subtitle')
   await flush()
   await flush()
   const start = port.messages.find((message) => message.type === 'START_TASK')
   const fence = {
-    owner: { tabId: 7, documentId: 'doc-7', platform: 'youtube', mediaId: identity.mediaId },
+    owner: { tabId: 7, documentId: 'doc-7', platform: 'bilibili', mediaId: identity.mediaId },
     taskId: start.taskId,
     generation: 1,
     attempt: 1,
@@ -506,7 +506,7 @@ test('archive and download share serialized Markdown while host metadata stays p
     },
   })
   await flush()
-  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('youtube')
+  const props = globalThis.__VIDEO_SUMMARY_HOST_TEST__.viewProps.get('bilibili')
   await props.onArchive()
   await props.onDownloadMarkdown()
   await props.onDownloadTranscript()
@@ -528,18 +528,20 @@ test('archive and download share serialized Markdown while host metadata stays p
   assert.equal(session.conversationRecords[0].answer, expectedMarkdown)
   assert.equal(await readBlob(markdownBlob), expectedMarkdown)
   assert.equal(await readBlob(transcriptBlob), '[00:00:00.000 - 00:00:01.000] hello')
-  assert.equal(session.sessionName, `YouTube summary: ${title}`)
-  assert.equal(session.question, `Summarize the YouTube video "${title}".`)
+  assert.equal(session.sessionName, `Bilibili summary: ${title}`)
+  assert.equal(session.question, `Summarize the Bilibili video "${title}".`)
   assert.equal(markdownFilename, 'plain--script--title---archive.md')
   assert.equal(transcriptFilename, 'plain--script--title---archive-transcript.txt')
   assert.equal(transcriptBlob.type, 'text/plain;charset=utf-8')
   assert.equal(globalThis.__VIDEO_SUMMARY_HOST_TEST__.markdownInputs.at(-1).title, title)
   const askMessage = globalThis.__VIDEO_SUMMARY_HOST_TEST__.sentMessages.at(-1)
   assert.equal(askMessage.type, 'OPEN_SIDE_PANEL_CHAT')
-  const prompt = askMessage.data.prompt
-  assert.match(prompt, /Key content:/)
-  assert.match(prompt, /Claim with supporting evidence/)
-  assert.doesNotMatch(prompt, /Key points:/)
+  assert.equal(askMessage.data.sessionName, `Bilibili Q&A: ${title}`)
+  assert.equal(askMessage.data.prompt, undefined)
+  assert.match(askMessage.data.draft, /Key content:/)
+  assert.match(askMessage.data.draft, /Claim with supporting evidence/)
+  assert.match(askMessage.data.draft, /\nQuestion: $/)
+  assert.doesNotMatch(askMessage.data.draft, /First line|Second.line/s)
   host.dispose()
 })
 

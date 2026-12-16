@@ -81,7 +81,7 @@ export function createSidePanelChatController({
     return await cropTextImpl(rawPrompt)
   }
 
-  async function buildRequest({ tab, itemId, selectionText, prompt, session, sessionName }) {
+  async function buildRequest({ tab, itemId, selectionText, prompt, draft, session, sessionName }) {
     if (session && typeof session === 'object') {
       const saved = await createSessionImpl(session)
       return {
@@ -91,8 +91,8 @@ export function createSidePanelChatController({
       }
     }
 
-    let resolvedPrompt = typeof prompt === 'string' ? prompt : ''
-    if (!resolvedPrompt && itemId) {
+    let resolvedPrompt = !draft && typeof prompt === 'string' ? prompt : ''
+    if (!draft && !resolvedPrompt && itemId) {
       if (itemId === 'summarizePage') {
         resolvedPrompt = await resolveSummaryPrompt(tab)
       } else if (itemId in selectionPrompts) {
@@ -107,6 +107,7 @@ export function createSidePanelChatController({
       id: generateId(),
       sessionId: saved.session.sessionId,
       prompt: resolvedPrompt || null,
+      ...(draft ? { draft } : {}),
     }
   }
 
@@ -120,6 +121,7 @@ export function createSidePanelChatController({
     itemId = null,
     selectionText = '',
     prompt = null,
+    draft = null,
     session = null,
     sessionName = null,
   } = {}) {
@@ -137,6 +139,7 @@ export function createSidePanelChatController({
         itemId,
         selectionText,
         prompt,
+        draft,
         session,
         sessionName,
       })

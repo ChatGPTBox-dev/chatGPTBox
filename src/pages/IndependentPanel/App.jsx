@@ -37,7 +37,7 @@ function App() {
   const [sessions, setSessions] = useState([])
   const [sessionId, setSessionId] = useState(null)
   const [currentSession, setCurrentSession] = useState(null)
-  const [activePrompt, setActivePrompt] = useState(null)
+  const [activeRequest, setActiveRequest] = useState(null)
   const [renderContent, setRenderContent] = useState(false)
   const currentPort = useRef(null)
   const handledRequestIdsRef = useRef(new Set())
@@ -55,16 +55,16 @@ function App() {
   }, [])
 
   const setSessionIdSafe = useCallback(
-    async (nextSessionId, nextPrompt = null) => {
+    async (nextSessionId, nextRequest = null) => {
       stopCurrentPort()
       const { session, currentSessions } = await getSession(nextSessionId)
       setSessions(currentSessions)
       if (session) {
-        setActivePrompt(nextPrompt)
+        setActiveRequest(nextRequest)
         setSessionId(nextSessionId)
         setCurrentSession(session)
       } else if (currentSessions.length > 0) {
-        setActivePrompt(null)
+        setActiveRequest(null)
         setSessionId(currentSessions[0].sessionId)
         setCurrentSession(currentSessions[0])
       }
@@ -76,14 +76,7 @@ function App() {
     async (request) => {
       if (!request || !request.id || handledRequestIdsRef.current.has(request.id)) return
       handledRequestIdsRef.current.add(request.id)
-      const nextPrompt = request.prompt
-        ? {
-            sessionId: request.sessionId,
-            prompt: request.prompt,
-            requestId: request.id,
-          }
-        : null
-      await setSessionIdSafe(request.sessionId, nextPrompt)
+      await setSessionIdSafe(request.sessionId, request.prompt || request.draft ? request : null)
       if (window.innerWidth < 720) setSidebarOpen(false)
     },
     [setSessionIdSafe],
@@ -185,7 +178,7 @@ function App() {
     return () => {
       active = false
     }
-  }, [sessionId, activePrompt?.requestId])
+  }, [sessionId, activeRequest?.id])
 
   const exportConversations = async () => {
     const loadedSessions = await getSessions()
@@ -202,12 +195,10 @@ function App() {
     await setSessionIdSafe(reset[0].sessionId, null)
   }
 
-  const pendingQuestion =
-    currentSession && activePrompt && activePrompt.sessionId === currentSession.sessionId
-      ? activePrompt.prompt
-      : undefined
+  const pendingRequest =
+    activeRequest?.sessionId === currentSession?.sessionId ? activeRequest : null
   const cardKey = currentSession
-    ? `${currentSession.sessionId}:${activePrompt?.requestId || ''}`
+    ? `${currentSession.sessionId}:${pendingRequest?.id || ''}`
     : 'empty'
 
   return (
@@ -326,7 +317,8 @@ function App() {
               <ConversationCard
                 key={cardKey}
                 session={currentSession}
-                question={pendingQuestion}
+                question={pendingRequest?.draft ? undefined : pendingRequest?.prompt}
+                draft={pendingRequest?.draft}
                 notClampSize={true}
                 pageMode={true}
                 onUpdate={(port, session, cData) => {

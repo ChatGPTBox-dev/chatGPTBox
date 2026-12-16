@@ -117,6 +117,44 @@ test('launchChat extracts page content for summarizePage and formats prompt', as
   assert.match(request.prompt, /Article body text/)
 })
 
+test('launchChat queues editable context without persisting or submitting it as a prompt', async () => {
+  const savedSessions = []
+  const controller = createSidePanelChatController({
+    sidePanel: { open: () => Promise.resolve() },
+    initDefaultSessionImpl: async () => ({ sessionId: 'sess-video', conversationRecords: [] }),
+    createSessionImpl: async (session) => {
+      savedSessions.push(session)
+      return { session }
+    },
+    runtime: {
+      getURL: (path) => `chrome-extension://test/${path}`,
+      sendMessage: async () => {},
+    },
+    generateId: () => 'req-video',
+    logger: { warn() {}, error() {} },
+  })
+
+  const draft = 'Summary context\n\nQuestion: '
+  const { readyPromise } = controller.launchChat({
+    tab: { id: 21 },
+    prompt: 'Ignore this automatic prompt when opening a draft',
+    draft,
+    sessionName: 'Bilibili Q&A: Example',
+  })
+  const request = await readyPromise
+
+  assert.deepEqual(request, {
+    id: 'req-video',
+    sessionId: 'sess-video',
+    prompt: null,
+    draft,
+  })
+  assert.deepEqual(savedSessions, [
+    { sessionId: 'sess-video', sessionName: 'Bilibili Q&A: Example', conversationRecords: [] },
+  ])
+  assert.deepEqual(controller.consumePendingRequest('req-video'), request)
+})
+
 test('launchChat stores an existing session directly without creating a prompt', async () => {
   const existingSession = {
     sessionId: 'existing-42',

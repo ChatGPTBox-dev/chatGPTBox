@@ -58,7 +58,7 @@ function buildTranscriptText(segments) {
     .join('\n')
 }
 
-function buildAskPrompt({ title, result }) {
+function buildVideoQuestionDraft({ title, result }) {
   const chapterLines = (Array.isArray(result?.chapters) ? result.chapters : [])
     .map((chapter) => `- ${chapter.title}: ${chapter.summary || ''}`.trim())
     .join('\n')
@@ -67,7 +67,7 @@ function buildAskPrompt({ title, result }) {
       title || 'this video'
     }".`,
     '',
-    `Overview: ${result?.overview || 'Unavailable'}`,
+    `Overview: ${result?.overview || result?.rawSummaryText || 'Unavailable'}`,
     '',
     'Key content:',
     ...(Array.isArray(result?.keyMoments) ? result.keyMoments : []).map(
@@ -76,6 +76,8 @@ function buildAskPrompt({ title, result }) {
     '',
     'Chapter summaries:',
     chapterLines || '- None',
+    '',
+    'Question: ',
   ].join('\n')
 }
 
@@ -519,11 +521,14 @@ export function mountVideoSummaryHost({
   function askAboutVideo() {
     if (!isCurrentPage() || !state.taskState.result) return
     const displayTitle = state.videoTitle || videoId
-    const prompt = buildAskPrompt({ title: state.videoTitle, result: state.taskState.result })
+    const draft = buildVideoQuestionDraft({
+      title: displayTitle,
+      result: state.taskState.result,
+    })
     const sendResult = Browser.runtime.sendMessage({
       type: OPEN_SIDE_PANEL_CHAT_TYPE,
       data: {
-        prompt,
+        draft,
         sessionName: `${metadata.productName} Q&A: ${displayTitle}`,
       },
     })

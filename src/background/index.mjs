@@ -1042,6 +1042,7 @@ Browser.runtime.onMessage.addListener((message, sender) => {
       itemId: typeof data.itemId === 'string' ? data.itemId : null,
       selectionText: typeof data.selectionText === 'string' ? data.selectionText : '',
       prompt: typeof data.prompt === 'string' ? data.prompt : null,
+      draft: typeof data.draft === 'string' ? data.draft : null,
       session: data.session && typeof data.session === 'object' ? data.session : null,
       sessionName: typeof data.sessionName === 'string' ? data.sessionName : null,
     })
