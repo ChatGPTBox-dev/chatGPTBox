@@ -3,6 +3,7 @@ import PropTypes from 'prop-types'
 import { isMobile } from '../../utils'
 import { useTranslation } from 'react-i18next'
 import { getUserConfig } from '../../config/index.mjs'
+import { ArrowUpIcon, StopIcon } from '@primer/octicons-react'
 import {
   clampInputHeight,
   DEFAULT_INPUT_HEIGHT,
@@ -24,6 +25,7 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
   const [inputHeight, setInputHeight] = useState(DEFAULT_INPUT_HEIGHT)
   const [maxInputHeight, setMaxInputHeight] = useState(DEFAULT_INPUT_HEIGHT)
   const inputId = hasTopResizeHandle ? 'chatgptbox-independent-input' : autoId
+  const inputHintId = `${inputId}-hint`
 
   useEffect(() => {
     const input = inputRef.current
@@ -133,7 +135,7 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
   }
 
   return (
-    <div className="input-box cgb-composer">
+    <div className={`input-box cgb-composer ${hasTopResizeHandle ? 'cgb-composer--panel' : ''}`}>
       {hasTopResizeHandle && (
         <div
           ref={resizeHandleRef}
@@ -156,7 +158,9 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
       )}
       <div
         className={
-          hasTopResizeHandle ? 'input-resize-content cgb-composer__shell' : 'cgb-composer__shell'
+          hasTopResizeHandle
+            ? 'input-resize-content cgb-composer__shell cgb-composer__shell--panel'
+            : 'cgb-composer__shell'
         }
         style={hasTopResizeHandle ? { height: `${inputHeight}px` } : undefined}
       >
@@ -169,6 +173,7 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
           ref={inputRef}
           disabled={false}
           enterKeyHint="send"
+          aria-describedby={hasTopResizeHandle ? inputHintId : undefined}
           className={
             hasTopResizeHandle ? 'interact-input' : 'interact-input cgb-textarea--autogrow'
           }
@@ -177,7 +182,9 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
             minHeight: `${MIN_INPUT_HEIGHT}px`,
           }}
           placeholder={
-            enabled
+            hasTopResizeHandle
+              ? t('Type your message...')
+              : enabled
               ? t('Type your question here\nEnter to send, shift + enter to break line')
               : t('Type your question here\nEnter to stop generating\nShift + enter to break line')
           }
@@ -185,14 +192,33 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
           onChange={(e) => setValue(e.target.value)}
           onKeyDown={handleKeyDownOrClick}
         />
+        {hasTopResizeHandle && (
+          <div className="cgb-composer__hint" id={inputHintId}>
+            <span>{enabled ? t('Enter to send') : t('Enter to stop generating')}</span>
+            <span aria-hidden="true">·</span>
+            <span>{t('Shift + Enter for a new line')}</span>
+          </div>
+        )}
         <button
           type="button"
-          className={`submit-button cgb-btn cgb-btn--compact ${
+          className={`submit-button cgb-composer__submit cgb-btn cgb-btn--compact ${
             enabled ? 'cgb-btn--primary' : 'cgb-btn--danger-solid'
           }`}
+          title={enabled ? t('Ask') : t('Stop')}
+          aria-label={enabled ? t('Ask') : t('Stop')}
           onClick={handleKeyDownOrClick}
         >
-          {enabled ? t('Ask') : t('Stop')}
+          {hasTopResizeHandle ? (
+            enabled ? (
+              <ArrowUpIcon size={18} aria-hidden="true" />
+            ) : (
+              <StopIcon size={16} aria-hidden="true" />
+            )
+          ) : enabled ? (
+            t('Ask')
+          ) : (
+            t('Stop')
+          )}
         </button>
       </div>
     </div>

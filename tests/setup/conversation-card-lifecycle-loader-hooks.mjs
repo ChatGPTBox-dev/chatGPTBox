@@ -32,6 +32,7 @@ const iconExports = `
   export const MoveToBottomIcon = () => null
   export const SearchIcon = () => null
   export const SidebarExpandIcon = () => null
+  export const SparkleFillIcon = () => null
 `
 
 const sources = {

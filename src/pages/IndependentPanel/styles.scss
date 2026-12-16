@@ -19,11 +19,15 @@
 
 @layer cgb.surfaces {
   .IndependentPanel {
+    --cgb-panel-canvas: light-dark(oklch(97.7% 0.007 255), oklch(18.5% 0.01 260));
+    --cgb-panel-border: light-dark(oklch(91% 0.012 255), oklch(33% 0.014 260));
+    --cgb-panel-glow: light-dark(oklch(84% 0.09 255 / 0.28), oklch(48% 0.12 258 / 0.2));
+
     display: flex;
     flex-direction: column;
     inline-size: 100%;
     block-size: 100dvb;
-    background-color: var(--cgb-bg-canvas);
+    background-color: var(--cgb-panel-canvas);
     color: var(--cgb-text-primary);
     container: cgb-panel / inline-size;
   }
@@ -32,11 +36,11 @@
     display: flex;
     align-items: center;
     justify-content: space-between;
-    gap: var(--cgb-space-2);
-    min-block-size: 3.25rem;
-    padding-block: 0.5rem;
-    padding-inline: 0.75rem;
-    border-block-end: 1px solid var(--cgb-border-subtle);
+    gap: var(--cgb-space-3);
+    min-block-size: 3.75rem;
+    padding-block: 0.625rem;
+    padding-inline: 1rem;
+    border-block-end: 1px solid var(--cgb-panel-border);
     background-color: var(--cgb-bg-surface);
     flex-shrink: 0;
   }
@@ -45,14 +49,51 @@
   .cgb-panel-topbar__actions {
     display: flex;
     align-items: center;
-    gap: 0.375rem;
+    gap: 0.5rem;
+  }
+
+  .cgb-panel-topbar__start {
+    min-inline-size: 0;
+  }
+
+  .cgb-panel-topbar__actions {
+    flex-shrink: 0;
+  }
+
+  .cgb-panel-brand {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+    min-inline-size: 0;
+  }
+
+  .cgb-panel-brand__logo {
+    box-sizing: border-box;
+    inline-size: 2rem;
+    block-size: 2rem;
+    padding: 0.25rem;
+    border: 1px solid color-mix(in oklab, var(--cgb-accent) 14%, transparent);
+    border-radius: 0.625rem;
+    background-color: var(--cgb-accent-soft);
+    box-shadow: var(--cgb-shadow-sm);
   }
 
   .cgb-panel-topbar__title {
     margin: 0;
     font-size: 0.9375rem;
-    font-weight: 600;
+    font-weight: 650;
+    letter-spacing: -0.015em;
     color: var(--cgb-text-primary);
+  }
+
+  .cgb-panel-topbar__new-chat {
+    flex-shrink: 0;
+    min-block-size: 2.125rem;
+    padding-inline: 0.75rem;
+    border-radius: 0.625rem;
+    font-weight: 600;
+    white-space: nowrap;
+    box-shadow: 0 3px 10px color-mix(in oklab, var(--cgb-accent) 22%, transparent);
   }
 
   .cgb-panel-workspace {
@@ -73,7 +114,7 @@
     flex: 0 0 16.5rem;
     inline-size: 16.5rem;
     block-size: 100%;
-    border-inline-end: 1px solid var(--cgb-border-subtle);
+    border-inline-end: 1px solid var(--cgb-panel-border);
     background-color: var(--cgb-bg-surface);
     overflow: hidden;
 
@@ -89,7 +130,7 @@
     overscroll-behavior: contain;
     scrollbar-color: var(--cgb-scrollbar-thumb) var(--cgb-scrollbar-track);
     scrollbar-gutter: stable;
-    padding: 0.5rem;
+    padding: 0.625rem;
   }
 
   .cgb-session-list {
@@ -107,7 +148,7 @@
     gap: 0.25rem;
     padding-inline-end: 0.25rem;
     border: 1px solid transparent;
-    border-radius: var(--cgb-radius-sm);
+    border-radius: 0.625rem;
     background-color: transparent;
     transition: background-color var(--cgb-duration-fast) var(--cgb-ease-standard);
 
@@ -118,8 +159,9 @@
     }
 
     &.is-active {
-      border-color: var(--cgb-border-subtle);
+      border-color: transparent;
       background-color: var(--cgb-accent-soft);
+      box-shadow: inset 2px 0 0 var(--cgb-accent);
 
       .cgb-session-item__select {
         color: var(--cgb-accent);
@@ -135,7 +177,7 @@
     padding-block: 0.375rem;
     padding-inline: 0.625rem;
     border: 0;
-    border-radius: var(--cgb-radius-sm);
+    border-radius: 0.625rem;
     background: transparent;
     color: var(--cgb-text-primary);
     font-family: inherit;
@@ -158,7 +200,7 @@
 
   .cgb-panel-sidebar__footer {
     padding: 0.625rem;
-    border-block-start: 1px solid var(--cgb-border-subtle);
+    border-block-start: 1px solid var(--cgb-panel-border);
     background-color: var(--cgb-bg-surface);
   }
 
@@ -171,8 +213,8 @@
     min-inline-size: 0;
     min-block-size: 0;
     display: flex;
-    padding: 0.625rem;
-    background-color: var(--cgb-bg-canvas);
+    padding: 0;
+    background-color: var(--cgb-panel-canvas);
   }
 
   .cgb-panel-chat-host {
@@ -200,7 +242,7 @@
     }
 
     .cgb-panel-main {
-      padding: 0.375rem;
+      padding: 0;
     }
   }
 
@@ -212,10 +254,42 @@
   }
 
   .cgb-side-panel-tabs > .cgb-tablist {
-    padding-inline: 0.75rem;
-    padding-block: 0.375rem 0.5rem;
+    justify-self: start;
+    max-inline-size: calc(100% - 1.75rem);
+    margin-block: 0.75rem 0.625rem;
+    margin-inline: 0.875rem;
+    padding: 0.25rem;
+    border: 1px solid var(--cgb-panel-border);
+    border-radius: 0.875rem;
     background-color: var(--cgb-bg-surface);
-    border-block-end: 1px solid var(--cgb-border-subtle);
+    box-shadow: var(--cgb-shadow-sm);
+  }
+
+  .cgb-side-panel-tabs > .cgb-tablist .cgb-tab {
+    min-block-size: 2rem;
+    border-radius: 0.625rem;
+
+    > span {
+      display: inline-flex;
+      align-items: center;
+    }
+
+    &[aria-selected='true'] {
+      border-color: transparent;
+      background-color: var(--cgb-bg-elevated);
+      color: var(--cgb-text-primary);
+      box-shadow: var(--cgb-shadow-sm);
+
+      > span:first-child {
+        color: var(--cgb-accent);
+      }
+    }
+
+    @media (forced-colors: active) {
+      &[aria-selected='true'] {
+        border-color: ButtonText;
+      }
+    }
   }
 
   .cgb-side-panel-tabs > .cgb-tabpanel {
@@ -238,6 +312,284 @@
   /* The chat workspace keeps its own flex layout inside the tab panel. */
   .cgb-side-panel-tabs .cgb-panel-workspace {
     block-size: 100%;
+  }
+
+  .cgb-panel-chat-host .cgb-chat-card {
+    border: 0;
+    border-radius: 0;
+    background-color: transparent;
+    box-shadow: none;
+  }
+
+  .cgb-panel-chat-host .cgb-chat-header {
+    box-sizing: border-box;
+    flex-shrink: 0;
+    inline-size: calc(100% - 1.75rem);
+    min-block-size: 3rem;
+    margin-block-start: 0.25rem;
+    margin-inline: 0.875rem;
+    padding: 0.375rem 0.5rem;
+    border: 1px solid var(--cgb-panel-border);
+    border-radius: 0.875rem;
+    background-color: var(--cgb-bg-elevated);
+    box-shadow: var(--cgb-shadow-sm);
+  }
+
+  .cgb-panel-chat-host .cgb-chat-header__start {
+    flex: 1 1 auto;
+  }
+
+  .cgb-panel-chat-host .cgb-chat-header__end {
+    flex: 0 0 auto;
+    gap: 0.125rem;
+  }
+
+  .cgb-panel-chat-host .cgb-chat-header__logo {
+    box-sizing: border-box;
+    inline-size: 1.875rem;
+    block-size: 1.875rem;
+    padding: 0.25rem;
+    border-radius: 0.5rem;
+    background-color: var(--cgb-accent-soft);
+  }
+
+  .cgb-panel-chat-host .cgb-chat-model-select {
+    max-inline-size: 22rem;
+    min-block-size: 2rem;
+    padding-inline: 0.75rem;
+    border-color: transparent;
+    background-color: var(--cgb-bg-tonal);
+    font-size: 0.8125rem;
+    font-weight: 550;
+    text-overflow: ellipsis;
+
+    @media (hover: hover) {
+      &:hover {
+        background-color: var(--cgb-accent-soft);
+      }
+    }
+  }
+
+  .cgb-panel-chat-host .cgb-chat-body {
+    gap: 0.875rem;
+    padding: 1rem clamp(0.875rem, 2.5cqi, 1.5rem);
+    background-color: transparent;
+    scroll-padding-block: 1rem;
+  }
+
+  .cgb-panel-chat-host .cgb-msg {
+    inline-size: 100%;
+    max-inline-size: 56rem;
+    margin-inline: auto;
+    padding: 0;
+    border: 0;
+    background-color: transparent;
+  }
+
+  .cgb-panel-chat-host .cgb-msg--question {
+    inline-size: fit-content;
+    max-inline-size: min(85%, 42rem);
+    margin-inline-end: max(0px, calc((100% - 56rem) / 2));
+    padding: 0.75rem 1rem;
+    border-radius: 1rem 1rem 0.25rem 1rem;
+    background-color: var(--cgb-accent-soft);
+  }
+
+  .cgb-panel-chat-host .cgb-msg__header {
+    min-block-size: 1.5rem;
+  }
+
+  .cgb-chat-empty {
+    display: flex;
+    flex: 1 1 auto;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-block-size: 16rem;
+    padding: 2rem 1rem 4rem;
+    text-align: center;
+
+    @media (prefers-reduced-motion: no-preference) {
+      animation: cgb-panel-empty-enter 360ms var(--cgb-ease-standard) both;
+    }
+  }
+
+  .cgb-chat-empty__visual {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: 6.5rem;
+    block-size: 6.5rem;
+    margin-block-end: 1rem;
+  }
+
+  .cgb-chat-empty__halo {
+    position: absolute;
+    inset: 0;
+    border-radius: 50%;
+    background: radial-gradient(circle, var(--cgb-panel-glow), transparent 68%);
+  }
+
+  .cgb-chat-empty__logo-wrap {
+    position: relative;
+    display: grid;
+    place-items: center;
+    inline-size: 4.5rem;
+    block-size: 4.5rem;
+    border: 1px solid color-mix(in oklab, var(--cgb-accent) 16%, var(--cgb-panel-border));
+    border-radius: 1.375rem;
+    background-color: var(--cgb-bg-elevated);
+    box-shadow: 0 12px 36px color-mix(in oklab, var(--cgb-accent) 14%, transparent),
+      var(--cgb-shadow-sm);
+    rotate: -4deg;
+
+    img {
+      inline-size: 2.375rem;
+      block-size: 2.375rem;
+      border-radius: 0.625rem;
+    }
+  }
+
+  .cgb-chat-empty__spark {
+    position: absolute;
+    inset-inline-end: 0.375rem;
+    inset-block-start: 0.625rem;
+    display: grid;
+    place-items: center;
+    inline-size: 1.875rem;
+    block-size: 1.875rem;
+    border: 3px solid var(--cgb-panel-canvas);
+    border-radius: 50%;
+    background-color: var(--cgb-accent);
+    color: var(--cgb-accent-on);
+    rotate: 8deg;
+  }
+
+  .cgb-chat-empty__title {
+    margin: 0;
+    color: var(--cgb-text-primary);
+    font-size: clamp(1.375rem, 1.125rem + 1cqi, 1.75rem);
+    font-weight: 650;
+    line-height: 1.25;
+    letter-spacing: -0.025em;
+    text-wrap: balance;
+  }
+
+  .cgb-chat-empty__description {
+    max-inline-size: 24rem;
+    margin: 0.625rem 0 0;
+    color: var(--cgb-text-secondary);
+    font-size: 0.875rem;
+    line-height: 1.6;
+    text-wrap: pretty;
+  }
+
+  .cgb-panel-chat-host .cgb-composer--panel {
+    flex-shrink: 0;
+    padding: 0 0.875rem 0.875rem;
+    border-block-start: 0;
+    background-color: transparent;
+  }
+
+  .cgb-composer--panel .input-resize-handle {
+    flex-basis: 0.75rem;
+    background-color: transparent;
+
+    &::after {
+      inline-size: 2rem;
+      block-size: 3px;
+      background-color: var(--cgb-border-subtle);
+    }
+  }
+
+  .cgb-panel-chat-host .cgb-composer__shell--panel {
+    display: block;
+    box-sizing: border-box;
+    inline-size: 100%;
+    min-block-size: 7.5rem;
+    padding: 0;
+    border: 1px solid var(--cgb-panel-border);
+    border-radius: 1.125rem;
+    background-color: var(--cgb-bg-elevated);
+    box-shadow: 0 8px 28px light-dark(oklch(25% 0.025 260 / 0.07), oklch(5% 0.01 260 / 0.28));
+    overflow: hidden;
+    transition: border-color var(--cgb-duration-fast) var(--cgb-ease-standard),
+      box-shadow var(--cgb-duration-fast) var(--cgb-ease-standard);
+
+    &:focus-within {
+      border-color: color-mix(in oklab, var(--cgb-accent) 65%, var(--cgb-panel-border));
+      box-shadow: 0 0 0 3px var(--cgb-accent-soft),
+        0 10px 30px light-dark(oklch(25% 0.025 260 / 0.08), oklch(5% 0.01 260 / 0.3));
+    }
+  }
+
+  .cgb-composer__shell--panel .interact-input {
+    display: block;
+    block-size: 100%;
+    padding: 0.875rem 1rem 2.75rem;
+    border: 0;
+    border-radius: 0;
+    background-color: transparent;
+    font-size: 0.9375rem;
+    line-height: 1.55;
+
+    &::placeholder {
+      color: var(--cgb-text-muted);
+      opacity: 1;
+    }
+
+    &:focus-visible {
+      border-color: transparent;
+      background-color: transparent;
+      outline: 0;
+    }
+  }
+
+  .cgb-composer__hint {
+    position: absolute;
+    inset-inline-start: 1rem;
+    inset-block-end: 1rem;
+    display: flex;
+    align-items: center;
+    gap: 0.375rem;
+    max-inline-size: calc(100% - 4.5rem);
+    color: var(--cgb-text-muted);
+    font-size: 0.6875rem;
+    line-height: 1.2;
+    white-space: nowrap;
+    pointer-events: none;
+  }
+
+  .cgb-composer--panel .cgb-composer__submit {
+    position: absolute;
+    inset-inline-end: 0.75rem;
+    inset-block-end: 0.625rem;
+    inline-size: 2.25rem;
+    block-size: 2.25rem;
+    min-inline-size: 2.25rem;
+    min-block-size: 2.25rem;
+    padding: 0;
+    border-radius: 50%;
+    box-shadow: 0 3px 10px color-mix(in oklab, var(--cgb-accent) 24%, transparent);
+
+    @media (pointer: coarse) {
+      inline-size: 2.75rem;
+      block-size: 2.75rem;
+      min-inline-size: 2.75rem;
+      min-block-size: 2.75rem;
+    }
+  }
+
+  @keyframes cgb-panel-empty-enter {
+    from {
+      opacity: 0;
+      translate: 0 8px;
+    }
+
+    to {
+      opacity: 1;
+      translate: 0 0;
+    }
   }
 
   /* Video summary page: an independent, full-width scrolling page. */
@@ -270,6 +622,60 @@
 
     p {
       margin: 0;
+    }
+  }
+
+  @container cgb-panel (inline-size < 26rem) {
+    .cgb-composer__hint > :nth-child(2),
+    .cgb-composer__hint > :last-child {
+      display: none;
+    }
+
+    .cgb-panel-chat-host .cgb-chat-header {
+      inline-size: calc(100% - 1.25rem);
+      margin-inline: 0.625rem;
+    }
+
+    .cgb-panel-chat-host .cgb-composer--panel {
+      padding-inline: 0.625rem;
+    }
+  }
+
+  @container cgb-panel (inline-size < 24rem) {
+    .cgb-panel-topbar__export {
+      position: absolute;
+      visibility: hidden;
+      pointer-events: none;
+    }
+  }
+
+  @container cgb-panel (inline-size < 22rem) {
+    .cgb-panel-topbar__title {
+      display: none;
+    }
+
+    .cgb-panel-brand {
+      gap: 0;
+    }
+  }
+
+  @container cgb-panel (inline-size > 60rem) {
+    .cgb-panel-chat-host .cgb-chat-header {
+      max-inline-size: 80rem;
+      margin-inline: auto;
+    }
+
+    .cgb-panel-chat-host .cgb-composer__shell--panel {
+      max-inline-size: 80rem;
+      margin-inline: auto;
+    }
+
+    .cgb-panel-chat-host .cgb-msg {
+      max-inline-size: 80rem;
+    }
+
+    .cgb-panel-chat-host .cgb-msg--question {
+      margin-inline-end: max(0px, calc((100% - 80rem) / 2));
     }
   }
 

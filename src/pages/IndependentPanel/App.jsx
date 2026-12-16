@@ -13,11 +13,13 @@ import '../../components/VideoSummaryView/styles.scss'
 import { useConfig } from '../../hooks/use-config.mjs'
 import { useTranslation } from 'react-i18next'
 import {
+  CommentDiscussionIcon,
   DesktopDownloadIcon,
   GearIcon,
   PlusIcon,
   SidebarCollapseIcon,
   SidebarExpandIcon,
+  VideoIcon,
 } from '@primer/octicons-react'
 import ConfirmButton from '../../components/ConfirmButton'
 import ConversationCard from '../../components/ConversationCard'
@@ -51,6 +53,7 @@ export function isVideoSummarySidePanel() {
 }
 
 const SIDE_PANEL_TABS = Object.freeze({ chat: 0, summary: 1 })
+const logo = Browser.runtime.getURL('logo.png')
 
 /**
  * Side panel "Video summary" page. Renders the shared VideoSummaryView once the
@@ -578,20 +581,23 @@ function App() {
               <SidebarExpandIcon size={16} aria-hidden="true" />
             )}
           </button>
-          <h1 className="cgb-panel-topbar__title">ChatGPTBox</h1>
+          <div className="cgb-panel-brand">
+            <img className="cgb-panel-brand__logo" src={logo} alt="" width="26" height="26" />
+            <h1 className="cgb-panel-topbar__title">ChatGPTBox</h1>
+          </div>
         </div>
         <div className="cgb-panel-topbar__actions">
           <button
             type="button"
-            className="cgb-btn cgb-btn--tonal cgb-btn--compact cgb-panel-topbar__chat-only"
+            className="cgb-btn cgb-btn--primary cgb-btn--compact cgb-panel-topbar__new-chat cgb-panel-topbar__chat-only"
             onClick={createNewChat}
           >
-            <PlusIcon size={14} aria-hidden="true" />
+            <PlusIcon size={15} aria-hidden="true" />
             <span>{t('New Chat')}</span>
           </button>
           <button
             type="button"
-            className="cgb-icon-btn cgb-panel-topbar__chat-only"
+            className="cgb-icon-btn cgb-panel-topbar__export cgb-panel-topbar__chat-only"
             title={t('Export')}
             aria-label={t('Export')}
             onClick={exportConversations}
@@ -624,11 +630,13 @@ function App() {
             {
               id: 'chat',
               label: t('Chat'),
+              icon: <CommentDiscussionIcon size={15} />,
               content: renderChatWorkspace(),
             },
             {
               id: 'video-summary',
               label: t('Video summary'),
+              icon: <VideoIcon size={15} />,
               content: (
                 <VideoSummaryPage
                   snapshot={summarySnapshot}

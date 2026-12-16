@@ -16,6 +16,7 @@ import {
   MoveToBottomIcon,
   SearchIcon,
   SidebarExpandIcon,
+  SparkleFillIcon,
 } from '@primer/octicons-react'
 import { downloadBlob } from '../../utils/download-blob.mjs'
 import { useClampWindowSize } from '../../hooks/use-clamp-window-size'
@@ -433,7 +434,10 @@ function ConversationCard(props) {
             <option value={-1}>{t(Models.customModel.desc)}</option>
           </select>
         </div>
-        <div className="gpt-util-group cgb-chat-header__end" style={{ flexGrow: 1 }}>
+        <div
+          className="gpt-util-group cgb-chat-header__end"
+          style={props.pageMode ? undefined : { flexGrow: 1 }}
+        >
           {!config.disableWebModeHistory && session && session.conversationId && (
             <a
               title={t('Continue on official website')}
@@ -577,6 +581,23 @@ function ConversationCard(props) {
             : { maxHeight: windowSize[1] * 0.55 + 'px', resize: 'vertical' }
         }
       >
+        {props.pageMode && conversationItemData.length === 0 && (
+          <div className="cgb-chat-empty">
+            <div className="cgb-chat-empty__visual" aria-hidden="true">
+              <span className="cgb-chat-empty__halo" />
+              <span className="cgb-chat-empty__logo-wrap">
+                <img src={logo} alt="" width="38" height="38" />
+              </span>
+              <span className="cgb-chat-empty__spark">
+                <SparkleFillIcon size={16} />
+              </span>
+            </div>
+            <h2 className="cgb-chat-empty__title">{t('How can I help?')}</h2>
+            <p className="cgb-chat-empty__description">
+              {t('Ask anything, or switch models whenever you like.')}
+            </p>
+          </div>
+        )}
         {conversationItemData.map((data, idx) => (
           <ConversationItem
             content={data.content}
