@@ -1,4 +1,4 @@
-import { AlwaysCustomGroups, ModelGroups, ModelMode, Models } from '../config/index.mjs'
+import { AlwaysCustomGroups, ModelGroups, ModelMode, Models } from '../config/model-catalog.mjs'
 
 function normalizeProviderId(value) {
   return String(value || '')
