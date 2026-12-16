@@ -1,10 +1,19 @@
+import { createDiagnosticLogger } from '../../utils/diagnostic-logger.mjs'
+
+const defaultAdapterLogger = createDiagnosticLogger('adapter')
+
 export function createAdapterDiagnostics(adapterOptions) {
   const diagnostics = adapterOptions?.diagnostics
   const createMethod = (level) =>
     diagnostics
       ? (message) =>
           diagnostics[level]?.(typeof message === 'string' ? message : 'adapter diagnostic')
-      : (...args) => console[level](...args)
+      : // Default: never forward provider payloads or provider-supplied labels.
+        // Only a fixed event name is emitted, and only for warn/error.
+        () => {
+          if (level === 'warn') defaultAdapterLogger.warn('adapter.warning')
+          if (level === 'error') defaultAdapterLogger.error('adapter.failure')
+        }
   return {
     debug: createMethod('debug'),
     info: createMethod('info'),
@@ -55,7 +64,6 @@ export function setAbortController(port, onStop, onDisconnect) {
     if (msg.stop) {
       stopGenerationId = msg.stopGenerationId
       port.onMessage.removeListener(messageListener)
-      console.debug('stop generating')
       acknowledgePortStop(port, msg)
       controller.abort()
       if (onStop) onStop()
@@ -65,7 +73,6 @@ export function setAbortController(port, onStop, onDisconnect) {
 
   const disconnectListener = () => {
     port.onDisconnect.removeListener(disconnectListener)
-    console.debug('port disconnected')
     controller.abort()
     if (onDisconnect) onDisconnect()
   }

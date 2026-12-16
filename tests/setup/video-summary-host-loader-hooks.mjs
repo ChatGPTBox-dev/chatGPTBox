@@ -3,29 +3,34 @@ import { fileURLToPath } from 'node:url'
 
 const hostStubs = new Map([
   ['webextension-polyfill', 'test:video-summary-browser'],
-  ['file-saver', 'test:video-summary-file-saver'],
-  ['../components/FloatingToolbar', 'test:video-summary-floating-toolbar'],
+  ['../utils/download-blob.mjs', 'test:video-summary-download-blob'],
   ['../components/VideoSummaryView/index.jsx', 'test:video-summary-view'],
   ['../components/VideoSummaryView/styles.scss', 'test:video-summary-styles'],
   ['../video-summary/markdown-export.mjs', 'test:video-summary-markdown'],
   ['../video-summary/settings.mjs', 'test:video-summary-settings'],
   ['../services/local-session.mjs', 'test:video-summary-session'],
   ['../config/index.mjs', 'test:video-summary-config'],
-  ['../utils', 'test:video-summary-utils'],
+  ['../background/side-panel-chat.mjs', 'test:video-summary-side-panel-chat'],
 ])
 
 const sources = {
   'test:video-summary-browser': `
-    export default { runtime: { connect: (...args) => globalThis.__VIDEO_SUMMARY_HOST_TEST__.connect(...args) } }
-  `,
-  'test:video-summary-file-saver': `
-    export default { saveAs: (...args) => globalThis.__VIDEO_SUMMARY_HOST_TEST__.savedFiles.push(args) }
-  `,
-  'test:video-summary-floating-toolbar': `
-    export default function FloatingToolbar(props) {
-      globalThis.__VIDEO_SUMMARY_HOST_TEST__.toolbarProps.push(props)
-      return null
+    export default {
+      runtime: {
+        connect: (...args) => globalThis.__VIDEO_SUMMARY_HOST_TEST__.connect(...args),
+        sendMessage: async (message) => {
+          globalThis.__VIDEO_SUMMARY_HOST_TEST__.sentMessages =
+            globalThis.__VIDEO_SUMMARY_HOST_TEST__.sentMessages || []
+          globalThis.__VIDEO_SUMMARY_HOST_TEST__.sentMessages.push(message)
+        },
+      },
     }
+  `,
+  'test:video-summary-download-blob': `
+    export const downloadBlob = (...args) => globalThis.__VIDEO_SUMMARY_HOST_TEST__.savedFiles.push(args)
+  `,
+  'test:video-summary-side-panel-chat': `
+    export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'
   `,
   'test:video-summary-view': `
     export default function VideoSummaryView(props) {

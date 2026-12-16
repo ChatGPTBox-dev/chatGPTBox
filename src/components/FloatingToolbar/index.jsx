@@ -1,33 +1,30 @@
 import { cloneElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { unmountComponentAtNode } from 'react-dom'
-import ConversationCard from '../ConversationCard'
+import Browser from 'webextension-polyfill'
 import PropTypes from 'prop-types'
 import { config as toolsConfig } from '../../content-script/selection-tools'
-import { getClientPosition, isMobile, setElementPositionInViewport } from '../../utils'
-import Draggable from 'react-draggable'
-import { useClampWindowSize } from '../../hooks/use-clamp-window-size'
+import { getClientPosition, isMobile } from '../../utils'
 import { useTranslation } from 'react-i18next'
 import { useConfig } from '../../hooks/use-config.mjs'
+import { OPEN_SIDE_PANEL_CHAT_TYPE } from '../../background/side-panel-chat.mjs'
 
-// const logo = Browser.runtime.getURL('logo.png')
+function supportsFocusGroup() {
+  return typeof HTMLElement !== 'undefined' && 'focusGroup' in HTMLElement.prototype
+}
 
 function FloatingToolbar(props) {
   const { t } = useTranslation()
   const [selection, setSelection] = useState(props.selection)
-  const [prompt, setPrompt] = useState(props.prompt)
-  const [triggered, setTriggered] = useState(props.triggered)
   const [render, setRender] = useState(false)
-  const [closeable, setCloseable] = useState(props.closeable)
-  const [position, setPosition] = useState(getClientPosition(props.container))
-  const [virtualPosition, setVirtualPosition] = useState({ x: 0, y: 0 })
+  const [position] = useState(() => getClientPosition(props.container))
   const mountedRef = useRef(true)
   const positionTimerRef = useRef(null)
-  const toolRequestVersionRef = useRef(0)
-  const windowSize = useClampWindowSize([750, 1500], [0, Infinity])
+  const toolbarRef = useRef(null)
+
   const config = useConfig(() => {
     if (!mountedRef.current) return
     setRender(true)
-    if (!triggered && selection) {
+    if (selection) {
       props.container.style.position = 'absolute'
       if (positionTimerRef.current !== null) clearTimeout(positionTimerRef.current)
       positionTimerRef.current = setTimeout(() => {
@@ -46,7 +43,6 @@ function FloatingToolbar(props) {
     mountedRef.current = true
     return () => {
       mountedRef.current = false
-      toolRequestVersionRef.current += 1
       if (positionTimerRef.current !== null) {
         clearTimeout(positionTimerRef.current)
         positionTimerRef.current = null
@@ -67,135 +63,138 @@ function FloatingToolbar(props) {
     }
   }, [])
 
-  if (!render) return <div />
-
-  if (triggered || (prompt && !selection)) {
-    const updatePosition = () => {
-      const newPosition = setElementPositionInViewport(props.container, position.x, position.y)
-      if (position.x !== newPosition.x || position.y !== newPosition.y) setPosition(newPosition) // clear extra virtual position offset
+  const onClose = useCallback(() => {
+    if (positionTimerRef.current !== null) {
+      clearTimeout(positionTimerRef.current)
+      positionTimerRef.current = null
     }
+    unmountComponentAtNode(props.container)
+    props.container.remove()
+  }, [props.container])
 
-    const dragEvent = {
-      onDrag: (e, ui) => {
-        setVirtualPosition({ x: virtualPosition.x + ui.deltaX, y: virtualPosition.y + ui.deltaY })
-      },
-      onStop: () => {
-        setPosition({ x: position.x + virtualPosition.x, y: position.y + virtualPosition.y })
-        setVirtualPosition({ x: 0, y: 0 })
-      },
-    }
+  if (!render || !selection) return <div />
 
-    if (virtualPosition.x === 0 && virtualPosition.y === 0) {
-      updatePosition() // avoid jitter
-    }
+  if (
+    config.activeSelectionTools.length === 0 &&
+    config.customSelectionTools.reduce((count, tool) => count + (tool.active ? 1 : 0), 0) === 0
+  ) {
+    return <div />
+  }
 
-    const onClose = useCallback(() => {
-      unmountComponentAtNode(props.container)
-      props.container.remove()
-    }, [])
-
-    const onDock = useCallback(() => {
-      props.container.className = 'chatgptbox-toolbar-container-not-queryable'
-      setCloseable(true)
-    }, [])
-
-    const onUpdate = useCallback(() => {
-      updatePosition()
-    }, [position])
-
-    if (config.alwaysPinWindow) onDock()
-
-    return (
-      <div data-theme={config.themeMode}>
-        <Draggable
-          handle=".draggable"
-          onDrag={dragEvent.onDrag}
-          onStop={dragEvent.onStop}
-          position={virtualPosition}
-        >
-          <div
-            className="chatgptbox-selection-window"
-            style={{ width: windowSize[0] * 0.4 + 'px' }}
-          >
-            <div className="chatgptbox-container">
-              <ConversationCard
-                session={props.session}
-                question={prompt}
-                draggable={true}
-                closeable={closeable}
-                onClose={onClose}
-                dockable={props.dockable}
-                onDock={onDock}
-                onUpdate={onUpdate}
-                waitForTrigger={prompt && !triggered && !selection}
-              />
-            </div>
-          </div>
-        </Draggable>
-      </div>
+  const handleToolbarKeyDown = (event) => {
+    if (supportsFocusGroup() || !toolbarRef.current) return
+    const buttons = Array.from(
+      toolbarRef.current.querySelectorAll('button.chatgptbox-selection-toolbar-button'),
     )
-  } else {
-    if (
-      config.activeSelectionTools.length === 0 &&
-      config.customSelectionTools.reduce((count, tool) => count + (tool.active ? 1 : 0), 0) === 0
-    )
-      return <div />
+    const currentIndex = buttons.indexOf(event.target)
+    if (currentIndex === -1 || buttons.length === 0) return
 
-    const tools = []
-    const pushTool = (iconKey, name, genPrompt) => {
-      tools.push(
-        cloneElement(toolsConfig[iconKey].icon, {
-          size: 24,
-          className: 'chatgptbox-selection-toolbar-button',
-          title: name,
-          onClick: async () => {
-            const requestVersion = ++toolRequestVersionRef.current
-            if (positionTimerRef.current !== null) {
-              clearTimeout(positionTimerRef.current)
-              positionTimerRef.current = null
-            }
-            const p = getClientPosition(props.container)
-            props.container.style.position = 'fixed'
-            setPosition(p)
-            const nextPrompt = await genPrompt(selection)
-            if (!mountedRef.current || requestVersion !== toolRequestVersionRef.current) return
-            setPrompt(nextPrompt)
-            setTriggered(true)
-          },
-        }),
-      )
+    const isRtl = getComputedStyle(toolbarRef.current).direction === 'rtl'
+    let nextIndex = null
+    if (event.key === 'ArrowRight') {
+      nextIndex = (currentIndex + (isRtl ? -1 : 1) + buttons.length) % buttons.length
+    } else if (event.key === 'ArrowLeft') {
+      nextIndex = (currentIndex + (isRtl ? 1 : -1) + buttons.length) % buttons.length
+    } else if (event.key === 'Home') {
+      nextIndex = 0
+    } else if (event.key === 'End') {
+      nextIndex = buttons.length - 1
     }
+    if (nextIndex !== null) {
+      event.preventDefault()
+      buttons[nextIndex].focus()
+    }
+  }
 
-    for (const key in toolsConfig) {
-      if (config.activeSelectionTools.includes(key)) {
-        const toolConfig = toolsConfig[key]
-        pushTool(key, t(toolConfig.label), toolConfig.genPrompt)
-      }
-    }
-    for (const tool of config.customSelectionTools) {
-      if (tool.active) {
-        pushTool(tool.iconKey, tool.name, async (selection) => {
-          return tool.prompt.replace('{{selection}}', selection)
+  const tools = []
+  const pushTool = (iconKey, name, payloadBuilder, keySuffix) => {
+    const iconElement = toolsConfig[iconKey]?.icon
+    if (!iconElement) return
+
+    // Send synchronously inside the click handler so Chrome preserves the user
+    // gesture required by chrome.sidePanel.open().
+    const onClick = () => {
+      const payload = payloadBuilder(selection)
+      const sendResult = Browser.runtime.sendMessage({
+        type: OPEN_SIDE_PANEL_CHAT_TYPE,
+        data: payload,
+      })
+      if (sendResult && typeof sendResult.catch === 'function') {
+        sendResult.catch((error) => {
+          console.error('[SelectionToolbar] Failed to open side panel chat:', error)
         })
       }
+      onClose()
     }
 
-    return (
-      <div data-theme={config.themeMode}>
-        <div className="chatgptbox-selection-toolbar">{tools}</div>
-      </div>
-    )
+    if (iconElement.type === 'button') {
+      tools.push(
+        cloneElement(iconElement, {
+          key: keySuffix,
+          className: 'chatgptbox-selection-toolbar-button cgb-icon-btn',
+          title: name,
+          'aria-label': name,
+          onClick,
+        }),
+      )
+    } else {
+      tools.push(
+        <button
+          key={keySuffix}
+          type="button"
+          className="chatgptbox-selection-toolbar-button cgb-icon-btn"
+          title={name}
+          aria-label={name}
+          onClick={onClick}
+        >
+          {cloneElement(iconElement, { size: 18, 'aria-hidden': 'true' })}
+        </button>,
+      )
+    }
   }
+
+  for (const key in toolsConfig) {
+    if (config.activeSelectionTools.includes(key)) {
+      const toolConfig = toolsConfig[key]
+      pushTool(
+        key,
+        t(toolConfig.label),
+        (selectedText) => ({ itemId: key, selectionText: selectedText }),
+        `builtin-${key}`,
+      )
+    }
+  }
+  for (let idx = 0; idx < config.customSelectionTools.length; idx++) {
+    const tool = config.customSelectionTools[idx]
+    if (tool.active) {
+      pushTool(
+        tool.iconKey,
+        tool.name,
+        (selectedText) => ({ prompt: tool.prompt.replace('{{selection}}', selectedText) }),
+        `custom-${idx}`,
+      )
+    }
+  }
+
+  return (
+    <div className="cgb-root" data-theme={config.themeMode}>
+      <div
+        ref={toolbarRef}
+        role="toolbar"
+        aria-label="Selection tools"
+        className="chatgptbox-selection-toolbar"
+        onKeyDown={handleToolbarKeyDown}
+        {...{ focusgroup: 'toolbar wrap' }}
+      >
+        {tools}
+      </div>
+    </div>
+  )
 }
 
 FloatingToolbar.propTypes = {
-  session: PropTypes.object.isRequired,
   selection: PropTypes.string.isRequired,
   container: PropTypes.object.isRequired,
-  triggered: PropTypes.bool,
-  closeable: PropTypes.bool,
-  dockable: PropTypes.bool,
-  prompt: PropTypes.string,
 }
 
 export default FloatingToolbar

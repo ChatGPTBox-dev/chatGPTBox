@@ -6,7 +6,11 @@ import test from 'node:test'
 import vm from 'node:vm'
 import { EsbuildPlugin } from 'esbuild-loader'
 import webpack from 'webpack'
-import { excludeFromBabel } from '../../../scripts/build-module-rules.mjs'
+import {
+  babelEnvOptions,
+  chromiumTarget,
+  excludeFromBabel,
+} from '../../../scripts/build-module-rules.mjs'
 
 const projectRoot = path.resolve(import.meta.dirname, '../../..')
 const sourcePath = path.join(projectRoot, 'src/background/youtube-page-data.mjs')
@@ -35,6 +39,7 @@ function compile(config) {
 function createPageContext() {
   const context = {
     AbortController,
+    AbortSignal,
     TextEncoder,
     URL,
     clearTimeout,
@@ -68,7 +73,7 @@ test('production webpack output keeps executeScript page functions self-containe
       entry: entryPath,
       output: { filename: 'bundle.js', path: temporaryDirectory },
       optimization: {
-        minimizer: [new EsbuildPlugin({ target: 'es2017', legalComments: 'none' })],
+        minimizer: [new EsbuildPlugin({ target: chromiumTarget, legalComments: 'none' })],
       },
       module: {
         rules: [
@@ -80,7 +85,7 @@ test('production webpack output keeps executeScript page functions self-containe
               options: {
                 babelrc: false,
                 configFile: false,
-                presets: ['@babel/preset-env'],
+                presets: [['@babel/preset-env', babelEnvOptions]],
                 plugins: [['@babel/plugin-transform-runtime']],
               },
             },

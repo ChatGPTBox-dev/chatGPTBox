@@ -84,23 +84,4 @@ export const config = {
       return undefined
     },
   },
-  closeAllChats: {
-    label: 'Close All Chats In This Page',
-    action: async (fromBackground) => {
-      console.debug('action is from background', fromBackground)
-
-      try {
-        const tabs = await Browser.tabs.query({ active: true, currentWindow: true })
-        const currentTab = tabs && tabs[0]
-        if (currentTab?.id == null) return
-
-        await Browser.tabs.sendMessage(currentTab.id, {
-          type: 'CLOSE_CHATS',
-          data: {},
-        })
-      } catch (error) {
-        console.error('failed to close all chats', error)
-      }
-    },
-  },
 }

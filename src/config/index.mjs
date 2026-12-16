@@ -809,13 +809,10 @@ export const defaultConfig = {
   preferredLanguage: getNavigatorLanguage(),
   clickIconAction: 'popup',
   insertAtTop: isMobile(),
-  alwaysFloatingSidebar: false,
-  allowEscToCloseAll: false,
   lockWhenAnswer: true,
   answerScrollMargin: 200,
   autoRegenAfterSwitchModel: false,
   selectionToolsNextToInputBox: false,
-  alwaysPinWindow: false,
   focusAfterAnswer: true,
 
   apiKey: '', // openai ApiKey

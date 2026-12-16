@@ -1,5 +1,5 @@
 import { memo, useState } from 'react'
-import { ChevronDownIcon, XCircleIcon, SyncIcon } from '@primer/octicons-react'
+import { ChevronDownIcon, ChevronUpIcon, SyncIcon } from '@primer/octicons-react'
 import CopyButton from '../CopyButton'
 import ReadButton from '../ReadButton'
 import PropTypes from 'prop-types'
@@ -9,7 +9,7 @@ import { useTranslation } from 'react-i18next'
 function AnswerTitle({ descName }) {
   const { t } = useTranslation()
 
-  return <p style="white-space: nowrap;">{descName ? `${descName}:` : t('Loading...')}</p>
+  return <span className="cgb-msg__author">{descName ? descName : t('Loading...')}</span>
 }
 
 AnswerTitle.propTypes = {
@@ -20,107 +20,81 @@ export function ConversationItem({ type, content, descName, onRetry }) {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(false)
 
+  const renderCollapseButton = () => (
+    <button
+      type="button"
+      title={collapsed ? t('Expand') : t('Collapse')}
+      aria-label={collapsed ? t('Expand') : t('Collapse')}
+      aria-expanded={!collapsed}
+      className="cgb-icon-btn gpt-util-icon"
+      onClick={() => setCollapsed((prev) => !prev)}
+    >
+      {collapsed ? (
+        <ChevronDownIcon size={14} aria-hidden="true" />
+      ) : (
+        <ChevronUpIcon size={14} aria-hidden="true" />
+      )}
+    </button>
+  )
+
+  const renderRetryButton = () =>
+    onRetry ? (
+      <button
+        type="button"
+        title={t('Retry')}
+        aria-label={t('Retry')}
+        className="cgb-icon-btn gpt-util-icon"
+        onClick={onRetry}
+      >
+        <SyncIcon size={14} aria-hidden="true" />
+      </button>
+    ) : null
+
   switch (type) {
     case 'question':
       return (
-        <div className={'chatgptbox-' + type} dir="auto">
-          <div className="gpt-header">
-            <p>{t('You')}:</p>
+        <article className="chatgptbox-question cgb-msg cgb-msg--question" dir="auto">
+          <div className="gpt-header cgb-msg__header">
+            <span className="cgb-msg__author">{t('You')}</span>
             <div className="gpt-util-group">
               <CopyButton contentFn={() => content.replace(/\n<hr\/>$/, '')} size={14} />
               <ReadButton contentFn={() => content} size={14} />
-              {!collapsed ? (
-                <span
-                  title={t('Collapse')}
-                  className="gpt-util-icon"
-                  onClick={() => setCollapsed(true)}
-                >
-                  <XCircleIcon size={14} />
-                </span>
-              ) : (
-                <span
-                  title={t('Expand')}
-                  className="gpt-util-icon"
-                  onClick={() => setCollapsed(false)}
-                >
-                  <ChevronDownIcon size={14} />
-                </span>
-              )}
+              {renderCollapseButton()}
             </div>
           </div>
           {!collapsed && <MarkdownRender>{content}</MarkdownRender>}
-        </div>
+        </article>
       )
     case 'answer':
       return (
-        <div className={'chatgptbox-' + type} dir="auto">
-          <div className="gpt-header">
+        <article className="chatgptbox-answer cgb-msg cgb-msg--answer" dir="auto">
+          <div className="gpt-header cgb-msg__header">
             <AnswerTitle descName={descName} />
             <div className="gpt-util-group">
-              {onRetry && (
-                <span title={t('Retry')} className="gpt-util-icon" onClick={onRetry}>
-                  <SyncIcon size={14} />
-                </span>
-              )}
+              {renderRetryButton()}
               {descName && (
                 <CopyButton contentFn={() => content.replace(/\n<hr\/>$/, '')} size={14} />
               )}
               {descName && <ReadButton contentFn={() => content} size={14} />}
-              {!collapsed ? (
-                <span
-                  title={t('Collapse')}
-                  className="gpt-util-icon"
-                  onClick={() => setCollapsed(true)}
-                >
-                  <XCircleIcon size={14} />
-                </span>
-              ) : (
-                <span
-                  title={t('Expand')}
-                  className="gpt-util-icon"
-                  onClick={() => setCollapsed(false)}
-                >
-                  <ChevronDownIcon size={14} />
-                </span>
-              )}
+              {renderCollapseButton()}
             </div>
           </div>
           {!collapsed && <MarkdownRender>{content}</MarkdownRender>}
-        </div>
+        </article>
       )
     case 'error':
       return (
-        <div className={'chatgptbox-' + type} dir="auto">
-          <div className="gpt-header">
-            <p>{t('Error')}:</p>
+        <article className="chatgptbox-error cgb-msg cgb-msg--error" dir="auto" role="alert">
+          <div className="gpt-header cgb-msg__header">
+            <span className="cgb-msg__author">{t('Error')}</span>
             <div className="gpt-util-group">
-              {onRetry && (
-                <span title={t('Retry')} className="gpt-util-icon" onClick={onRetry}>
-                  <SyncIcon size={14} />
-                </span>
-              )}
+              {renderRetryButton()}
               <CopyButton contentFn={() => content.replace(/\n<hr\/>$/, '')} size={14} />
-              {!collapsed ? (
-                <span
-                  title={t('Collapse')}
-                  className="gpt-util-icon"
-                  onClick={() => setCollapsed(true)}
-                >
-                  <XCircleIcon size={14} />
-                </span>
-              ) : (
-                <span
-                  title={t('Expand')}
-                  className="gpt-util-icon"
-                  onClick={() => setCollapsed(false)}
-                >
-                  <ChevronDownIcon size={14} />
-                </span>
-              )}
+              {renderCollapseButton()}
             </div>
           </div>
           {!collapsed && <MarkdownRender>{content}</MarkdownRender>}
-        </div>
+        </article>
       )
   }
 }

@@ -74,10 +74,9 @@ function isAmbiguousSubmissionFailure(error) {
 }
 
 function toSubmissionUnknownError(error) {
-  const wrapped = new Error('VIDEO_SUMMARY_SUBMISSION_UNKNOWN')
+  const wrapped = new Error('VIDEO_SUMMARY_SUBMISSION_UNKNOWN', { cause: error })
   wrapped.code = 'VIDEO_SUMMARY_SUBMISSION_UNKNOWN'
   wrapped.stage = 'submission-unknown'
-  wrapped.cause = error
   return wrapped
 }
 

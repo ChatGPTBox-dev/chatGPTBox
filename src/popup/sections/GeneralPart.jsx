@@ -1,6 +1,8 @@
 import { useTranslation } from 'react-i18next'
-import { useLayoutEffect, useRef, useState } from 'react'
-import FileSaver from 'file-saver'
+import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { downloadBlob } from '../../utils/download-blob.mjs'
+import { Switch } from '../../components/ui/Switch.jsx'
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog.jsx'
 import { getApiModesFromConfig, modelNameToDesc } from '../../utils/index.mjs'
 import {
   isUsingAzureOpenAiApiModel,
@@ -20,6 +22,12 @@ import PropTypes from 'prop-types'
 import { config as menuConfig } from '../../content-script/menu-tools'
 import { PencilIcon } from '@primer/octicons-react'
 import { importDataIntoStorage } from './import-data-cleanup.mjs'
+import {
+  getSessions,
+  migrateSessions,
+  replaceSessions,
+  rollbackSessionMigration,
+} from '../../services/local-session.mjs'
 import { resolveOpenAICompatibleRequest } from '../../services/apis/provider-registry.mjs'
 import {
   getApiModeDisplayLabel,
@@ -41,7 +49,6 @@ import {
   createProviderSecretOverrideCommitSelectionSignature,
   hasSelectedModeOwnProviderSecretOverride,
   resolveProviderSecretTargetId,
-  rollbackProviderSecretOverrideSessionMigration,
 } from './provider-secret-utils.mjs'
 import { buildExportCredentialWarningMessage } from './VideoSummarySettings.jsx'
 
@@ -74,13 +81,6 @@ function getProviderApiKeySetupUrl(providerId) {
   }
 }
 
-function normalizeLoadedSessionsResult(stored) {
-  return {
-    ok: true,
-    sessions: Array.isArray(stored?.sessions) ? stored.sessions : [],
-  }
-}
-
 function isOverrideCommitCurrent(
   commitGeneration,
   currentGeneration,
@@ -100,10 +100,14 @@ export function GeneralPart({
   setTabIndex,
 }) {
   const { t, i18n } = useTranslation()
+  const apiModeSelectId = useId()
+  const languageSelectId = useId()
+  const clickIconSelectId = useId()
   const [apiModes, setApiModes] = useState([])
   const [providerApiKeyDraft, setProviderApiKeyDraft] = useState('')
   const [isOverrideProviderKeyActionPending, setIsOverrideProviderKeyActionPending] =
     useState(false)
+  const [exportConfirmOpen, setExportConfirmOpen] = useState(false)
 
   useLayoutEffect(() => {
     setApiModes(getApiModesFromConfig(config, true))
@@ -181,8 +185,8 @@ export function GeneralPart({
 
   const loadLatestSessions = async () => {
     try {
-      const stored = await Browser.storage.local.get('sessions')
-      return normalizeLoadedSessionsResult(stored)
+      const sessions = await getSessions()
+      return { ok: true, sessions }
     } catch {
       return { ok: false, sessions: [] }
     }
@@ -239,7 +243,7 @@ export function GeneralPart({
           return
         }
         const latestSessions = committedSessionsResult.sessions
-        const updatedSessions = committedSessionsResult.migratedSessions
+        let updatedSessions = committedSessionsResult.migratedSessions
         if (
           !isOverrideCommitCurrent(
             commitGeneration,
@@ -251,9 +255,11 @@ export function GeneralPart({
           return
         }
 
-        if (updatedSessions !== latestSessions) {
+        if (sessionMigration) {
           try {
-            await Browser.storage.local.set({ sessions: updatedSessions })
+            // Apply inside the background queue against the latest sessions so a
+            // concurrent session update is not overwritten by this snapshot.
+            updatedSessions = await migrateSessions(sessionMigration)
           } catch (error) {
             console.error(
               '[popup] Failed to persist migrated sessions for provider override',
@@ -264,28 +270,15 @@ export function GeneralPart({
         }
 
         const rollbackMigratedSessions = async (message, error) => {
-          if (updatedSessions === latestSessions || !sessionMigration) return
+          if (!sessionMigration) return
           if (error) {
             console.error(message, error)
           } else {
             console.error(message)
           }
 
-          const currentSessionsResult = await loadLatestSessions()
-          if (!currentSessionsResult.ok) {
-            console.error(
-              '[popup] Failed to reload sessions for provider override selective rollback',
-            )
-            return
-          }
-          const rolledBackSessions = rollbackProviderSecretOverrideSessionMigration(
-            currentSessionsResult.sessions,
-            latestSessions,
-            sessionMigration,
-          )
-          if (rolledBackSessions === currentSessionsResult.sessions) return
           try {
-            await Browser.storage.local.set({ sessions: rolledBackSessions })
+            await rollbackSessionMigration(sessionMigration, latestSessions)
           } catch (rollbackError) {
             console.error(
               '[popup] Failed to persist selective rollback for provider override sessions',
@@ -437,576 +430,548 @@ export function GeneralPart({
   }
 
   return (
-    <>
-      <label>
-        <legend>{t('Triggers')}</legend>
-        <select
-          required
-          onChange={(e) => {
-            const mode = e.target.value
-            updateConfig({ triggerMode: mode })
-          }}
-        >
-          {Object.entries(TriggerMode).map(([key, desc]) => {
-            return (
-              <option value={key} key={key} selected={key === config.triggerMode}>
-                {t(desc)}
-              </option>
-            )
-          })}
-        </select>
-      </label>
-      <label>
-        <legend>{t('Theme')}</legend>
-        <select
-          required
-          onChange={(e) => {
-            const mode = e.target.value
-            updateConfig({ themeMode: mode })
-          }}
-        >
-          {Object.entries(ThemeMode).map(([key, desc]) => {
-            return (
-              <option value={key} key={key} selected={key === config.themeMode}>
-                {t(desc)}
-              </option>
-            )
-          })}
-        </select>
-      </label>
-      <label>
-        <legend style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-          {t('API Mode')}
-          <div
-            style={{ cursor: 'pointer' }}
-            onClick={(e) => {
-              e.preventDefault()
-              setTabIndex(2)
-            }}
-          >
-            <PencilIcon />
-          </div>
-        </legend>
-        <span style="display: flex; gap: 15px;">
-          <select
-            style={
-              isUsingOpenAICompatibleProvider ||
-              isUsingMultiModeModel(config) ||
-              isUsingSpecialCustomModel(config) ||
-              isUsingAzureOpenAiApiModel(config) ||
-              isUsingClaudeApiModel(config)
-                ? 'width: 50%;'
-                : undefined
-            }
-            required
-            value={selectedApiModeValue}
-            onChange={(e) => {
-              if (e.target.value === UNMATCHED_API_MODE_VALUE) return
-              if (e.target.value === '-1') {
-                updateConfig({ modelName: 'customModel', apiMode: null })
-                return
-              }
-              const apiMode = apiModes[Number(e.target.value)]
-              if (!apiMode) {
-                e.currentTarget.value = selectedApiModeValue
-                return
-              }
-              updateConfig({ apiMode })
-            }}
-          >
-            {selectedApiModeValue === UNMATCHED_API_MODE_VALUE && (
-              <option value={UNMATCHED_API_MODE_VALUE} disabled>
-                {currentApiModeLabel}
-              </option>
-            )}
-            {apiModes.map((apiMode, index) => {
-              const desc = getApiModeDisplayLabel(
-                apiMode,
-                t,
-                Array.isArray(config.customOpenAIProviders) ? config.customOpenAIProviders : [],
-              )
-              if (desc) {
-                return (
-                  <option value={index} key={index}>
-                    {desc}
-                  </option>
-                )
-              }
-            })}
-            <option value={-1}>{t(Models.customModel.desc)}</option>
-          </select>
-          {isUsingMultiModeModel(config) && (
-            <select
-              style="width: 50%;"
-              required
-              onChange={(e) => {
-                const modelMode = e.target.value
-                updateConfig({ modelMode: modelMode })
+    <div className="cgb-settings-stack">
+      <section className="cgb-card">
+        <div className="cgb-field">
+          <div className="cgb-field__label">
+            <label htmlFor={apiModeSelectId}>{t('API Mode')}</label>
+            <button
+              type="button"
+              className="cgb-icon-btn"
+              title={t('Edit')}
+              aria-label={`${t('Edit')} ${t('API Mode')}`}
+              onClick={() => {
+                setTabIndex(2)
               }}
             >
-              {Object.entries(ModelMode).map(([key, desc]) => {
-                return (
-                  <option value={key} key={key} selected={key === config.modelMode}>
+              <PencilIcon size={14} aria-hidden="true" />
+            </button>
+          </div>
+          <div className="cgb-settings-split">
+            <select
+              id={apiModeSelectId}
+              className="cgb-select"
+              required
+              value={selectedApiModeValue}
+              onChange={(e) => {
+                if (e.target.value === UNMATCHED_API_MODE_VALUE) return
+                if (e.target.value === '-1') {
+                  updateConfig({ modelName: 'customModel', apiMode: null })
+                  return
+                }
+                const apiMode = apiModes[Number(e.target.value)]
+                if (!apiMode) {
+                  e.currentTarget.value = selectedApiModeValue
+                  return
+                }
+                updateConfig({ apiMode })
+              }}
+            >
+              {selectedApiModeValue === UNMATCHED_API_MODE_VALUE && (
+                <option value={UNMATCHED_API_MODE_VALUE} disabled>
+                  {currentApiModeLabel}
+                </option>
+              )}
+              {apiModes.map((apiMode, index) => {
+                const desc = getApiModeDisplayLabel(
+                  apiMode,
+                  t,
+                  Array.isArray(config.customOpenAIProviders) ? config.customOpenAIProviders : [],
+                )
+                if (desc) {
+                  return (
+                    <option value={index} key={index}>
+                      {desc}
+                    </option>
+                  )
+                }
+              })}
+              <option value={-1}>{t(Models.customModel.desc)}</option>
+            </select>
+
+            {isUsingMultiModeModel(config) && (
+              <select
+                className="cgb-select"
+                aria-label={t('Mode')}
+                required
+                value={config.modelMode}
+                onChange={(e) => {
+                  updateConfig({ modelMode: e.target.value })
+                }}
+              >
+                {Object.entries(ModelMode).map(([key, desc]) => (
+                  <option value={key} key={key}>
                     {t(desc)}
                   </option>
-                )
-              })}
-            </select>
-          )}
-          {isUsingOpenAICompatibleProvider && !isUsingSpecialCustomModel(config) && (
-            <span style="width: 50%; display: flex; gap: 5px;">
-              <input
-                type="password"
-                value={providerApiKeyDraft}
-                disabled={
-                  isSelectedProviderKeyManagedByModeOverride && isOverrideProviderKeyActionPending
-                }
-                placeholder={t('API Key')}
-                onChange={(e) => {
-                  handleProviderApiKeyDraftChange(e.target.value)
-                }}
-                onBlur={handleProviderApiKeyBlur}
-                onKeyDown={handleProviderApiKeyInputKeyDown}
-              />
-              {selectedProviderApiKeySetupUrl && normalizedProviderApiKeyDraft.length === 0 && (
-                <a
-                  href={selectedProviderApiKeySetupUrl}
-                  target="_blank"
-                  rel="nofollow noopener noreferrer"
-                >
-                  <button style="white-space: nowrap;" type="button">
+                ))}
+              </select>
+            )}
+
+            {isUsingOpenAICompatibleProvider && !isUsingSpecialCustomModel(config) && (
+              <div className="cgb-settings-row" style={{ flexWrap: 'nowrap' }}>
+                <input
+                  className="cgb-input"
+                  type="password"
+                  value={providerApiKeyDraft}
+                  disabled={
+                    isSelectedProviderKeyManagedByModeOverride && isOverrideProviderKeyActionPending
+                  }
+                  placeholder={t('API Key')}
+                  onChange={(e) => {
+                    handleProviderApiKeyDraftChange(e.target.value)
+                  }}
+                  onBlur={handleProviderApiKeyBlur}
+                  onKeyDown={handleProviderApiKeyInputKeyDown}
+                />
+                {selectedProviderApiKeySetupUrl && normalizedProviderApiKeyDraft.length === 0 && (
+                  <a
+                    className="cgb-btn cgb-btn--tonal cgb-btn--compact"
+                    href={selectedProviderApiKeySetupUrl}
+                    target="_blank"
+                    rel="nofollow noopener noreferrer"
+                  >
                     {t('Get')}
-                  </button>
-                </a>
-              )}
-            </span>
-          )}
-          {isUsingSpecialCustomModel(config) && (
-            <input
-              style="width: 50%;"
-              type="text"
-              value={config.customModelName}
-              placeholder={t('Model Name')}
-              onChange={(e) => {
-                const customModelName = e.target.value
-                updateConfig({ customModelName: customModelName })
-              }}
-            />
-          )}
-          {isUsingAzureOpenAiApiModel(config) && (
-            <input
-              type="password"
-              style="width: 50%;"
-              value={config.azureApiKey}
-              placeholder={t('Azure API Key')}
-              onChange={(e) => {
-                const apiKey = e.target.value
-                updateConfig({ azureApiKey: apiKey })
-              }}
-            />
-          )}
-          {isUsingClaudeApiModel(config) && (
-            <input
-              type="password"
-              style="width: 50%;"
-              value={config.anthropicApiKey}
-              placeholder={t('Anthropic API Key')}
-              onChange={(e) => {
-                const apiKey = e.target.value
-                updateConfig({ anthropicApiKey: apiKey })
-              }}
-            />
-          )}
-        </span>
+                  </a>
+                )}
+              </div>
+            )}
+
+            {isUsingSpecialCustomModel(config) && (
+              <input
+                className="cgb-input"
+                type="text"
+                value={config.customModelName}
+                placeholder={t('Model Name')}
+                onChange={(e) => {
+                  updateConfig({ customModelName: e.target.value })
+                }}
+              />
+            )}
+
+            {isUsingAzureOpenAiApiModel(config) && (
+              <input
+                className="cgb-input"
+                type="password"
+                value={config.azureApiKey}
+                placeholder={t('Azure API Key')}
+                onChange={(e) => {
+                  updateConfig({ azureApiKey: e.target.value })
+                }}
+              />
+            )}
+
+            {isUsingClaudeApiModel(config) && (
+              <input
+                className="cgb-input"
+                type="password"
+                value={config.anthropicApiKey}
+                placeholder={t('Anthropic API Key')}
+                onChange={(e) => {
+                  updateConfig({ anthropicApiKey: e.target.value })
+                }}
+              />
+            )}
+          </div>
+        </div>
+
         {isUsingOpenAICompatibleProvider &&
           isSelectedProviderKeyManagedByModeOverride &&
           !isUsingSpecialCustomModel(config) && (
-            <span style="display: inline-flex; align-items: center; gap: 8px; margin-top: 8px;">
-              <small style="display: inline;">
+            <div className="cgb-inline-notice">
+              <span>
                 {t(
                   'This API key is set on the selected custom mode. Editing it here will create a dedicated provider for that mode.',
                 )}
-              </small>
-              <button
-                type="button"
-                data-provider-key-action=""
-                disabled={
-                  isOverrideProviderKeyActionPending ||
-                  normalizedProviderApiKeyDraft.length === 0 ||
-                  normalizedProviderApiKeyDraft === normalizedSelectedProviderApiKey
-                }
-                onMouseDown={handleProviderOverrideActionMouseDown}
-                onClick={handleSaveProviderKeyOverride}
-              >
-                {t('Save')}
-              </button>
-              <button
-                type="button"
-                data-provider-key-action=""
-                disabled={isOverrideProviderKeyActionPending}
-                onMouseDown={handleProviderOverrideActionMouseDown}
-                onClick={handleUseSharedProviderKey}
-              >
-                {t('Use shared key')}
-              </button>
-            </span>
+              </span>
+              <div className="cgb-settings-row">
+                <button
+                  type="button"
+                  className="cgb-btn cgb-btn--primary cgb-btn--compact"
+                  data-provider-key-action=""
+                  disabled={
+                    isOverrideProviderKeyActionPending ||
+                    normalizedProviderApiKeyDraft.length === 0 ||
+                    normalizedProviderApiKeyDraft === normalizedSelectedProviderApiKey
+                  }
+                  onMouseDown={handleProviderOverrideActionMouseDown}
+                  onClick={handleSaveProviderKeyOverride}
+                >
+                  {t('Save')}
+                </button>
+                <button
+                  type="button"
+                  className="cgb-btn cgb-btn--compact"
+                  data-provider-key-action=""
+                  disabled={isOverrideProviderKeyActionPending}
+                  onMouseDown={handleProviderOverrideActionMouseDown}
+                  onClick={handleUseSharedProviderKey}
+                >
+                  {t('Use shared key')}
+                </button>
+              </div>
+            </div>
           )}
+
         {isUsingSpecialCustomModel(config) && isUsingOpenAICompatibleProvider && (
-          <span style="display: flex; gap: 5px; margin-top: 15px;">
-            <input
-              type="password"
-              value={providerApiKeyDraft}
-              disabled={
-                isSelectedProviderKeyManagedByModeOverride && isOverrideProviderKeyActionPending
-              }
-              placeholder={t('API Key')}
-              onChange={(e) => {
-                handleProviderApiKeyDraftChange(e.target.value)
-              }}
-              onBlur={handleProviderApiKeyBlur}
-              onKeyDown={handleProviderApiKeyInputKeyDown}
-            />
-          </span>
+          <input
+            className="cgb-input"
+            type="password"
+            value={providerApiKeyDraft}
+            disabled={
+              isSelectedProviderKeyManagedByModeOverride && isOverrideProviderKeyActionPending
+            }
+            placeholder={t('API Key')}
+            onChange={(e) => {
+              handleProviderApiKeyDraftChange(e.target.value)
+            }}
+            onBlur={handleProviderApiKeyBlur}
+            onKeyDown={handleProviderApiKeyInputKeyDown}
+          />
         )}
+
         {isUsingSpecialCustomModel(config) &&
           isUsingOpenAICompatibleProvider &&
           isSelectedProviderKeyManagedByModeOverride && (
-            <span style="display: inline-flex; align-items: center; gap: 8px; margin-top: 8px;">
-              <small style="display: inline;">
+            <div className="cgb-inline-notice">
+              <span>
                 {t(
                   'This API key is set on the selected custom mode. Editing it here will create a dedicated provider for that mode.',
                 )}
-              </small>
-              <button
-                type="button"
-                data-provider-key-action=""
-                disabled={
-                  isOverrideProviderKeyActionPending ||
-                  normalizedProviderApiKeyDraft.length === 0 ||
-                  normalizedProviderApiKeyDraft === normalizedSelectedProviderApiKey
-                }
-                onMouseDown={handleProviderOverrideActionMouseDown}
-                onClick={handleSaveProviderKeyOverride}
-              >
-                {t('Save')}
-              </button>
-              <button
-                type="button"
-                data-provider-key-action=""
-                disabled={isOverrideProviderKeyActionPending}
-                onMouseDown={handleProviderOverrideActionMouseDown}
-                onClick={handleUseSharedProviderKey}
-              >
-                {t('Use shared key')}
-              </button>
-            </span>
+              </span>
+              <div className="cgb-settings-row">
+                <button
+                  type="button"
+                  className="cgb-btn cgb-btn--primary cgb-btn--compact"
+                  data-provider-key-action=""
+                  disabled={
+                    isOverrideProviderKeyActionPending ||
+                    normalizedProviderApiKeyDraft.length === 0 ||
+                    normalizedProviderApiKeyDraft === normalizedSelectedProviderApiKey
+                  }
+                  onMouseDown={handleProviderOverrideActionMouseDown}
+                  onClick={handleSaveProviderKeyOverride}
+                >
+                  {t('Save')}
+                </button>
+                <button
+                  type="button"
+                  className="cgb-btn cgb-btn--compact"
+                  data-provider-key-action=""
+                  disabled={isOverrideProviderKeyActionPending}
+                  onMouseDown={handleProviderOverrideActionMouseDown}
+                  onClick={handleUseSharedProviderKey}
+                >
+                  {t('Use shared key')}
+                </button>
+              </div>
+            </div>
           )}
+
         {isUsingSpecialCustomModel(config) && (
           <input
-            type="text"
+            className="cgb-input"
+            type="url"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={config.customModelApiUrl}
             placeholder={t('Custom Model API Url')}
             onChange={(e) => {
-              const value = e.target.value
-              updateConfig({ customModelApiUrl: value })
+              updateConfig({ customModelApiUrl: e.target.value })
             }}
           />
         )}
+
         {isUsingOllamaApiModel(config) && (
-          <div style={{ display: 'flex', gap: '10px' }}>
-            {t('Keep-Alive Time') + ':'}
-            <label>
-              <input
-                type="radio"
-                name="ollamaKeepAliveTime"
-                value="5m"
-                checked={config.ollamaKeepAliveTime === '5m'}
-                onChange={(e) => {
-                  updateConfig({ ollamaKeepAliveTime: e.target.value })
-                }}
-              />
-              {t('5m')}
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="ollamaKeepAliveTime"
-                value="30m"
-                checked={config.ollamaKeepAliveTime === '30m'}
-                onChange={(e) => {
-                  updateConfig({ ollamaKeepAliveTime: e.target.value })
-                }}
-              />
-              {t('30m')}
-            </label>
-            <label>
-              <input
-                type="radio"
-                name="ollamaKeepAliveTime"
-                value="-1"
-                checked={config.ollamaKeepAliveTime === '-1'}
-                onChange={(e) => {
-                  updateConfig({ ollamaKeepAliveTime: e.target.value })
-                }}
-              />
-              {t('Forever')}
-            </label>
-          </div>
+          <fieldset className="cgb-field">
+            <legend className="cgb-field__label">{t('Keep-Alive Time')}</legend>
+            <div className="cgb-segmented">
+              {[
+                { value: '5m', label: t('5m') },
+                { value: '30m', label: t('30m') },
+                { value: '-1', label: t('Forever') },
+              ].map((option) => (
+                <label key={option.value} className="cgb-segmented__option">
+                  <input
+                    type="radio"
+                    name="ollamaKeepAliveTime"
+                    value={option.value}
+                    checked={config.ollamaKeepAliveTime === option.value}
+                    onChange={(e) => {
+                      updateConfig({ ollamaKeepAliveTime: e.target.value })
+                    }}
+                  />
+                  <span>{option.label}</span>
+                </label>
+              ))}
+            </div>
+          </fieldset>
         )}
+
         {isUsingOllamaApiModel(config) && (
           <input
-            type="text"
+            className="cgb-input"
+            type="url"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={config.ollamaEndpoint}
             placeholder={t('Ollama Endpoint')}
             onChange={(e) => {
-              const value = e.target.value
-              updateConfig({ ollamaEndpoint: value })
+              updateConfig({ ollamaEndpoint: e.target.value })
             }}
           />
         )}
+
         {isUsingAzureOpenAiApiModel(config) && (
           <input
+            className="cgb-input"
             type="password"
             value={config.azureEndpoint}
             placeholder={t('Azure Endpoint')}
             onChange={(e) => {
-              const endpoint = e.target.value
-              updateConfig({ azureEndpoint: endpoint })
+              updateConfig({ azureEndpoint: e.target.value })
             }}
           />
         )}
+
         {isUsingGithubThirdPartyApiModel(config) && (
           <input
-            type="text"
+            className="cgb-input"
+            type="url"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
             value={config.githubThirdPartyUrl}
             placeholder={t('API Url')}
             onChange={(e) => {
-              const url = e.target.value
-              updateConfig({ githubThirdPartyUrl: url })
+              updateConfig({ githubThirdPartyUrl: e.target.value })
             }}
           />
         )}
-      </label>
-      <label>
-        <legend>{t('Preferred Language')}</legend>
-        <select
-          required
-          onChange={(e) => {
-            const preferredLanguageKey = e.target.value
-            updateConfig({ preferredLanguage: preferredLanguageKey })
+      </section>
 
-            let lang
-            if (preferredLanguageKey === 'auto') lang = config.userLanguage
-            else lang = preferredLanguageKey
-            i18n.changeLanguage(lang)
+      <section className="cgb-card">
+        <fieldset className="cgb-field">
+          <legend className="cgb-field__label">{t('Theme')}</legend>
+          <div className="cgb-segmented">
+            {Object.entries(ThemeMode).map(([key, desc]) => (
+              <label key={key} className="cgb-segmented__option">
+                <input
+                  type="radio"
+                  name="themeMode"
+                  value={key}
+                  checked={config.themeMode === key}
+                  onChange={(e) => {
+                    updateConfig({ themeMode: e.target.value })
+                  }}
+                />
+                <span>{t(desc)}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
 
-            Browser.tabs.query({}).then((tabs) => {
-              tabs.forEach((tab) => {
-                Browser.tabs
-                  .sendMessage(tab.id, {
-                    type: 'CHANGE_LANG',
-                    data: {
-                      lang,
-                    },
+        <fieldset className="cgb-field">
+          <legend className="cgb-field__label">{t('Triggers')}</legend>
+          <div className="cgb-segmented">
+            {Object.entries(TriggerMode).map(([key, desc]) => (
+              <label key={key} className="cgb-segmented__option">
+                <input
+                  type="radio"
+                  name="triggerMode"
+                  value={key}
+                  checked={config.triggerMode === key}
+                  onChange={(e) => {
+                    updateConfig({ triggerMode: e.target.value })
+                  }}
+                />
+                <span>{t(desc)}</span>
+              </label>
+            ))}
+          </div>
+        </fieldset>
+
+        <div className="cgb-settings-split">
+          <div className="cgb-field">
+            <label className="cgb-field__label" htmlFor={languageSelectId}>
+              {t('Preferred Language')}
+            </label>
+            <select
+              id={languageSelectId}
+              className="cgb-select"
+              required
+              value={config.preferredLanguage}
+              onChange={(e) => {
+                const preferredLanguageKey = e.target.value
+                updateConfig({ preferredLanguage: preferredLanguageKey })
+
+                let lang
+                if (preferredLanguageKey === 'auto') lang = config.userLanguage
+                else lang = preferredLanguageKey
+                i18n.changeLanguage(lang)
+
+                Browser.tabs.query({}).then((tabs) => {
+                  tabs.forEach((tab) => {
+                    Browser.tabs
+                      .sendMessage(tab.id, {
+                        type: 'CHANGE_LANG',
+                        data: {
+                          lang,
+                        },
+                      })
+                      .catch(() => {})
                   })
-                  .catch(() => {})
-              })
-            })
-          }}
-        >
-          {Object.entries(languageList).map(([k, v]) => {
-            return (
-              <option value={k} key={k} selected={k === config.preferredLanguage}>
-                {v.native}
-              </option>
-            )
-          })}
-        </select>
-      </label>
-      <label>
-        <legend>{t('When Icon Clicked')}</legend>
-        <select
-          required
-          onChange={(e) => {
-            const mode = e.target.value
-            updateConfig({ clickIconAction: mode })
-          }}
-        >
-          <option value="popup" key="popup" selected={config.clickIconAction === 'popup'}>
-            {t('Open Settings')}
-          </option>
-          {Object.entries(menuConfig).map(([k, v]) => {
-            return (
-              <option value={k} key={k} selected={k === config.clickIconAction}>
-                {t(v.label)}
-              </option>
-            )
-          })}
-        </select>
-      </label>
-      <label>
-        <input
-          type="checkbox"
+                })
+              }}
+            >
+              {Object.entries(languageList).map(([k, v]) => (
+                <option value={k} key={k}>
+                  {v.native}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="cgb-field">
+            <label className="cgb-field__label" htmlFor={clickIconSelectId}>
+              {t('When Icon Clicked')}
+            </label>
+            <select
+              id={clickIconSelectId}
+              className="cgb-select"
+              required
+              value={config.clickIconAction}
+              onChange={(e) => {
+                updateConfig({ clickIconAction: e.target.value })
+              }}
+            >
+              <option value="popup">{t('Open Settings')}</option>
+              {Object.entries(menuConfig).map(([k, v]) => (
+                <option value={k} key={k}>
+                  {t(v.label)}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+      </section>
+
+      <section className="cgb-card">
+        <Switch
+          label={t('Insert ChatGPT at the top of search results')}
           checked={config.insertAtTop}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ insertAtTop: checked })
-          }}
+          onChange={(e) => updateConfig({ insertAtTop: e.target.checked })}
         />
-        {t('Insert ChatGPT at the top of search results')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={config.alwaysFloatingSidebar}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ alwaysFloatingSidebar: checked })
-          }}
-        />
-        {t('Always display floating window, disable sidebar for all site adapters')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={config.allowEscToCloseAll}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ allowEscToCloseAll: checked })
-          }}
-        />
-        {t('Allow ESC to close all floating windows')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
+        <Switch
+          label={t('Lock scrollbar while answering')}
           checked={config.lockWhenAnswer}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ lockWhenAnswer: checked })
-          }}
+          onChange={(e) => updateConfig({ lockWhenAnswer: e.target.checked })}
         />
-        {t('Lock scrollbar while answering')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
+        <Switch
+          label={t('Regenerate the answer after switching model')}
           checked={config.autoRegenAfterSwitchModel}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ autoRegenAfterSwitchModel: checked })
-          }}
+          onChange={(e) => updateConfig({ autoRegenAfterSwitchModel: e.target.checked })}
         />
-        {t('Regenerate the answer after switching model')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
+        <Switch
+          label={t('Display selection tools next to input box to avoid blocking')}
           checked={config.selectionToolsNextToInputBox}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ selectionToolsNextToInputBox: checked })
-          }}
+          onChange={(e) => updateConfig({ selectionToolsNextToInputBox: e.target.checked })}
         />
-        {t('Display selection tools next to input box to avoid blocking')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={config.alwaysPinWindow}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ alwaysPinWindow: checked })
-          }}
-        />
-        {t('Always pin the floating window')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
+        <Switch
+          label={t('Focus to input box after answering')}
           checked={config.focusAfterAnswer}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ focusAfterAnswer: checked })
-          }}
+          onChange={(e) => updateConfig({ focusAfterAnswer: e.target.checked })}
         />
-        {t('Focus to input box after answering')}
-      </label>
-      <label>
-        <input
-          type="checkbox"
+        <Switch
+          label={t("Crop Text to ensure the input tokens do not exceed the model's limit")}
           checked={config.cropText}
-          onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ cropText: checked })
-          }}
+          onChange={(e) => updateConfig({ cropText: e.target.checked })}
         />
-        {t("Crop Text to ensure the input tokens do not exceed the model's limit")}
-      </label>
-      <br />
-      <div style={{ display: 'flex', gap: '10px' }}>
-        <button
-          className="secondary"
-          onClick={async (e) => {
-            e.preventDefault()
-            const file = await new Promise((resolve) => {
-              const input = document.createElement('input')
-              input.type = 'file'
-              input.accept = '.json'
-              input.onchange = (e) => resolve(e.target.files[0])
-              input.click()
-            })
-            if (!file) return
-            try {
-              const fileContent =
-                typeof file.text === 'function'
-                  ? await file.text()
-                  : await new Promise((resolve, reject) => {
-                      const reader = new FileReader()
-                      reader.onload = () => resolve(reader.result)
-                      reader.onerror = () => reject(reader.error)
-                      reader.readAsText(file)
-                    })
-              const parsedData = JSON.parse(fileContent)
-              const isPlainObject =
-                parsedData !== null && typeof parsedData === 'object' && !Array.isArray(parsedData)
+      </section>
 
-              if (!isPlainObject) {
-                throw new Error('Invalid backup file')
+      <section className="cgb-card">
+        <div className="cgb-settings-row">
+          <button
+            type="button"
+            className="cgb-btn"
+            onClick={async (e) => {
+              e.preventDefault()
+              const file = await new Promise((resolve) => {
+                const input = document.createElement('input')
+                input.type = 'file'
+                input.accept = '.json'
+                input.onchange = (ev) => resolve(ev.target.files[0])
+                input.click()
+              })
+              if (!file) return
+              try {
+                const fileContent =
+                  typeof file.text === 'function'
+                    ? await file.text()
+                    : await new Promise((resolve, reject) => {
+                        const reader = new FileReader()
+                        reader.onload = () => resolve(reader.result)
+                        reader.onerror = () => reject(reader.error)
+                        reader.readAsText(file)
+                      })
+                const parsedData = JSON.parse(fileContent)
+                const isPlainObject =
+                  parsedData !== null &&
+                  typeof parsedData === 'object' &&
+                  !Array.isArray(parsedData)
+
+                if (!isPlainObject) {
+                  throw new Error('Invalid backup file')
+                }
+
+                await importDataIntoStorage(Browser.storage.local, parsedData, { replaceSessions })
+                window.location.reload()
+              } catch (error) {
+                console.error('[popup] Failed to import data', error)
+                const rawMessage =
+                  error instanceof SyntaxError
+                    ? 'Invalid backup file'
+                    : error instanceof Error
+                    ? error.message
+                    : String(error ?? '')
+                window.alert(rawMessage ? `${t('Error')}: ${rawMessage}` : t('Error'))
               }
+            }}
+          >
+            {t('Import All Data')}
+          </button>
+          <button
+            type="button"
+            className="cgb-btn"
+            onClick={(e) => {
+              e.preventDefault()
+              setExportConfirmOpen(true)
+            }}
+          >
+            {t('Export All Data')}
+          </button>
+        </div>
+      </section>
 
-              await importDataIntoStorage(Browser.storage.local, parsedData)
-              window.location.reload()
-            } catch (error) {
-              console.error('[popup] Failed to import data', error)
-              const rawMessage =
-                error instanceof SyntaxError
-                  ? 'Invalid backup file'
-                  : error instanceof Error
-                  ? error.message
-                  : String(error ?? '')
-              window.alert(rawMessage ? `${t('Error')}: ${rawMessage}` : t('Error'))
-            }
-          }}
-        >
-          {t('Import All Data')}
-        </button>
-        <button
-          className="secondary"
-          onClick={async (e) => {
-            e.preventDefault()
-            const exportWarningMessage = t(buildExportCredentialWarningMessage())
-            if (!window.confirm(exportWarningMessage)) return
-            const blob = new Blob(
-              [JSON.stringify(await Browser.storage.local.get(null), null, 2)],
-              { type: 'text/json;charset=utf-8' },
-            )
-            FileSaver.saveAs(blob, 'chatgptbox-data.json')
-          }}
-        >
-          {t('Export All Data')}
-        </button>
-      </div>
-    </>
+      <ConfirmDialog
+        open={exportConfirmOpen}
+        title={t('Export All Data')}
+        description={t(buildExportCredentialWarningMessage())}
+        confirmLabel={t('Confirm')}
+        cancelLabel={t('Cancel')}
+        tone="primary"
+        onConfirm={async () => {
+          setExportConfirmOpen(false)
+          const data = await Browser.storage.local.get(null)
+          downloadBlob(
+            JSON.stringify(data, null, 2),
+            'chatgptbox-data.json',
+            'application/json;charset=utf-8',
+          )
+        }}
+        onCancel={() => setExportConfirmOpen(false)}
+      />
+    </div>
   )
 }

@@ -2,6 +2,54 @@ import assert from 'node:assert/strict'
 import { test } from 'node:test'
 import BingAIClient from '../../../../src/services/clients/bing/index.mjs'
 
+test('BingAIClient uses an injected fetch implementation for createConversation', async () => {
+  const calls = []
+  const client = new BingAIClient({
+    userToken: 'token',
+    fetchImpl: async (url, init) => {
+      calls.push({ url, init })
+      return new Response(JSON.stringify({ result: { value: 'ok' } }), {
+        status: 200,
+        headers: { 'content-type': 'application/json' },
+      })
+    },
+  })
+  const result = await client.createNewConversation()
+  assert.equal(calls.length, 1)
+  assert.equal(
+    calls[0].url,
+    'https://www.bing.com/turing/conversation/create?bundleVersion=1.864.15',
+  )
+  assert.equal(result.result.value, 'ok')
+})
+
+test('BingAIClient defaults to the runtime-message fetch bridge outside the background', async (t) => {
+  const messages = []
+  const { default: Browser } = await import('webextension-polyfill')
+  const originalSend = Browser.runtime.sendMessage
+  Browser.runtime.sendMessage = async (message) => {
+    messages.push(message)
+    return [
+      {
+        body: JSON.stringify({ result: { value: 'bg' } }),
+        ok: true,
+        status: 200,
+        statusText: 'OK',
+        headers: {},
+      },
+      null,
+    ]
+  }
+  t.after(() => {
+    Browser.runtime.sendMessage = originalSend
+  })
+  const client = new BingAIClient({ userToken: 'token' })
+  const result = await client.createNewConversation()
+  assert.equal(messages.length, 1)
+  assert.equal(messages[0].type, 'FETCH')
+  assert.equal(result.result.value, 'bg')
+})
+
 function installFakeWebSocket(t) {
   const originalDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'WebSocket')
   const instances = []

@@ -31,6 +31,20 @@ test('protocol type arrays remain private implementation details', () => {
   }
 })
 
+test('offscreen keepalive is a strict task-independent message pair', () => {
+  assert.deepEqual(parseOffscreenMessage({ type: 'KEEPALIVE_PING' }), { type: 'KEEPALIVE_PING' })
+  for (const value of [
+    { type: 'KEEPALIVE_PING', fence },
+    { type: 'KEEPALIVE_PING', payload: {} },
+    { type: 'KEEPALIVE_PING', extra: true },
+  ]) {
+    assert.throws(
+      () => parseOffscreenMessage(value),
+      /VIDEO_SUMMARY_PROTOCOL_FIELD_(?:INVALID|UNSUPPORTED)/,
+    )
+  }
+})
+
 const youtubeIdentity = Object.freeze({
   platform: 'youtube',
   videoId: 'abcdefghijk',

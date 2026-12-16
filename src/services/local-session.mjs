@@ -1,7 +1,18 @@
 import Browser from 'webextension-polyfill'
 import { initSession } from './init-session.mjs'
 import { getUserConfig } from '../config/index.mjs'
-import { canonicalizeSessionModelFields } from '../config/model-key-migrations.mjs'
+import { SESSION_STORE_REQUEST_TYPE } from './session-store-contract.mjs'
+
+async function requestStore(operation, payload = {}) {
+  const response = await Browser.runtime.sendMessage({
+    type: SESSION_STORE_REQUEST_TYPE,
+    data: { operation, ...payload },
+  })
+  if (!response?.ok) {
+    throw new Error(response?.message || `Session store ${operation} failed: ${response?.error}`)
+  }
+  return response.sessions
+}
 
 export const initDefaultSession = async () => {
   const config = await getUserConfig()
@@ -15,67 +26,38 @@ export const initDefaultSession = async () => {
 }
 
 export const createSession = async (newSession) => {
-  let currentSessions
   if (newSession) {
-    const ret = await getSession(newSession.sessionId)
-    currentSessions = ret.currentSessions
-    if (ret.session)
-      currentSessions[
-        currentSessions.findIndex((session) => session.sessionId === newSession.sessionId)
-      ] = newSession
-    else currentSessions.unshift(newSession)
-  } else {
-    newSession = await initDefaultSession()
-    currentSessions = await getSessions()
-    currentSessions.unshift(newSession)
+    const currentSessions = await requestStore('create', { session: newSession })
+    return { session: newSession, currentSessions }
   }
-  await Browser.storage.local.set({ sessions: currentSessions })
+  newSession = await initDefaultSession()
+  const currentSessions = await requestStore('create', { session: newSession })
   return { session: newSession, currentSessions }
 }
 
-export const deleteSession = async (sessionId) => {
-  const currentSessions = await getSessions()
-  const index = currentSessions.findIndex((session) => session.sessionId === sessionId)
-  currentSessions.splice(index, 1)
-  if (currentSessions.length > 0) {
-    await Browser.storage.local.set({ sessions: currentSessions })
-    return currentSessions
-  }
-  return await resetSessions()
-}
+export const deleteSession = (sessionId) => requestStore('delete', { sessionId })
 
 export const getSession = async (sessionId) => {
-  const currentSessions = await getSessions()
+  const currentSessions = await requestStore('get')
   return {
     session: currentSessions.find((session) => session.sessionId === sessionId),
     currentSessions,
   }
 }
 
-export const updateSession = async (newSession) => {
-  newSession.updatedAt = new Date().toISOString()
-  const currentSessions = await getSessions()
-  currentSessions[
-    currentSessions.findIndex((session) => session.sessionId === newSession.sessionId)
-  ] = newSession
-  await Browser.storage.local.set({ sessions: currentSessions })
-  return currentSessions
-}
+export const updateSession = (newSession) => requestStore('update', { session: newSession })
 
-export const resetSessions = async () => {
-  const currentSessions = [await initDefaultSession()]
-  await Browser.storage.local.set({ sessions: currentSessions })
-  return currentSessions
-}
+export const resetSessions = () => requestStore('reset')
 
-export const getSessions = async () => {
-  const { sessions } = await Browser.storage.local.get('sessions')
-  if (Array.isArray(sessions) && sessions.length > 0) {
-    const migratedSessions = sessions.map(canonicalizeSessionModelFields)
-    if (JSON.stringify(migratedSessions) !== JSON.stringify(sessions)) {
-      await Browser.storage.local.set({ sessions: migratedSessions })
-    }
-    return migratedSessions
-  }
-  return await resetSessions()
-}
+export const getSessions = () => requestStore('get')
+
+/**
+ * Explicit replacement for import and provider override flows, which replace
+ * history rather than merge it. Runs through the same serialized store.
+ */
+export const replaceSessions = (sessions) => requestStore('replace', { sessions })
+
+export const migrateSessions = (migration) => requestStore('migrate', { migration })
+
+export const rollbackSessionMigration = (migration, originalSessions) =>
+  requestStore('rollback', { migration, originalSessions })

@@ -1,5 +1,5 @@
 import PropTypes from 'prop-types'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import Browser from 'webextension-polyfill'
 import { useTranslation } from 'react-i18next'
 import {
@@ -11,6 +11,7 @@ import {
   MIN_VIDEO_SUMMARY_MAX_OUTPUT_TOKENS,
   normalizeVideoSummaryMaxOutputTokens,
 } from '../../video-summary/settings.mjs'
+import { Switch } from '../../components/ui/Switch.jsx'
 
 export function buildExportCredentialWarningMessage() {
   return 'Exporting all data writes plaintext API credentials to disk, including the MediaKit API key.'
@@ -44,6 +45,9 @@ VideoSummarySettings.propTypes = {
 
 export function VideoSummarySettings({ config, updateConfig }) {
   const { t } = useTranslation()
+  const maxTokensId = useId()
+  const maxTokensHintId = useId()
+  const mediaKitKeyId = useId()
   const runtimeSupported = useMemo(() => resolveVideoSummaryRuntimeSupport(), [])
   const [keyDraft, setKeyDraft] = useState('')
   const [keyState, setKeyState] = useState({ present: false })
@@ -123,40 +127,42 @@ export function VideoSummarySettings({ config, updateConfig }) {
     : t('Not configured')
 
   return (
-    <div className="popup-section">
-      <h3>{t('Video summary')}</h3>
-      <label>
-        <input
-          type="checkbox"
-          checked={config.videoTranscriptionEnabled}
-          onChange={(event) => updateConfig(getVideoSummaryEnabledUpdate(event.target.checked))}
-        />
-        {t('Enable video summary transcription for Bilibili and YouTube (Chromium only)')}
-      </label>
+    <section className="cgb-card popup-section">
+      <h3 className="cgb-card__title">{t('Video summary')}</h3>
+      <Switch
+        label={t('Enable video summary transcription for Bilibili and YouTube (Chromium only)')}
+        checked={config.videoTranscriptionEnabled}
+        onChange={(event) => updateConfig(getVideoSummaryEnabledUpdate(event.target.checked))}
+      />
 
       {config.videoTranscriptionEnabled ? (
-        <div style={{ paddingLeft: 18 }}>
-          <label>
-            <input
-              type="checkbox"
-              checked={config.bilibiliSpeakerIdentificationEnabled !== false}
-              onChange={(event) =>
-                updateConfig({
-                  bilibiliSpeakerIdentificationEnabled: event.target.checked,
-                })
-              }
-            />
-            {t('Enable speaker identification for ASR')}
-          </label>
+        <div className="cgb-settings-stack">
+          <hr className="cgb-settings-divider" />
+          <Switch
+            label={t('Enable speaker identification for ASR')}
+            checked={config.bilibiliSpeakerIdentificationEnabled !== false}
+            onChange={(event) =>
+              updateConfig({
+                bilibiliSpeakerIdentificationEnabled: event.target.checked,
+              })
+            }
+          />
 
-          <label>
-            {t('Video summary max output tokens') +
-              `: ${normalizeVideoSummaryMaxOutputTokens(config.bilibiliSummaryMaxOutputTokens)}`}
+          <div className="cgb-field">
+            <label className="cgb-field__label" htmlFor={maxTokensId}>
+              <span>{t('Video summary max output tokens')}</span>
+              <span className="cgb-range-value">
+                {normalizeVideoSummaryMaxOutputTokens(config.bilibiliSummaryMaxOutputTokens)}
+              </span>
+            </label>
             <input
+              id={maxTokensId}
+              className="cgb-input"
               type="number"
               min={MIN_VIDEO_SUMMARY_MAX_OUTPUT_TOKENS}
               max={MAX_VIDEO_SUMMARY_MAX_OUTPUT_TOKENS}
               step="1000"
+              aria-describedby={maxTokensHintId}
               value={normalizeVideoSummaryMaxOutputTokens(config.bilibiliSummaryMaxOutputTokens)}
               onChange={(event) =>
                 updateConfig({
@@ -166,34 +172,38 @@ export function VideoSummarySettings({ config, updateConfig }) {
                 })
               }
             />
-          </label>
-          <small>
-            {t('This budget is shared by model reasoning and the final summary output.')}
-          </small>
+            <p id={maxTokensHintId} className="cgb-field__hint">
+              {t('This budget is shared by model reasoning and the final summary output.')}
+            </p>
+          </div>
 
-          <p style={{ marginTop: 6, marginBottom: 10 }}>
+          <div className="cgb-inline-notice">
             {t(
               'ASR uploads audio to a remote service. You will be asked to confirm remote retention and the cancellation cost each time you run ASR.',
             )}
-          </p>
+          </div>
 
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <div>
-              <strong>{t('MediaKit API key')}</strong>: {keyStatusLabel}{' '}
-              {keyState.present ? <span aria-label="masked-key">••••••••</span> : null}
-            </div>
-
+          <div className="cgb-field">
+            <label className="cgb-field__label" htmlFor={mediaKitKeyId}>
+              <span>{t('MediaKit API key')}</span>
+              <span className={`cgb-badge ${keyState.present ? 'cgb-badge--success' : ''}`}>
+                {keyStatusLabel}
+                {keyState.present ? <span aria-label="masked-key"> ••••••••</span> : null}
+              </span>
+            </label>
             <input
+              id={mediaKitKeyId}
+              className="cgb-input"
               type="password"
               value={keyDraft}
               placeholder={t('Enter MediaKit API key')}
               onChange={(event) => setKeyDraft(event.target.value)}
               autoComplete="off"
             />
-            <div style={{ display: 'flex', gap: 8 }}>
+            <div className="cgb-settings-row">
               <button
                 type="button"
-                className="secondary"
+                className="cgb-btn cgb-btn--tonal cgb-btn--compact"
                 disabled={!hasDraft || isKeyActionPending}
                 onClick={() => void setMediaKitKey()}
               >
@@ -201,7 +211,7 @@ export function VideoSummarySettings({ config, updateConfig }) {
               </button>
               <button
                 type="button"
-                className="secondary"
+                className="cgb-btn cgb-btn--danger cgb-btn--compact"
                 disabled={!keyState.present || isKeyActionPending}
                 onClick={() => void deleteMediaKitKey()}
               >
@@ -211,6 +221,6 @@ export function VideoSummarySettings({ config, updateConfig }) {
           </div>
         </div>
       ) : null}
-    </div>
+    </section>
   )
 }

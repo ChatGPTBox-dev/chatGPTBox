@@ -1,0 +1,172 @@
+import Browser from 'webextension-polyfill'
+import { v4 as uuidv4 } from 'uuid'
+import { createSession, initDefaultSession } from '../services/local-session.mjs'
+import { selectionToolPrompts } from '../content-script/selection-tools/prompts.mjs'
+import { getPreferredLanguage } from '../config/language.mjs'
+import { cropText } from '../utils/crop-text.mjs'
+import { openUrl } from '../utils/open-url.mjs'
+
+export const SIDE_PANEL_CHAT_REQUEST_TYPE = 'SIDE_PANEL_CHAT_REQUEST'
+export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'
+export const CONSUME_SIDE_PANEL_REQUEST_TYPE = 'CONSUME_SIDE_PANEL_REQUEST'
+export const EXTRACT_PAGE_CONTENT_TYPE = 'EXTRACT_PAGE_CONTENT'
+
+/**
+ * Synchronously invokes chrome.sidePanel.open() so Chrome's user-gesture token
+ * is preserved across extension boundaries. Never await before calling this.
+ */
+export function openSidePanelForTab(tab, { sidePanel = globalThis.chrome?.sidePanel } = {}) {
+  if (!sidePanel || typeof sidePanel.open !== 'function') {
+    return Promise.reject(new Error('chrome.sidePanel API is not available'))
+  }
+  const options = {}
+  if (tab?.windowId != null) options.windowId = tab.windowId
+  if (tab?.id != null) options.tabId = tab.id
+  if (options.windowId == null && options.tabId == null) {
+    return Promise.reject(new Error('chrome.sidePanel.open requires a tab with windowId or id'))
+  }
+  try {
+    return Promise.resolve(sidePanel.open(options))
+  } catch (error) {
+    return Promise.reject(error)
+  }
+}
+
+export function createSidePanelChatController({
+  sidePanel = globalThis.chrome?.sidePanel,
+  tabs = Browser.tabs,
+  runtime = Browser.runtime,
+  createSessionImpl = createSession,
+  initDefaultSessionImpl = initDefaultSession,
+  selectionPrompts = selectionToolPrompts,
+  getPreferredLanguageImpl = getPreferredLanguage,
+  cropTextImpl = cropText,
+  openUrlImpl = openUrl,
+  generateId = uuidv4,
+  logger = console,
+} = {}) {
+  let pendingRequest = null
+
+  function consumePendingRequest(requestId) {
+    if (!pendingRequest) return null
+    if (requestId && pendingRequest.id !== requestId) return null
+    const request = pendingRequest
+    pendingRequest = null
+    return request
+  }
+
+  async function resolveSummaryPrompt(tab) {
+    let targetTab = tab
+    if (targetTab?.id == null && typeof tabs?.query === 'function') {
+      const activeTabs = await tabs.query({ active: true, currentWindow: true })
+      targetTab = activeTabs?.[0]
+    }
+    if (targetTab?.id == null) return ''
+    let extracted = ''
+    try {
+      const response = await tabs.sendMessage(targetTab.id, {
+        type: EXTRACT_PAGE_CONTENT_TYPE,
+      })
+      extracted = typeof response?.content === 'string' ? response.content : ''
+    } catch (error) {
+      logger.warn('[background] Failed to extract page content for side panel summary:', error)
+      return ''
+    }
+    if (!extracted) return ''
+    const preferredLanguage = await getPreferredLanguageImpl()
+    const rawPrompt =
+      `Reply in ${preferredLanguage}.\n` +
+      `You are an expert summarizer. Carefully analyze the following web page content and provide a concise summary focusing on the key points:\n` +
+      extracted
+    return await cropTextImpl(rawPrompt)
+  }
+
+  async function buildRequest({ tab, itemId, selectionText, prompt, session, sessionName }) {
+    if (session && typeof session === 'object') {
+      const saved = await createSessionImpl(session)
+      return {
+        id: generateId(),
+        sessionId: saved.session.sessionId,
+        prompt: null,
+      }
+    }
+
+    let resolvedPrompt = typeof prompt === 'string' ? prompt : ''
+    if (!resolvedPrompt && itemId) {
+      if (itemId === 'summarizePage') {
+        resolvedPrompt = await resolveSummaryPrompt(tab)
+      } else if (itemId in selectionPrompts) {
+        resolvedPrompt = await selectionPrompts[itemId](selectionText || '')
+      }
+    }
+
+    const baseSession = await initDefaultSessionImpl()
+    if (sessionName) baseSession.sessionName = sessionName
+    const saved = await createSessionImpl(baseSession)
+    return {
+      id: generateId(),
+      sessionId: saved.session.sessionId,
+      prompt: resolvedPrompt || null,
+    }
+  }
+
+  /**
+   * Opens the browser Side Panel synchronously (preserving the user gesture),
+   * prepares the session/prompt asynchronously, and delivers the request to
+   * the Side Panel (either live via runtime messaging or via pending queue on boot).
+   */
+  function launchChat({
+    tab,
+    itemId = null,
+    selectionText = '',
+    prompt = null,
+    session = null,
+    sessionName = null,
+  } = {}) {
+    const resolvedSidePanel = sidePanel ?? globalThis.chrome?.sidePanel
+    const openPromise = openSidePanelForTab(tab, { sidePanel: resolvedSidePanel })
+
+    const fallbackOpenPromise = openPromise.catch((error) => {
+      logger.warn('[background] chrome.sidePanel.open failed, falling back to panel tab:', error)
+      return openUrlImpl(runtime.getURL('IndependentPanel.html?from=store'))
+    })
+
+    const preparePromise = (async () => {
+      const request = await buildRequest({
+        tab,
+        itemId,
+        selectionText,
+        prompt,
+        session,
+        sessionName,
+      })
+      pendingRequest = request
+      await fallbackOpenPromise
+      try {
+        if (typeof runtime?.sendMessage === 'function') {
+          await runtime.sendMessage({
+            type: SIDE_PANEL_CHAT_REQUEST_TYPE,
+            data: request,
+          })
+        }
+      } catch {
+        // Side panel may still be booting and will call CONSUME_SIDE_PANEL_REQUEST on mount.
+      }
+      return request
+    })().catch((error) => {
+      logger.error('[background] Failed to launch side panel chat:', error)
+      return null
+    })
+
+    return {
+      openPromise,
+      readyPromise: preparePromise,
+    }
+  }
+
+  return {
+    launchChat,
+    consumePendingRequest,
+    getPendingRequest: () => pendingRequest,
+  }
+}

@@ -53,6 +53,62 @@ test('RPC exposes only production lifecycle methods', () => {
   assert.equal('detachPort' in fixture.rpc, false)
 })
 
+test('RPC accepts strict keepalive without coordinator dispatch or reply', () => {
+  const lifecycle = []
+  const port = createFakePort({ name: 'video-summary-offscreen' })
+  const rpc = createVideoSummaryOffscreenRpc({
+    mediaKitGateway: {},
+    modelGateway: {},
+    logger: {},
+    coordinator: {
+      handleOffscreenMessage: (message) => lifecycle.push(message),
+      handleOffscreenDisconnect() {},
+    },
+  })
+  rpc.attachPort(port)
+  port.emitMessage({ type: 'KEEPALIVE_PING', unexpected: true })
+  port.emitMessage({ type: 'KEEPALIVE_PING' })
+  assert.deepEqual(port.postedMessages, [])
+  port.emitMessage({ type: 'KEEPALIVE_PING' })
+  assert.deepEqual(port.postedMessages, [])
+  assert.deepEqual(lifecycle, [])
+})
+
+test('replacing the attached worker port aborts old gateway requests', async () => {
+  const signals = []
+  const port = createFakePort({ name: 'video-summary-offscreen' })
+  const rpc = createVideoSummaryOffscreenRpc({
+    mediaKitGateway: {},
+    modelGateway: {
+      generateText(args, { signal }) {
+        signals.push(signal)
+        return new Promise((resolve, reject) => {
+          signal.addEventListener('abort', () => reject(signal.reason), { once: true })
+        })
+      },
+    },
+    coordinator: {
+      authorizeGatewayRequest: ({ args }) => ({ args, reservation: null }),
+      completeGatewayRequest() {},
+      handleOffscreenMessage() {},
+      handleOffscreenDisconnect() {},
+    },
+    logger: {},
+  })
+  rpc.attachPort(port)
+  port.emitMessage({
+    type: 'GATEWAY_REQUEST',
+    requestId: 'gateway-replaced',
+    fence,
+    gateway: 'model',
+    operation: 'generateText',
+    args: {},
+  })
+  await Promise.resolve()
+  rpc.attachPort(createFakePort({ name: 'video-summary-offscreen' }))
+  assert.equal(signals[0].aborted, true)
+})
+
 test('RPC parses lifecycle messages and forwards them to coordinator', () => {
   const fixture = createFixture()
   fixture.port.emitMessage({ type: 'ATTEMPT_ACCEPTED', requestId: 'start-1', fence })

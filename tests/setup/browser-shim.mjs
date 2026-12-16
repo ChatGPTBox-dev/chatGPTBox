@@ -157,6 +157,7 @@ const runtime = {
   id: 'test-extension-id',
   onConnect: runtimeOnConnect,
   onMessage: runtimeOnMessage,
+  __sessionRouter: null,
   connect() {
     const onMessage = createEvent()
     const onDisconnect = createEvent()
@@ -172,6 +173,20 @@ const runtime = {
     return port
   },
   sendMessage(_message, optionsOrCallback, callback) {
+    if (_message?.type === 'SESSION_STORE_REQUEST' && runtime.__sessionRouter) {
+      return Promise.resolve(runtime.__sessionRouter.handle(_message, { id: runtime.id })).then(
+        (response) => {
+          const cb =
+            typeof optionsOrCallback === 'function'
+              ? optionsOrCallback
+              : typeof callback === 'function'
+              ? callback
+              : null
+          if (cb) queueMicrotask(() => cb(response))
+          return response
+        },
+      )
+    }
     const cb =
       typeof optionsOrCallback === 'function'
         ? optionsOrCallback
@@ -221,6 +236,9 @@ if (!globalThis.chrome) {
 }
 
 globalThis.__TEST_BROWSER_SHIM__ = {
+  setSessionRouter(router) {
+    runtime.__sessionRouter = router
+  },
   setStorage(values) {
     Object.assign(storageState, values)
   },

@@ -69,7 +69,7 @@ function DecisionCard(props) {
 
   return (
     render && (
-      <div data-theme={config.themeMode}>
+      <div className="cgb-root" data-theme={config.themeMode}>
         {(() => {
           if (question)
             switch (config.triggerMode) {
@@ -80,11 +80,16 @@ function DecisionCard(props) {
                   return <ConversationCard session={props.session} question={question} />
                 }
                 return (
-                  <p className="gpt-inner manual-btn" onClick={() => setTriggered(true)}>
+                  <button
+                    type="button"
+                    className="gpt-inner manual-btn cgb-decision-trigger"
+                    onClick={() => setTriggered(true)}
+                  >
                     <span className="icon-and-text">
-                      <SearchIcon size="small" /> {t('Ask ChatGPT')}
+                      <SearchIcon size="small" aria-hidden="true" />
+                      <span>{t('Ask ChatGPT')}</span>
                     </span>
-                  </p>
+                  </button>
                 )
               case 'questionMark':
                 if (endsWithQuestionMark(question.trim())) {
@@ -94,20 +99,26 @@ function DecisionCard(props) {
                   return <ConversationCard session={props.session} question={question} />
                 }
                 return (
-                  <p className="gpt-inner manual-btn" onClick={() => setTriggered(true)}>
+                  <button
+                    type="button"
+                    className="gpt-inner manual-btn cgb-decision-trigger"
+                    onClick={() => setTriggered(true)}
+                  >
                     <span className="icon-and-text">
-                      <SearchIcon size="small" /> {t('Ask ChatGPT')}
+                      <SearchIcon size="small" aria-hidden="true" />
+                      <span>{t('Ask ChatGPT')}</span>
                     </span>
-                  </p>
+                  </button>
                 )
             }
           else
             return (
-              <p className="gpt-inner">
+              <div className="gpt-inner cgb-decision-empty">
                 <span className="icon-and-text">
-                  <LightBulbIcon size="small" /> {t('No Input Found')}
+                  <LightBulbIcon size="small" aria-hidden="true" />
+                  <span>{t('No Input Found')}</span>
                 </span>
-              </p>
+              </div>
             )
         })()}
       </div>

@@ -7,10 +7,10 @@ const stubs = new Map([
   ['../../utils', 'test:conversation-utils'],
   ['@primer/octicons-react', 'test:conversation-primer-icons'],
   ['react-bootstrap-icons', 'test:conversation-bootstrap-icons'],
-  ['file-saver', 'test:conversation-file-saver'],
-  ['../FloatingToolbar', 'test:conversation-floating-toolbar'],
+  ['../../utils/download-blob.mjs', 'test:conversation-download-blob'],
   ['../../hooks/use-clamp-window-size', 'test:conversation-window-size'],
   ['../../config/index.mjs', 'test:conversation-config'],
+  ['../../background/side-panel-chat.mjs', 'test:conversation-side-panel-chat'],
   ['react-i18next', 'test:conversation-i18n'],
   ['../DeleteButton', 'test:conversation-delete-button'],
   ['../../hooks/use-config.mjs', 'test:conversation-use-config'],
@@ -31,6 +31,7 @@ const iconExports = `
   export const LinkExternalIcon = () => null
   export const MoveToBottomIcon = () => null
   export const SearchIcon = () => null
+  export const SidebarExpandIcon = () => null
 `
 
 const sources = {
@@ -56,8 +57,8 @@ const sources = {
     export const WindowDesktop = () => null
     export const XLg = () => null
   `,
-  'test:conversation-file-saver': 'export default { saveAs() {} }',
-  'test:conversation-floating-toolbar': 'export default function FloatingToolbar() { return null }',
+  'test:conversation-download-blob': 'export const downloadBlob = () => {}',
+  'test:conversation-side-panel-chat': `export const OPEN_SIDE_PANEL_CHAT_TYPE = 'OPEN_SIDE_PANEL_CHAT'`,
   'test:conversation-window-size': 'export const useClampWindowSize = () => [1000, 1000]',
   'test:conversation-config': `
     export const getUserConfig = () => globalThis.__CONVERSATION_LIFECYCLE_TEST__.getUserConfig()
@@ -103,7 +104,9 @@ const sources = {
       runtime: {
         connect: () => state.createPort(),
         getURL: (path) => 'chrome-extension://test/' + path,
-        sendMessage: async () => {},
+        sendMessage: async (message) => {
+          state.sentMessages?.push(message)
+        },
         onMessage: state.runtimeOnMessage,
       },
     }

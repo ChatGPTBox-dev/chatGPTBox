@@ -203,6 +203,34 @@ test('authorization watchdog cancels generation without provider execution', () 
   assert.deepEqual(fixture.calls.release, [fence])
 })
 
+test('runtime sends keepalives only while attempt or gateway work is pending', async () => {
+  const fixture = createFixture()
+  fixture.clock.advance(20_000)
+  assert.equal(fixture.port.postedMessages.length, 0)
+  fixture.port.emitMessage({
+    type: 'START_ATTEMPT',
+    requestId: 'start-1',
+    fence,
+    mode: 'initial',
+    payload,
+  })
+  fixture.clock.advance(5_000)
+  assert.deepEqual(fixture.port.postedMessages.at(-1), { type: 'KEEPALIVE_PING' })
+  fixture.clock.advance(5_000)
+  assert.equal(
+    fixture.port.postedMessages.filter(({ type }) => type === 'KEEPALIVE_PING').length,
+    2,
+  )
+  fixture.port.emitMessage({ type: 'ATTEMPT_AUTHORIZED', requestId: 'start-1', fence })
+  await new Promise((resolve) => setTimeout(resolve, 0))
+  fixture.clock.advance(20_000)
+  assert.equal(
+    fixture.port.postedMessages.filter(({ type }) => type === 'KEEPALIVE_PING').length,
+    2,
+  )
+  fixture.port.emitDisconnect()
+})
+
 test('release retransmits at most ten total times and ACK clears the tombstone', async () => {
   const fixture = createFixture()
   fixture.port.emitMessage({
@@ -296,18 +324,18 @@ test('gateway requests are limited to sixteen unsettled calls per generation', a
     result: {},
   })
   await pending[0]
-  void runtime.modelGateway.generateText({ taskId: fence.taskId })
+  const replacement = runtime.modelGateway.generateText({ taskId: fence.taskId })
   assert.equal(port.postedMessages.filter(({ type }) => type === 'GATEWAY_REQUEST').length, 17)
 
   const nextGeneration = { ...fence, generation: 2 }
-  for (let index = 0; index < 16; index += 1) {
-    void runtime.requestGateway({
+  const nextGenerationRequests = Array.from({ length: 16 }, () =>
+    runtime.requestGateway({
       fence: nextGeneration,
       gateway: 'model',
       operation: 'generateText',
       args: {},
-    })
-  }
+    }),
+  )
   assert.equal(
     port.postedMessages.filter(
       (message) => message.type === 'GATEWAY_REQUEST' && message.fence.generation === 2,
@@ -315,6 +343,9 @@ test('gateway requests are limited to sixteen unsettled calls per generation', a
     16,
   )
   assert.equal(typeof registered.payload.requestSourceRefresh, 'function')
+  const settled = Promise.allSettled([...pending, replacement, ...nextGenerationRequests])
+  port.emitDisconnect()
+  await settled
 })
 
 test('task abort cancels every pending gateway request and source refresh', async () => {
@@ -362,4 +393,5 @@ test('task abort cancels every pending gateway request and source refresh', asyn
     port.postedMessages.filter(({ type }) => type === 'CANCEL_GATEWAY_REQUEST'),
     [{ type: 'CANCEL_GATEWAY_REQUEST', requestId: 'request-1', fence }],
   )
+  port.emitDisconnect()
 })

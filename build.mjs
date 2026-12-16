@@ -8,7 +8,12 @@ import CssMinimizerPlugin from 'css-minimizer-webpack-plugin'
 import MiniCssExtractPlugin from 'mini-css-extract-plugin'
 import { EsbuildPlugin } from 'esbuild-loader'
 import { BundleAnalyzerPlugin } from 'webpack-bundle-analyzer'
-import { excludeFromBabel } from './scripts/build-module-rules.mjs'
+import {
+  babelEnvOptions,
+  chromiumTarget,
+  excludeFromBabel,
+  manifestPath,
+} from './scripts/build-module-rules.mjs'
 
 const outdir = 'build'
 
@@ -126,7 +131,6 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
     'countries-list',
     'i18next',
     'react-i18next',
-    'react-tabs',
     './src/utils',
     './src/_locales/i18n-react',
   ]
@@ -187,6 +191,8 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
       buildDependencies: {
         config: [
           path.resolve('build.mjs'),
+          manifestPath,
+          path.resolve('scripts/build-module-rules.mjs'),
           ...['package.json', 'package-lock.json']
             .map((p) => path.resolve(p))
             .filter((p) => fs.existsSync(p)),
@@ -197,7 +203,7 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
       minimizer: [
         // Use esbuild for JS minification (faster than Terser)
         new EsbuildPlugin({
-          target: 'es2017',
+          target: chromiumTarget,
           legalComments: 'none',
         }),
         // Use esbuild-based CSS minify via css-minimizer plugin
@@ -287,7 +293,7 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
               options: {
                 cacheDirectory: true,
                 cacheCompression: false,
-                presets: ['@babel/preset-env'],
+                presets: [['@babel/preset-env', babelEnvOptions]],
                 plugins: [
                   ['@babel/plugin-transform-runtime'],
                   [
@@ -375,20 +381,6 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
                   {
                     search: 'encode(',
                     replace: 'String(',
-                  },
-                ],
-              },
-            }
-          : {},
-        minimal
-          ? {
-              test: /styles\.scss$/,
-              loader: 'string-replace-loader',
-              options: {
-                multiple: [
-                  {
-                    search: "@import '../fonts/styles.css';",
-                    replace: '',
                   },
                 ],
               },
@@ -573,6 +565,7 @@ async function finishOutput(outputDirSuffix, sourceBuildDir = outdir) {
     { src: 'src/popup/index.html', dst: 'popup.html' },
 
     { src: `${sourceBuildDir}/IndependentPanel.js`, dst: 'IndependentPanel.js' },
+    { src: `${sourceBuildDir}/IndependentPanel.css`, dst: 'IndependentPanel.css' },
     { src: 'src/pages/IndependentPanel/index.html', dst: 'IndependentPanel.html' },
     // Dev-only: copy external source maps for CSP-safe debugging
     ...(isProduction

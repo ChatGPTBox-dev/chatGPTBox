@@ -185,7 +185,7 @@ export async function registerWebsocket(accessToken) {
   const response = JSON.parse(
     (await request(accessToken, 'POST', '/register-websocket')).responseText,
   )
-  let resolve
+  const { promise, resolve } = Promise.withResolvers()
   if (response.wss_url) {
     websocket = new WebSocket(response.wss_url)
     websocket.onopen = () => {
@@ -202,7 +202,7 @@ export async function registerWebsocket(accessToken) {
     }
     expires_at = new Date(response.expires_at)
   }
-  return new Promise((r) => (resolve = r))
+  return promise
 }
 
 /**

@@ -12,14 +12,6 @@ register(
   pathToFileURL(cwd() + '/').href,
 )
 
-const deferred = () => {
-  let resolve
-  const promise = new Promise((resolvePromise) => {
-    resolve = resolvePromise
-  })
-  return { promise, resolve }
-}
-
 const createEvent = () => {
   const listeners = new Set()
   return {
@@ -87,7 +79,9 @@ const createRuntimePort = () => {
   const port = {
     onMessage,
     onDisconnect,
-    postMessage() {},
+    postMessage(message) {
+      state.portMessages.push(structuredClone(message))
+    },
     disconnect() {
       disconnectCount += 1
       if (disconnected) return
@@ -114,6 +108,7 @@ const resetState = () => {
   state.foreground = false
   state.config = defaultConfig()
   state.ports = []
+  state.portMessages = []
   state.inputBoxProps = null
   state.deleteButtonProps = null
   state.configReadCount = 0
@@ -237,152 +232,96 @@ test('remote runtime Port disconnect reconnects and unmount cleans the replaceme
   assert.equal(state.ports.length, 2)
 })
 
-test('close button disposes foreground transport before onClose', async () => {
+test('Bing sessions submit through the runtime Port instead of a foreground adapter', async () => {
   const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
+  state.foreground = true
   const container = document.createElement('div')
   document.body.append(container)
-  let closeCount = 0
-  let disconnectedBeforeClose = false
-  let foregroundDisconnectCount = 0
-  state.foreground = true
-  state.generateAnswers = (fakePort) => {
-    state.generateAnswersCount += 1
-    return new Promise((resolve) => {
-      fakePort.onDisconnect.addListener(() => {
-        foregroundDisconnectCount += 1
-        resolve()
-      })
-    })
-  }
 
-  mountCard(container, {
-    closeable: true,
-    onClose: () => {
-      closeCount += 1
-      disconnectedBeforeClose = state.ports[0].disconnected && foregroundDisconnectCount === 1
-    },
-  })
+  mountCard(container)
   await waitFor(
     () => typeof state.inputBoxProps?.onSubmit === 'function',
     'InputBox did not render',
   )
 
-  const submit = state.inputBoxProps.onSubmit('question')
-  await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
+  await state.inputBoxProps.onSubmit('hello bing')
+  await waitFor(() => state.portMessages.length > 0, 'Port did not receive the request')
 
-  const closeButton = Array.from(container.querySelectorAll('.gpt-util-icon')).find(
-    (element) => element.title === 'Close the Window',
-  )
-  assert.ok(closeButton)
-
-  act(() => {
-    closeButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
-  })
-  await waitFor(() => foregroundDisconnectCount === 1, 'foreground Port was not disconnected')
-  await submit
-
-  const port = state.ports[0]
-  assert.equal(disconnectedBeforeClose, true)
-  assert.equal(closeCount, 1)
-  assert.equal(foregroundDisconnectCount, 1)
-  assert.equal(port.disconnectCount, 1)
+  assert.equal(state.generateAnswersCount, 0)
+  assert.equal(state.configReadCount, 0)
+  const request = state.portMessages.find((message) => message.session?.question === 'hello bing')
+  assert.ok(request)
+  assert.equal(request.stop, undefined)
   assert.equal(state.ports.length, 1)
-
-  act(() => render(null, container))
-
-  assert.equal(closeCount, 1)
-  assert.equal(foregroundDisconnectCount, 1)
-  assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
+  assert.equal(state.ports[0].onMessage.size(), 1)
 })
 
-test('CLOSE_CHATS disposes foreground transport before onClose', async () => {
+test('Stop for a Bing session is delivered through the runtime Port', async () => {
   const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
+  state.foreground = true
   const container = document.createElement('div')
   document.body.append(container)
-  let closeCount = 0
-  let disconnectedBeforeClose = false
-  let foregroundDisconnectCount = 0
-  state.foreground = true
-  state.generateAnswers = (fakePort) => {
-    state.generateAnswersCount += 1
-    return new Promise((resolve) => {
-      fakePort.onDisconnect.addListener(() => {
-        foregroundDisconnectCount += 1
-        resolve()
-      })
-    })
-  }
 
-  mountCard(container, {
-    closeable: true,
-    onClose: () => {
-      closeCount += 1
-      disconnectedBeforeClose = state.ports[0].disconnected && foregroundDisconnectCount === 1
-    },
-  })
+  mountCard(container)
   await waitFor(
     () => typeof state.inputBoxProps?.onSubmit === 'function',
     'InputBox did not render',
   )
 
-  const submit = state.inputBoxProps.onSubmit('question')
-  await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
+  await state.inputBoxProps.onSubmit('hello bing')
+  await waitFor(() => state.portMessages.length > 0, 'Port did not receive the request')
 
-  act(() => state.runtimeOnMessage.trigger({ type: 'CLOSE_CHATS' }))
-  await waitFor(() => foregroundDisconnectCount === 1, 'foreground Port was not disconnected')
-  await submit
-
-  const port = state.ports[0]
-  assert.equal(disconnectedBeforeClose, true)
-  assert.equal(closeCount, 1)
-  assert.equal(foregroundDisconnectCount, 1)
-  assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
-
-  act(() => render(null, container))
-
-  assert.equal(closeCount, 1)
-  assert.equal(foregroundDisconnectCount, 1)
-  assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
+  await state.inputBoxProps.postMessage({ stop: true })
+  const stop = state.portMessages.find((message) => message.stop === true)
+  assert.ok(stop)
+  assert.equal(stop.session, undefined)
+  assert.equal(state.generateAnswersCount, 0)
 })
 
-test('Escape config continuation does not close after unmount', async () => {
+test('unmount during a Bing Port request disconnects without foreground cleanup', () => {
   const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  const pendingConfig = deferred()
+  state.foreground = true
   const container = document.createElement('div')
   document.body.append(container)
-  let closeCount = 0
 
-  state.getUserConfig = () => {
-    state.configReadCount += 1
-    return pendingConfig.promise
-  }
-
-  mountCard(container, {
-    closeable: true,
-    onClose: () => {
-      closeCount += 1
-    },
-  })
-
-  act(() => {
-    window.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape' }))
-  })
-  await waitFor(() => state.configReadCount === 1, 'Escape configuration read did not start')
+  mountCard(container)
+  const port = state.ports[0]
 
   act(() => render(null, container))
-  const port = state.ports[0]
-  assert.equal(port.disconnectCount, 1)
 
-  pendingConfig.resolve({ allowEscToCloseAll: true })
-  await pendingConfig.promise
-  await nextTask()
-
-  assert.equal(closeCount, 0)
   assert.equal(port.disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
+  assert.equal(port.disconnected, true)
+  assert.equal(port.onMessage.size(), 0)
+  assert.equal(port.onDisconnect.size(), 0)
+  assert.equal(state.generateAnswersCount, 0)
+})
+
+test('Open Side Panel button sends OPEN_SIDE_PANEL_CHAT with current session', async () => {
+  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
+  state.sentMessages = []
+  const container = document.createElement('div')
+  document.body.append(container)
+
+  mountCard(container)
+  await waitFor(
+    () => typeof state.inputBoxProps?.onSubmit === 'function',
+    'InputBox did not render',
+  )
+
+  const sidePanelButton = Array.from(container.querySelectorAll('.gpt-util-icon')).find(
+    (element) => element.title === 'Open Side Panel',
+  )
+  assert.ok(sidePanelButton)
+
+  act(() => {
+    sidePanelButton.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+
+  assert.equal(state.sentMessages.length, 1)
+  assert.equal(state.sentMessages[0].type, 'OPEN_SIDE_PANEL_CHAT')
+  assert.equal(state.sentMessages[0].data.session.modelName, 'test-model')
+
+  act(() => render(null, container))
 })
 
 test('successful clear replacement Port is disposed on unmount', async () => {
@@ -433,300 +372,4 @@ test('clear continuation does not reconnect after unmount', async () => {
 
   assert.equal(state.ports.length, 1)
   assert.equal(state.ports[0].disconnectCount, 1)
-})
-
-test('Stop cancels a foreground request waiting for configuration', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  const pendingConfig = deferred()
-  state.foreground = true
-  state.getUserConfig = () => {
-    state.configReadCount += 1
-    return pendingConfig.promise
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container)
-  await waitFor(
-    () => typeof state.inputBoxProps?.onSubmit === 'function',
-    'InputBox did not render',
-  )
-
-  const submit = state.inputBoxProps.onSubmit('question')
-  await waitFor(() => state.configReadCount === 1, 'foreground configuration read did not start')
-  await waitFor(
-    () => state.inputBoxProps?.enabled === false,
-    'input did not enter generating state',
-  )
-
-  await act(async () => {
-    await state.inputBoxProps.postMessage({ stop: true })
-    await Promise.resolve()
-  })
-  await waitFor(() => state.inputBoxProps?.enabled === true, 'Stop did not restore input readiness')
-  assert.equal(state.generateAnswersCount, 0)
-
-  pendingConfig.resolve({ bingAccessToken: 'token' })
-  await submit
-  await nextTask()
-
-  assert.equal(state.generateAnswersCount, 0)
-  assert.equal(state.inputBoxProps.enabled, true)
-  assert.equal(state.ports.length, 1)
-})
-
-test('clear supersedes a foreground request waiting for configuration', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  const pendingConfig = deferred()
-  state.foreground = true
-  state.getUserConfig = () => {
-    state.configReadCount += 1
-    return pendingConfig.promise
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container)
-  await waitFor(
-    () => typeof state.inputBoxProps?.postMessage === 'function',
-    'InputBox did not render',
-  )
-  await waitFor(
-    () => typeof state.deleteButtonProps?.onConfirm === 'function',
-    'DeleteButton did not render',
-  )
-
-  const pendingRequest = state.inputBoxProps.postMessage({
-    session: { ...baseSession(), question: 'stale question' },
-  })
-  await waitFor(() => state.configReadCount === 1, 'foreground configuration read did not start')
-
-  await act(async () => {
-    await state.deleteButtonProps.onConfirm()
-    await Promise.resolve()
-  })
-  assert.equal(state.generateAnswersCount, 0)
-
-  pendingConfig.resolve({ bingAccessToken: 'token' })
-  await pendingRequest
-  await nextTask()
-
-  assert.equal(state.generateAnswersCount, 0)
-  assert.equal(state.ports.length, 1)
-})
-
-test('unmount while foreground config is pending prevents provider startup', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  const pendingConfig = deferred()
-  state.foreground = true
-  state.getUserConfig = () => {
-    state.configReadCount += 1
-    return pendingConfig.promise
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container, { question: 'question' })
-
-  await waitFor(() => state.configReadCount === 1, 'foreground configuration read did not start')
-  act(() => render(null, container))
-
-  pendingConfig.resolve({ bingAccessToken: 'token' })
-  await pendingConfig.promise
-  await nextTask()
-  await nextTask()
-
-  assert.equal(state.generateAnswersCount, 0)
-  assert.equal(state.ports.length, 1)
-  assert.equal(state.ports[0].disconnectCount, 1)
-})
-
-test('unmount emits foreground disconnect so an active request can abort', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  state.foreground = true
-  let disconnectCount = 0
-  state.generateAnswers = (fakePort) => {
-    state.generateAnswersCount += 1
-    return new Promise((resolve) => {
-      fakePort.onDisconnect.addListener(() => {
-        disconnectCount += 1
-        resolve()
-      })
-    })
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container, { question: 'question' })
-  await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
-
-  assert.equal(state.generateAnswersCount, 1)
-  act(() => render(null, container))
-  await nextTask()
-
-  assert.equal(disconnectCount, 1)
-  assert.equal(state.ports.length, 1)
-  assert.equal(state.ports[0].disconnectCount, 1)
-})
-
-test('foreground disconnect cleanup survives a throwing listener', async (t) => {
-  t.mock.method(console, 'warn', () => {})
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  state.foreground = true
-  let survivingDisconnectCount = 0
-  state.generateAnswers = (fakePort) => {
-    state.generateAnswersCount += 1
-    return new Promise((resolve) => {
-      fakePort.onDisconnect.addListener(() => {
-        throw new Error('disconnect listener failed')
-      })
-      fakePort.onDisconnect.addListener(() => {
-        survivingDisconnectCount += 1
-        resolve()
-      })
-    })
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container, { question: 'question' })
-  await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
-
-  const runtimePort = state.ports[0]
-  act(() => render(null, container))
-
-  await waitFor(() => survivingDisconnectCount === 1, 'later disconnect listener did not run')
-  assert.equal(runtimePort.disconnectCount, 1)
-  assert.equal(runtimePort.disconnected, true)
-})
-
-test('foreground stop reaches listeners that remove themselves during dispatch', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  state.foreground = true
-  const stoppedRequests = []
-  state.generateAnswers = (fakePort) => {
-    state.generateAnswersCount += 1
-    const requestNumber = state.generateAnswersCount
-    return new Promise((resolve) => {
-      const stopListener = (message) => {
-        if (!message.stop) return
-        fakePort.onMessage.removeListener(stopListener)
-        stoppedRequests.push(requestNumber)
-        resolve()
-      }
-      fakePort.onMessage.addListener(stopListener)
-    })
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container)
-  await waitFor(
-    () => typeof state.inputBoxProps?.postMessage === 'function',
-    'InputBox did not render',
-  )
-
-  let firstSettled = false
-  let secondSettled = false
-  state.inputBoxProps
-    .postMessage({ session: { ...baseSession(), question: 'first' } })
-    .finally(() => {
-      firstSettled = true
-    })
-  await waitFor(() => state.generateAnswersCount === 1, 'first foreground request did not start')
-
-  state.inputBoxProps
-    .postMessage({ session: { ...baseSession(), question: 'second' } })
-    .finally(() => {
-      secondSettled = true
-    })
-  await waitFor(() => state.generateAnswersCount === 2, 'second foreground request did not start')
-
-  await state.inputBoxProps.postMessage({ stop: true, stopGenerationId: 1 })
-  await waitFor(() => stoppedRequests.length === 2, 'stop did not reach every foreground request')
-  await waitFor(
-    () => firstSettled && secondSettled,
-    'foreground requests did not settle after stop',
-  )
-
-  assert.deepEqual(stoppedRequests, [1, 2])
-})
-
-test('foreground submit can settle safely after unmount', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  state.foreground = true
-  let disconnectCount = 0
-  state.generateAnswers = (fakePort) => {
-    state.generateAnswersCount += 1
-    return new Promise((resolve) => {
-      fakePort.onDisconnect.addListener(() => {
-        disconnectCount += 1
-        resolve()
-      })
-    })
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container)
-  await waitFor(
-    () => typeof state.inputBoxProps?.onSubmit === 'function',
-    'InputBox did not render',
-  )
-
-  let submitSettled = false
-  let submitError
-  const submit = state.inputBoxProps.onSubmit('question')
-  submit.then(
-    () => {
-      submitSettled = true
-    },
-    (error) => {
-      submitError = error
-      submitSettled = true
-    },
-  )
-  await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
-  act(() => render(null, container))
-  await waitFor(() => submitSettled, 'foreground submit did not settle after unmount')
-  if (submitError) throw submitError
-
-  assert.equal(disconnectCount, 1)
-  assert.equal(state.generateAnswersCount, 1)
-  assert.equal(state.ports[0].disconnectCount, 1)
-})
-
-test('provider failure disconnects fake Port and removes stale listeners', async () => {
-  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
-  state.foreground = true
-  let disconnectCount = 0
-  let staleMessageCount = 0
-  state.generateAnswers = async (fakePort) => {
-    state.generateAnswersCount += 1
-    fakePort.onMessage.addListener(() => {
-      staleMessageCount += 1
-    })
-    fakePort.onDisconnect.addListener(() => {
-      disconnectCount += 1
-    })
-    throw new Error('provider failed before cleanup')
-  }
-
-  const container = document.createElement('div')
-  document.body.append(container)
-  mountCard(container, { question: 'question' })
-
-  await waitFor(() => state.generateAnswersCount === 1, 'foreground provider did not start')
-  await waitFor(() => disconnectCount === 1, 'foreground fake Port was not disconnected')
-  await waitFor(
-    () => typeof state.inputBoxProps?.postMessage === 'function',
-    'InputBox did not render',
-  )
-
-  await state.inputBoxProps.postMessage({ stop: true, stopGenerationId: 1 })
-
-  assert.equal(staleMessageCount, 0)
-  assert.equal(disconnectCount, 1)
-
-  act(() => render(null, container))
 })

@@ -50,11 +50,8 @@ export async function captureYouTubeMainWorldCaption(
   const wasEnabled = ccButton?.getAttribute('aria-pressed') === 'true'
   const originalTrack = player.getOption?.('captions', 'track')
   const deadline = Date.now() + timeoutMs
-  let settleCapture
   let settled = false
-  const capture = new Promise((resolve) => {
-    settleCapture = resolve
-  })
+  const { promise: capture, resolve: settleCapture } = Promise.withResolvers()
 
   const bodySize = (body) => {
     if (typeof TextEncoder === 'function') return new TextEncoder().encode(body).byteLength
@@ -256,57 +253,49 @@ export async function readYouTubeInnertubeTranscript(
   if (!requestEndpoint || !apiKey || !context)
     throw new Error('YOUTUBE_TRANSCRIPT_CONTINUATION_MISSING')
 
-  const controller = new AbortController()
-  const timer = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    const response = await fetch(`/youtubei/v1/get_transcript?key=${encodeURIComponent(apiKey)}`, {
-      method: 'POST',
-      credentials: 'same-origin',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ context, ...requestEndpoint }),
-      signal: controller.signal,
-    })
-    if (!response?.ok) throw new Error('YOUTUBE_TRANSCRIPT_HTTP_ERROR')
-    const length = Number(response.headers?.get?.('content-length'))
-    if (Number.isFinite(length) && length > maxResponseBytes) {
-      throw new Error('YOUTUBE_TRANSCRIPT_RESPONSE_TOO_LARGE')
-    }
-    const body = await response.text()
-    const size =
-      typeof TextEncoder === 'function'
-        ? new TextEncoder().encode(body).byteLength
-        : body.length * 2
-    if (!body.trim()) throw new Error('YOUTUBE_TRANSCRIPT_EMPTY')
-    if (size > maxResponseBytes) throw new Error('YOUTUBE_TRANSCRIPT_RESPONSE_TOO_LARGE')
-    if (currentVideoId() !== expectedVideoId) throw new Error('VIDEO_SOURCE_IDENTITY_CHANGED')
-    const payload = JSON.parse(body)
-    const renderers = []
-    const collect = (value, seen = new Set()) => {
-      if (!value || typeof value !== 'object' || seen.has(value)) return
-      seen.add(value)
-      if (value.transcriptSegmentRenderer) renderers.push(value.transcriptSegmentRenderer)
-      for (const child of Object.values(value)) collect(child, seen)
-    }
-    collect(payload)
-    const segments = renderers
-      .map((renderer) => {
-        const startMs = Number(renderer?.startMs)
-        const endMs = Number(renderer?.endMs)
-        const text = (renderer?.snippet?.runs || [])
-          .map((run) => String(run?.text || ''))
-          .join('')
-          .replace(/\s+/g, ' ')
-          .trim()
-        return Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs && text
-          ? { startMs, endMs, text }
-          : null
-      })
-      .filter(Boolean)
-    if (segments.length === 0) throw new Error('YOUTUBE_TRANSCRIPT_EMPTY')
-    return { videoId: expectedVideoId, language: 'und', label: 'Transcript', segments }
-  } finally {
-    clearTimeout(timer)
+  const response = await fetch(`/youtubei/v1/get_transcript?key=${encodeURIComponent(apiKey)}`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ context, ...requestEndpoint }),
+    signal: AbortSignal.timeout(timeoutMs),
+  })
+  if (!response?.ok) throw new Error('YOUTUBE_TRANSCRIPT_HTTP_ERROR')
+  const length = Number(response.headers?.get?.('content-length'))
+  if (Number.isFinite(length) && length > maxResponseBytes) {
+    throw new Error('YOUTUBE_TRANSCRIPT_RESPONSE_TOO_LARGE')
   }
+  const body = await response.text()
+  const size =
+    typeof TextEncoder === 'function' ? new TextEncoder().encode(body).byteLength : body.length * 2
+  if (!body.trim()) throw new Error('YOUTUBE_TRANSCRIPT_EMPTY')
+  if (size > maxResponseBytes) throw new Error('YOUTUBE_TRANSCRIPT_RESPONSE_TOO_LARGE')
+  if (currentVideoId() !== expectedVideoId) throw new Error('VIDEO_SOURCE_IDENTITY_CHANGED')
+  const payload = JSON.parse(body)
+  const renderers = []
+  const collect = (value, seen = new Set()) => {
+    if (!value || typeof value !== 'object' || seen.has(value)) return
+    seen.add(value)
+    if (value.transcriptSegmentRenderer) renderers.push(value.transcriptSegmentRenderer)
+    for (const child of Object.values(value)) collect(child, seen)
+  }
+  collect(payload)
+  const segments = renderers
+    .map((renderer) => {
+      const startMs = Number(renderer?.startMs)
+      const endMs = Number(renderer?.endMs)
+      const text = (renderer?.snippet?.runs || [])
+        .map((run) => String(run?.text || ''))
+        .join('')
+        .replace(/\s+/g, ' ')
+        .trim()
+      return Number.isFinite(startMs) && Number.isFinite(endMs) && endMs > startMs && text
+        ? { startMs, endMs, text }
+        : null
+    })
+    .filter(Boolean)
+  if (segments.length === 0) throw new Error('YOUTUBE_TRANSCRIPT_EMPTY')
+  return { videoId: expectedVideoId, language: 'und', label: 'Transcript', segments }
 }
 
 export async function readYouTubeTranscriptPanel(

@@ -3,7 +3,7 @@
   "description": "Integrating ChatGPT into your browser deeply, everything you need is here",
   "version": "2.7.1",
   "manifest_version": 3,
-  "minimum_chrome_version": "116",
+  "minimum_chrome_version": "125",
   "icons": {
     "16": "logo.png",
     "32": "logo.png",
@@ -37,9 +37,7 @@
   "background": {
     "service_worker": "background.js"
   },
-  "action": {
-    "default_popup": "popup.html"
-  },
+  "action": {},
   "side_panel": {
     "default_path": "IndependentPanel.html"
   },
@@ -109,9 +107,6 @@
     },
     "openSidePanel": {
       "description": "Open the independent conversation side panel"
-    },
-    "closeAllChats": {
-      "description": "Close all chats in this page"
     }
   }
 }

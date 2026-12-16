@@ -270,32 +270,26 @@ export function createYouTubeVideoPageBridge({
   }
 
   const replayCaption = async (url, expectedVideoId) => {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 5000)
-    try {
-      const response = await fetchImpl(url, {
-        credentials: 'include',
-        signal: controller.signal,
-      })
-      if (!response?.ok) throw new Error('YOUTUBE_TIMED_TEXT_HTTP_ERROR')
-      const length = Number(response.headers?.get?.('content-length'))
-      if (Number.isFinite(length) && length > 5 * 1024 * 1024) {
-        throw new Error('YOUTUBE_TIMED_TEXT_RESPONSE_TOO_LARGE')
-      }
-      const payload =
-        typeof response.text === 'function'
-          ? await response.text()
-          : JSON.stringify(await response.json())
-      const size = new TextEncoder().encode(payload).byteLength
-      if (!payload.trim()) throw new Error('YOUTUBE_TIMED_TEXT_EMPTY')
-      if (size > 5 * 1024 * 1024) throw new Error('YOUTUBE_TIMED_TEXT_RESPONSE_TOO_LARGE')
-      if (getCurrentPageIdentity()?.videoId !== expectedVideoId) {
-        throw new Error('VIDEO_SOURCE_IDENTITY_CHANGED')
-      }
-      return JSON.parse(payload)
-    } finally {
-      clearTimeout(timeout)
+    const response = await fetchImpl(url, {
+      credentials: 'include',
+      signal: AbortSignal.timeout(5000),
+    })
+    if (!response?.ok) throw new Error('YOUTUBE_TIMED_TEXT_HTTP_ERROR')
+    const length = Number(response.headers?.get?.('content-length'))
+    if (Number.isFinite(length) && length > 5 * 1024 * 1024) {
+      throw new Error('YOUTUBE_TIMED_TEXT_RESPONSE_TOO_LARGE')
     }
+    const payload =
+      typeof response.text === 'function'
+        ? await response.text()
+        : JSON.stringify(await response.json())
+    const size = new TextEncoder().encode(payload).byteLength
+    if (!payload.trim()) throw new Error('YOUTUBE_TIMED_TEXT_EMPTY')
+    if (size > 5 * 1024 * 1024) throw new Error('YOUTUBE_TIMED_TEXT_RESPONSE_TOO_LARGE')
+    if (getCurrentPageIdentity()?.videoId !== expectedVideoId) {
+      throw new Error('VIDEO_SOURCE_IDENTITY_CHANGED')
+    }
+    return JSON.parse(payload)
   }
 
   const loadStructuredTranscript = async (expectedVideoId, mode) => {

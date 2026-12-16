@@ -5,11 +5,8 @@ import InputBox from '../InputBox'
 import ConversationItem from '../ConversationItem'
 import {
   apiModeToModelName,
-  createElementAtPosition,
   getApiModesFromConfig,
   getUniquelySelectedApiModeIndex,
-  isMobile,
-  isUsingModelName,
   modelNameToDesc,
 } from '../../utils'
 import {
@@ -18,13 +15,12 @@ import {
   LinkExternalIcon,
   MoveToBottomIcon,
   SearchIcon,
+  SidebarExpandIcon,
 } from '@primer/octicons-react'
-import { Pin, WindowDesktop, XLg } from 'react-bootstrap-icons'
-import FileSaver from 'file-saver'
-import { render } from 'preact'
-import FloatingToolbar from '../FloatingToolbar'
+import { downloadBlob } from '../../utils/download-blob.mjs'
 import { useClampWindowSize } from '../../hooks/use-clamp-window-size'
-import { getUserConfig, isUsingBingWebModel, Models } from '../../config/index.mjs'
+import { Models } from '../../config/index.mjs'
+import { OPEN_SIDE_PANEL_CHAT_TYPE } from '../../background/side-panel-chat.mjs'
 import { useTranslation } from 'react-i18next'
 import DeleteButton from '../DeleteButton'
 import { useConfig } from '../../hooks/use-config.mjs'
@@ -32,8 +28,6 @@ import { createSession } from '../../services/local-session.mjs'
 import { v4 as uuidv4 } from 'uuid'
 import { initSession } from '../../services/init-session.mjs'
 import { findLastIndex } from 'lodash-es'
-import { generateAnswersWithBingWebApi } from '../../services/apis/bing-web.mjs'
-import { handlePortError } from '../../services/wrappers.mjs'
 import {
   getApiModeDisplayLabel,
   getConversationAiName,
@@ -81,10 +75,6 @@ function ConversationCard(props) {
   const requestGenerationIdRef = useRef(0)
   const disposedRef = useRef(false)
   const portRef = useRef(port)
-  const foregroundMessageListeners = useRef([])
-  const foregroundPortsRef = useRef(new Set())
-  const [completeDraggable, setCompleteDraggable] = useState(false)
-  const useForegroundFetch = isUsingBingWebModel(session)
   const [apiModes, setApiModes] = useState([])
 
   /**
@@ -116,11 +106,6 @@ function ConversationCard(props) {
     requestGenerationIdRef.current += 1
     retryGenerationIdRef.current += 1
 
-    const foregroundPorts = Array.from(foregroundPortsRef.current)
-    foregroundPortsRef.current.clear()
-    for (const foregroundPort of foregroundPorts) foregroundPort.disconnect()
-    foregroundMessageListeners.current = []
-
     try {
       portRef.current?.disconnect()
     } catch (e) {
@@ -141,13 +126,19 @@ function ConversationCard(props) {
 
   useLayoutEffect(() => {
     if (session.conversationRecords.length === 0) {
-      if (props.question && triggered)
-        setConversationItemData([
+      if (props.question && triggered) {
+        const initialItems = []
+        if (props.pageMode) {
+          initialItems.push(new ConversationItemData('question', props.question, true))
+        }
+        initialItems.push(
           new ConversationItemData(
             'answer',
             `<p class="gpt-loading">${t(`Waiting for response...`)}</p>`,
           ),
-        ])
+        )
+        setConversationItemData(initialItems)
+      }
     } else {
       const ret = []
       for (const record of session.conversationRecords) {
@@ -156,10 +147,6 @@ function ConversationCard(props) {
       }
       setConversationItemData(ret)
     }
-  }, [])
-
-  useEffect(() => {
-    setCompleteDraggable(!isMobile())
   }, [])
 
   useEffect(() => {
@@ -183,6 +170,8 @@ function ConversationCard(props) {
     // when the page is responsive, session may accumulate redundant data and needs to be cleared after remounting and before making a new request
     if (props.question && triggered) {
       const newSession = initSession({ ...session, question: props.question })
+      if (session.sessionId) newSession.sessionId = session.sessionId
+      if (session.sessionName) newSession.sessionName = session.sessionName
       partialAnswerRef.current = ''
       retryRecordRef.current = null
       setSession(newSession)
@@ -316,108 +305,14 @@ function ConversationCard(props) {
   const postMessage = async ({ session, stop, stopGenerationId }) => {
     if (disposedRef.current) return
     const requestGenerationId = session ? ++requestGenerationIdRef.current : undefined
-    if (useForegroundFetch) {
-      if (stop && stopGenerationId === undefined) {
-        const stoppedRequestGenerationId = requestGenerationIdRef.current
-        const foregroundPorts = Array.from(foregroundPortsRef.current)
-        foregroundPortsRef.current.clear()
-        for (const foregroundPort of foregroundPorts) foregroundPort.disconnect()
-        foregroundMessageListeners.current = []
-        portMessageListener({ done: true, requestGenerationId: stoppedRequestGenerationId })
-        requestGenerationIdRef.current += 1
-        return
-      }
-      for (const listener of [...foregroundMessageListeners.current]) {
-        listener({ session, stop, stopGenerationId, requestGenerationId })
-      }
-      if (session) {
-        let disconnected = false
-        const messageListeners = new Set()
-        const disconnectListeners = new Set()
-        const removeForegroundMessageListener = (listener) => {
-          const index = foregroundMessageListeners.current.indexOf(listener)
-          if (index !== -1) foregroundMessageListeners.current.splice(index, 1)
-        }
-        const fakePort = {
-          postMessage: (msg) => {
-            if (disconnected || disposedRef.current) return
-            portMessageListener({ ...msg, requestGenerationId })
-          },
-          onMessage: {
-            addListener: (listener) => {
-              if (disconnected) return
-              messageListeners.add(listener)
-              foregroundMessageListeners.current.push(listener)
-            },
-            removeListener: (listener) => {
-              messageListeners.delete(listener)
-              removeForegroundMessageListener(listener)
-            },
-          },
-          onDisconnect: {
-            addListener: (listener) => {
-              if (disconnected) {
-                listener()
-                return
-              }
-              disconnectListeners.add(listener)
-            },
-            removeListener: (listener) => {
-              disconnectListeners.delete(listener)
-            },
-          },
-          disconnect: () => {
-            if (disconnected) return
-            disconnected = true
-            for (const listener of messageListeners) removeForegroundMessageListener(listener)
-            messageListeners.clear()
-            const listeners = Array.from(disconnectListeners)
-            disconnectListeners.clear()
-            for (const listener of listeners) {
-              try {
-                listener()
-              } catch (error) {
-                console.warn('[ConversationCard] Foreground disconnect listener failed:', error)
-              }
-            }
-          },
-        }
-        foregroundPortsRef.current.add(fakePort)
-        try {
-          const bingToken = (await getUserConfig()).bingAccessToken
-          if (
-            disposedRef.current ||
-            disconnected ||
-            requestGenerationId !== requestGenerationIdRef.current
-          ) {
-            return
-          }
-          if (isUsingModelName('bingFreeSydney', session))
-            await generateAnswersWithBingWebApi(
-              fakePort,
-              session.question,
-              session,
-              bingToken,
-              true,
-            )
-          else await generateAnswersWithBingWebApi(fakePort, session.question, session, bingToken)
-        } catch (err) {
-          if (!disposedRef.current && !disconnected) handlePortError(session, fakePort, err, t)
-        } finally {
-          fakePort.disconnect()
-          foregroundPortsRef.current.delete(fakePort)
-        }
-      }
-    } else {
-      port.postMessage(
-        createConversationPortMessage({
-          session,
-          stop,
-          stopGenerationId,
-          requestGenerationId,
-        }),
-      )
-    }
+    port.postMessage(
+      createConversationPortMessage({
+        session,
+        stop,
+        stopGenerationId,
+        requestGenerationId,
+      }),
+    )
   }
 
   useEffect(() => {
@@ -433,44 +328,15 @@ function ConversationCard(props) {
       setIsReady(true)
     }
 
-    const closeChatsMessageListener = (message) => {
-      if (disposedRef.current) return
-      if (message.type === 'CLOSE_CHATS') {
-        if (props.onClose) disposeOwnedTransports()
-        else port.disconnect()
-        Browser.runtime.onMessage.removeListener(closeChatsMessageListener)
-        window.removeEventListener('keydown', closeChatsEscListener)
-        if (props.onClose) props.onClose()
-      }
-    }
-    const closeChatsEscListener = async (e) => {
-      if (e.key !== 'Escape') return
-      const { allowEscToCloseAll } = await getUserConfig()
-      if (disposedRef.current || !allowEscToCloseAll) return
-      closeChatsMessageListener({ type: 'CLOSE_CHATS' })
-    }
-
-    if (props.closeable) {
-      Browser.runtime.onMessage.addListener(closeChatsMessageListener)
-      window.addEventListener('keydown', closeChatsEscListener)
-    }
     port.onDisconnect.addListener(portListener)
     return () => {
-      if (props.closeable) {
-        Browser.runtime.onMessage.removeListener(closeChatsMessageListener)
-        window.removeEventListener('keydown', closeChatsEscListener)
-      }
       port.onDisconnect.removeListener(portListener)
     }
   }, [port])
   useEffect(() => {
-    if (useForegroundFetch) {
-      return () => {}
-    } else {
-      port.onMessage.addListener(portMessageListener)
-      return () => {
-        port.onMessage.removeListener(portMessageListener)
-      }
+    port.onMessage.addListener(portMessageListener)
+    return () => {
+      port.onMessage.removeListener(portMessageListener)
     }
   }, [port, conversationItemData])
 
@@ -512,48 +378,17 @@ function ConversationCard(props) {
   const retryFn = useMemo(() => getRetryFn(session), [session, isReady, conversationItemData, port])
 
   return (
-    <div className="gpt-inner">
-      <div
-        className={
-          props.draggable ? `gpt-header${completeDraggable ? ' draggable' : ''}` : 'gpt-header'
-        }
-        style="user-select:none;"
-      >
-        <span
-          className="gpt-util-group"
-          style={{
-            padding: '15px 0 15px 15px',
-            ...(props.notClampSize ? {} : { flexGrow: 1 }),
-          }}
+    <div className="gpt-inner cgb-chat-card">
+      <div className="gpt-header cgb-chat-header">
+        <div
+          className="gpt-util-group cgb-chat-header__start"
+          style={props.notClampSize ? undefined : { flexGrow: 1 }}
         >
-          {props.closeable ? (
-            <span
-              className="gpt-util-icon"
-              title={t('Close the Window')}
-              onClick={() => {
-                if (props.onClose) disposeOwnedTransports()
-                else port.disconnect()
-                if (props.onClose) props.onClose()
-              }}
-            >
-              <XLg size={16} />
-            </span>
-          ) : props.dockable ? (
-            <span
-              className="gpt-util-icon"
-              title={t('Pin the Window')}
-              onClick={() => {
-                if (props.onDock) props.onDock()
-              }}
-            >
-              <Pin size={16} />
-            </span>
-          ) : (
-            <img src={logo} style="user-select:none;width:20px;height:20px;" />
-          )}
+          <img src={logo} alt="" width="20" height="20" className="cgb-chat-header__logo" />
           <select
-            style={props.notClampSize ? {} : { width: 0, flexGrow: 1 }}
-            className="normal-button"
+            name="model"
+            aria-label={t('Model')}
+            className="normal-button cgb-chat-model-select"
             required
             value={selectedApiModeValue}
             onChange={(e) => {
@@ -597,53 +432,43 @@ function ConversationCard(props) {
             })}
             <option value={-1}>{t(Models.customModel.desc)}</option>
           </select>
-        </span>
-        {props.draggable && !completeDraggable && (
-          <div className="draggable" style={{ flexGrow: 2, cursor: 'move', height: '55px' }} />
-        )}
-        <span
-          className="gpt-util-group"
-          style={{
-            padding: '15px 15px 15px 0',
-            justifyContent: 'flex-end',
-            flexGrow: props.draggable && !completeDraggable ? 0 : 1,
-          }}
-        >
+        </div>
+        <div className="gpt-util-group cgb-chat-header__end" style={{ flexGrow: 1 }}>
           {!config.disableWebModeHistory && session && session.conversationId && (
             <a
               title={t('Continue on official website')}
+              aria-label={t('Continue on official website')}
               href={'https://chatgpt.com/chat/' + session.conversationId}
               target="_blank"
               rel="nofollow noopener noreferrer"
-              className="gpt-util-icon"
-              style="color: inherit;"
+              className="cgb-icon-btn gpt-util-icon"
             >
-              <LinkExternalIcon size={16} />
+              <LinkExternalIcon size={15} aria-hidden="true" />
             </a>
           )}
-          <span
-            className="gpt-util-icon"
-            title={t('Float the Window')}
-            onClick={() => {
-              const position = { x: window.innerWidth / 2 - 300, y: window.innerHeight / 2 - 200 }
-              const toolbarContainer = createElementAtPosition(position.x, position.y)
-              toolbarContainer.className = 'chatgptbox-toolbar-container-not-queryable'
-              render(
-                <FloatingToolbar
-                  session={session}
-                  selection=""
-                  container={toolbarContainer}
-                  closeable={true}
-                  triggered={true}
-                />,
-                toolbarContainer,
-              )
-            }}
-          >
-            <WindowDesktop size={16} />
-          </span>
+          {!props.pageMode && (
+            <button
+              type="button"
+              className="cgb-icon-btn gpt-util-icon"
+              title={t('Open Side Panel')}
+              aria-label={t('Open Side Panel')}
+              onClick={() => {
+                const sendResult = Browser.runtime.sendMessage({
+                  type: OPEN_SIDE_PANEL_CHAT_TYPE,
+                  data: { session },
+                })
+                if (sendResult && typeof sendResult.catch === 'function') {
+                  sendResult.catch((error) => {
+                    console.error('[ConversationCard] Failed to open side panel:', error)
+                  })
+                }
+              }}
+            >
+              <SidebarExpandIcon size={15} aria-hidden="true" />
+            </button>
+          )}
           <DeleteButton
-            size={16}
+            size={15}
             text={t('Clear Conversation')}
             onConfirm={async () => {
               ++requestGenerationIdRef.current
@@ -657,13 +482,11 @@ function ConversationCard(props) {
                 )
               }
               if (disposedRef.current) return
-              if (!useForegroundFetch) {
-                replacedPortRef.current = port
-                port.disconnect()
-                const nextPort = Browser.runtime.connect()
-                portRef.current = nextPort
-                setPort(nextPort)
-              }
+              replacedPortRef.current = port
+              port.disconnect()
+              const nextPort = Browser.runtime.connect()
+              portRef.current = nextPort
+              setPort(nextPort)
               partialAnswerRef.current = ''
               retryRecordRef.current = null
               Browser.runtime.sendMessage({
@@ -684,9 +507,11 @@ function ConversationCard(props) {
             }}
           />
           {!props.pageMode && (
-            <span
+            <button
+              type="button"
               title={t('Store to Independent Conversation Page')}
-              className="gpt-util-icon"
+              aria-label={t('Store to Independent Conversation Page')}
+              className="cgb-icon-btn gpt-util-icon"
               onClick={() => {
                 const newSession = {
                   ...session,
@@ -705,13 +530,15 @@ function ConversationCard(props) {
                 )
               }}
             >
-              <ArchiveIcon size={16} />
-            </span>
+              <ArchiveIcon size={15} aria-hidden="true" />
+            </button>
           )}
           {conversationItemData.length > 0 && (
-            <span
+            <button
+              type="button"
               title={t('Jump to bottom')}
-              className="gpt-util-icon"
+              aria-label={t('Jump to bottom')}
+              className="cgb-icon-btn gpt-util-icon"
               onClick={() => {
                 bodyRef.current.scrollTo({
                   top: bodyRef.current.scrollHeight,
@@ -719,12 +546,14 @@ function ConversationCard(props) {
                 })
               }}
             >
-              <MoveToBottomIcon size={16} />
-            </span>
+              <MoveToBottomIcon size={15} aria-hidden="true" />
+            </button>
           )}
-          <span
+          <button
+            type="button"
             title={t('Save Conversation')}
-            className="gpt-util-icon"
+            aria-label={t('Save Conversation')}
+            className="cgb-icon-btn gpt-util-icon"
             onClick={() => {
               let output = ''
               session.conversationRecords.forEach((data) => {
@@ -732,18 +561,16 @@ function ConversationCard(props) {
                   data.answer
                 }\n\n<hr/>\n\n`
               })
-              const blob = new Blob([output], { type: 'text/plain;charset=utf-8' })
-              FileSaver.saveAs(blob, 'conversation.md')
+              downloadBlob(output, 'conversation.md', 'text/plain;charset=utf-8')
             }}
           >
-            <DesktopDownloadIcon size={16} />
-          </span>
-        </span>
+            <DesktopDownloadIcon size={15} aria-hidden="true" />
+          </button>
+        </div>
       </div>
-      <hr />
       <div
         ref={bodyRef}
-        className="markdown-body"
+        className="markdown-body cgb-chat-body"
         style={
           props.notClampSize
             ? { flexGrow: 1, minHeight: 0 }
@@ -761,24 +588,25 @@ function ConversationCard(props) {
         ))}
       </div>
       {props.waitForTrigger && !triggered ? (
-        <p
-          className="manual-btn"
-          style={{ display: 'flex', justifyContent: 'center' }}
-          onClick={() => {
-            setConversationItemData([
-              new ConversationItemData(
-                'answer',
-                `<p class="gpt-loading">${t(`Waiting for response...`)}</p>`,
-              ),
-            ])
-            setTriggered(true)
-            setIsReady(false)
-          }}
-        >
-          <span className="icon-and-text">
-            <SearchIcon size="small" /> {t('Ask ChatGPT')}
-          </span>
-        </p>
+        <div className="cgb-chat-trigger-bar">
+          <button
+            type="button"
+            className="cgb-btn cgb-btn--tonal manual-btn"
+            onClick={() => {
+              setConversationItemData([
+                new ConversationItemData(
+                  'answer',
+                  `<p class="gpt-loading">${t(`Waiting for response...`)}</p>`,
+                ),
+              ])
+              setTriggered(true)
+              setIsReady(false)
+            }}
+          >
+            <SearchIcon size="small" aria-hidden="true" />
+            <span>{t('Ask ChatGPT')}</span>
+          </button>
+        </div>
       ) : (
         <InputBox
           enabled={isReady}
@@ -819,11 +647,6 @@ ConversationCard.propTypes = {
   session: PropTypes.object.isRequired,
   question: PropTypes.string,
   onUpdate: PropTypes.func,
-  draggable: PropTypes.bool,
-  closeable: PropTypes.bool,
-  onClose: PropTypes.func,
-  dockable: PropTypes.bool,
-  onDock: PropTypes.func,
   notClampSize: PropTypes.bool,
   pageMode: PropTypes.bool,
   waitForTrigger: PropTypes.bool,

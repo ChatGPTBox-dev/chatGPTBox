@@ -1,15 +1,14 @@
 import { h, render } from 'preact'
 import Browser from 'webextension-polyfill'
-import FileSaver from 'file-saver'
-import FloatingToolbar from '../components/FloatingToolbar'
+import { downloadBlob } from '../utils/download-blob.mjs'
 import VideoSummaryView from '../components/VideoSummaryView/index.jsx'
 import '../components/VideoSummaryView/styles.scss'
 import { buildVideoSummaryMarkdown } from '../video-summary/markdown-export.mjs'
 import { createVideoSummarySettingsSnapshot } from '../video-summary/settings.mjs'
 import { selectPreferredSubtitleTrack } from '../video-summary/subtitle-tracks.mjs'
 import { pageIdentitiesEqual } from '../video-summary/protocol.mjs'
-import { createElementAtPosition } from '../utils'
 import { createSession, initDefaultSession } from '../services/local-session.mjs'
+import { OPEN_SIDE_PANEL_CHAT_TYPE } from '../background/side-panel-chat.mjs'
 import { getPreferredLanguageKey, getUserConfig } from '../config/index.mjs'
 import { createVideoSummaryPortClient } from './video-summary-port.mjs'
 import { createVideoSummaryHostWidthController } from './video-summary-host-width.mjs'
@@ -80,42 +79,6 @@ function buildAskPrompt({ title, result }) {
   ].join('\n')
 }
 
-function createToolbarLauncher() {
-  let toolbarContainer = null
-  return {
-    async open(prompt, isCurrent = () => true) {
-      const session = await initDefaultSession()
-      if (!isCurrent()) return
-      if (toolbarContainer?.isConnected) {
-        render(null, toolbarContainer)
-        toolbarContainer.remove()
-      }
-      toolbarContainer = createElementAtPosition(
-        Math.max(32, window.innerWidth - 420),
-        Math.max(32, window.innerHeight / 2 - 220),
-      )
-      toolbarContainer.className = 'chatgptbox-toolbar-container-not-queryable'
-      render(
-        h(FloatingToolbar, {
-          session,
-          selection: '',
-          container: toolbarContainer,
-          triggered: true,
-          closeable: true,
-          prompt,
-        }),
-        toolbarContainer,
-      )
-    },
-    dispose() {
-      if (!toolbarContainer) return
-      render(null, toolbarContainer)
-      toolbarContainer.remove()
-      toolbarContainer = null
-    },
-  }
-}
-
 function createInitialTaskState() {
   return {
     phase: 'idle',
@@ -152,7 +115,6 @@ export function mountVideoSummaryHost({
   container.className = 'video-summary-host'
   targetElement.prepend(container)
   const widthController = createVideoSummaryHostWidthController({ container, targetElement })
-  const toolbarLauncher = createToolbarLauncher()
   const state = {
     videoTitle: '',
     sourceChoice: null,
@@ -165,6 +127,7 @@ export function mountVideoSummaryHost({
   let snapshotRetryTimer = null
   let pendingAction = null
   let pendingStart = null
+  let clientDisconnected = false
 
   const isCurrentPage = () =>
     !disposed &&
@@ -176,7 +139,7 @@ export function mountVideoSummaryHost({
     const busyPhase = ['starting', 'running', 'cancelling', 'reattaching'].includes(
       state.taskState.phase,
     )
-    const sourceActionsDisabled = busyPhase || pendingAction !== null
+    const sourceActionsDisabled = busyPhase || clientDisconnected || pendingAction !== null
     const canCancel =
       ['starting', 'running', 'cancelling'].includes(state.taskState.phase) &&
       Boolean(state.taskState.taskId) &&
@@ -294,10 +257,22 @@ export function mountVideoSummaryHost({
     },
     onDisconnect() {
       if (!isCurrentPage()) return
+      clientDisconnected = true
+      if (state.taskState.phase !== 'complete') TASK_BY_PAGE.delete(pageKey)
       state.taskState = {
         ...state.taskState,
-        phase: state.taskState.phase === 'complete' ? 'complete' : 'disconnected',
+        phase: state.taskState.phase === 'complete' ? 'complete' : 'failed',
+        activeAttempt: false,
+        retryable: false,
+        errorMessage:
+          state.taskState.phase === 'complete'
+            ? state.taskState.errorMessage
+            : state.taskState.errorMessage || 'VIDEO_SUMMARY_PORT_DISCONNECTED',
+        taskId: state.taskState.phase === 'complete' ? state.taskState.taskId : null,
+        generation: state.taskState.phase === 'complete' ? state.taskState.generation : null,
       }
+      pendingAction = null
+      pendingStart = null
       rerender()
     },
   })
@@ -385,7 +360,7 @@ export function mountVideoSummaryHost({
   }
 
   async function startTask(choice) {
-    if (!isCurrentPage() || pendingAction !== null) return
+    if (!isCurrentPage() || clientDisconnected || pendingAction !== null) return
     pendingAction = 'start'
     state.taskState = {
       ...createInitialTaskState(),
@@ -425,6 +400,15 @@ export function mountVideoSummaryHost({
         taskId: task.taskId,
         generation: task.generation,
         activeAttempt: started.fence != null,
+      }
+    } catch (error) {
+      if (!isCurrentPage()) return
+      TASK_BY_PAGE.delete(pageKey)
+      pendingStart = null
+      state.taskState = {
+        ...createInitialTaskState(),
+        phase: 'failed',
+        errorMessage: error?.message || 'VIDEO_SUMMARY_TASK_FAILED',
       }
     } finally {
       if (isCurrentPage() && pendingAction === 'start') {
@@ -532,12 +516,22 @@ export function mountVideoSummaryHost({
     await createSession(session)
   }
 
-  async function askAboutVideo() {
+  function askAboutVideo() {
     if (!isCurrentPage() || !state.taskState.result) return
-    await toolbarLauncher.open(
-      buildAskPrompt({ title: state.videoTitle, result: state.taskState.result }),
-      isCurrentPage,
-    )
+    const displayTitle = state.videoTitle || videoId
+    const prompt = buildAskPrompt({ title: state.videoTitle, result: state.taskState.result })
+    const sendResult = Browser.runtime.sendMessage({
+      type: OPEN_SIDE_PANEL_CHAT_TYPE,
+      data: {
+        prompt,
+        sessionName: `${metadata.productName} Q&A: ${displayTitle}`,
+      },
+    })
+    if (sendResult && typeof sendResult.catch === 'function') {
+      sendResult.catch((error) => {
+        console.error('[video-summary-host] Failed to open side panel for video Q&A:', error)
+      })
+    }
   }
 
   function downloadTranscript() {
@@ -554,7 +548,7 @@ export function mountVideoSummaryHost({
     const transcript = buildTranscriptText(segments)
     const blob = new Blob([transcript], { type: 'text/plain;charset=utf-8' })
     const filename = sanitizeFileName(state.videoTitle, metadata.fileNameFallback)
-    FileSaver.saveAs(blob, `${filename}-transcript.txt`)
+    downloadBlob(blob, `${filename}-transcript.txt`)
   }
 
   async function downloadMarkdown() {
@@ -567,7 +561,7 @@ export function mountVideoSummaryHost({
       preferredLanguage,
     })
     const blob = new Blob([markdown], { type: 'text/markdown;charset=utf-8' })
-    FileSaver.saveAs(blob, `${sanitizeFileName(state.videoTitle, metadata.fileNameFallback)}.md`)
+    downloadBlob(blob, `${sanitizeFileName(state.videoTitle, metadata.fileNameFallback)}.md`)
   }
 
   rerender()
@@ -583,11 +577,22 @@ export function mountVideoSummaryHost({
       activeAttempt: true,
     }
     rerender()
-    void client.attachTask(previousTask).finally(() => {
-      if (!isCurrentPage() || pendingAction !== 'attach') return
-      pendingAction = null
-      rerender()
-    })
+    void client
+      .attachTask(previousTask)
+      .catch((error) => {
+        if (!isCurrentPage() || pendingAction !== 'attach') return
+        TASK_BY_PAGE.delete(pageKey)
+        state.taskState = {
+          ...createInitialTaskState(),
+          phase: 'failed',
+          errorMessage: error?.message || 'VIDEO_SUMMARY_TASK_FAILED',
+        }
+      })
+      .finally(() => {
+        if (!isCurrentPage() || pendingAction !== 'attach') return
+        pendingAction = null
+        rerender()
+      })
   }
 
   return {
@@ -601,7 +606,6 @@ export function mountVideoSummaryHost({
         snapshotRetryTimer = null
       }
       widthController.dispose()
-      toolbarLauncher.dispose()
       client.dispose()
       render(null, container)
       container.remove()

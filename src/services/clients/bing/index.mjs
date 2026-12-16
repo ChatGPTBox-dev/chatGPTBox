@@ -48,6 +48,7 @@ export default class BingAIClient {
   setOptions(options) {
     // don't allow overriding cache options for consistency with other clients
     delete options.cache
+    this.fetchImpl = options.fetchImpl || fetchBg
     if (this.options && !this.options.replaceOptions) {
       this.options = {
         ...this.options,
@@ -143,7 +144,7 @@ export default class BingAIClient {
     // } else {
     //   fetchOptions.dispatcher = new Agent({ connect: { timeout: 20_000 } })
     // }
-    const response = await fetchBg(
+    const response = await this.fetchImpl(
       `${this.options.host}/turing/conversation/create?bundleVersion=1.864.15`,
       fetchOptions,
     )

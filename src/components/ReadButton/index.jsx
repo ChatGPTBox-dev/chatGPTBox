@@ -13,7 +13,7 @@ ReadButton.propTypes = {
 
 const synth = window.speechSynthesis
 
-function ReadButton({ className, contentFn, size }) {
+function ReadButton({ className = '', contentFn, size }) {
   const { t } = useTranslation()
   const [speaking, setSpeaking] = useState(false)
   const config = useConfig()
@@ -55,13 +55,20 @@ function ReadButton({ className, contentFn, size }) {
   }
 
   return (
-    <span
+    <button
+      type="button"
       title={t('Read Aloud')}
-      className={`gpt-util-icon ${className ? className : ''}`}
+      aria-label={t('Read Aloud')}
+      aria-pressed={speaking ? 'true' : 'false'}
+      className={`cgb-icon-btn gpt-util-icon ${className}`.trim()}
       onClick={speaking ? stopSpeak : startSpeak}
     >
-      {speaking ? <MuteIcon size={size} /> : <UnmuteIcon size={size} />}
-    </span>
+      {speaking ? (
+        <MuteIcon size={size} aria-hidden="true" />
+      ) : (
+        <UnmuteIcon size={size} aria-hidden="true" />
+      )}
+    </button>
   )
 }
 

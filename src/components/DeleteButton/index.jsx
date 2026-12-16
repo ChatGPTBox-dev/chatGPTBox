@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useState } from 'react'
 import PropTypes from 'prop-types'
 import { useTranslation } from 'react-i18next'
 import { TrashIcon } from '@primer/octicons-react'
+import { ConfirmDialog } from '../ui/ConfirmDialog.jsx'
 
 DeleteButton.propTypes = {
   onConfirm: PropTypes.func.isRequired,
@@ -11,48 +12,35 @@ DeleteButton.propTypes = {
 
 function DeleteButton({ onConfirm, size, text }) {
   const { t } = useTranslation()
-  const [waitConfirm, setWaitConfirm] = useState(false)
-  const confirmRef = useRef(null)
-
-  useEffect(() => {
-    if (waitConfirm) confirmRef.current.focus()
-  }, [waitConfirm])
+  const [open, setOpen] = useState(false)
 
   return (
-    <span>
+    <>
       <button
-        ref={confirmRef}
         type="button"
-        className="normal-button"
-        style={{
-          fontSize: '10px',
-          ...(waitConfirm ? {} : { display: 'none' }),
+        title={text}
+        aria-label={text}
+        className="cgb-icon-btn gpt-util-icon"
+        onClick={(event) => {
+          event.stopPropagation()
+          setOpen(true)
         }}
-        onMouseDown={(e) => {
-          e.preventDefault()
-          e.stopPropagation()
-        }}
-        onBlur={() => {
-          setWaitConfirm(false)
-        }}
-        onClick={() => {
-          setWaitConfirm(false)
+      >
+        <TrashIcon size={size} aria-hidden="true" />
+      </button>
+      <ConfirmDialog
+        open={open}
+        title={text}
+        confirmLabel={t('Confirm')}
+        cancelLabel={t('Cancel')}
+        tone="danger"
+        onConfirm={() => {
+          setOpen(false)
           onConfirm()
         }}
-      >
-        {t('Confirm')}
-      </button>
-      <span
-        title={text}
-        className="gpt-util-icon"
-        style={waitConfirm ? { display: 'none' } : {}}
-        onClick={() => {
-          setWaitConfirm(true)
-        }}
-      >
-        <TrashIcon size={size} />
-      </span>
-    </span>
+        onCancel={() => setOpen(false)}
+      />
+    </>
   )
 }
 

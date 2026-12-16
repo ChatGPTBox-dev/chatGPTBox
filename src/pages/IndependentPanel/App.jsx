@@ -6,168 +6,327 @@ import {
   getSession,
   deleteSession,
 } from '../../services/local-session.mjs'
-import { useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import './styles.scss'
 import { useConfig } from '../../hooks/use-config.mjs'
 import { useTranslation } from 'react-i18next'
+import {
+  DesktopDownloadIcon,
+  GearIcon,
+  PlusIcon,
+  SidebarCollapseIcon,
+  SidebarExpandIcon,
+} from '@primer/octicons-react'
 import ConfirmButton from '../../components/ConfirmButton'
 import ConversationCard from '../../components/ConversationCard'
 import DeleteButton from '../../components/DeleteButton'
 import { openUrl } from '../../utils/index.mjs'
+import { downloadBlob } from '../../utils/download-blob.mjs'
+import {
+  CONSUME_SIDE_PANEL_REQUEST_TYPE,
+  SIDE_PANEL_CHAT_REQUEST_TYPE,
+} from '../../background/side-panel-chat.mjs'
 import Browser from 'webextension-polyfill'
-import FileSaver from 'file-saver'
 
 function App() {
-  const { t } = useTranslation()
-  const [collapsed, setCollapsed] = useState(true)
+  const { t, i18n } = useTranslation()
+  const [sidebarOpen, setSidebarOpen] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 720 : false,
+  )
   const config = useConfig(null, false)
   const [sessions, setSessions] = useState([])
   const [sessionId, setSessionId] = useState(null)
   const [currentSession, setCurrentSession] = useState(null)
+  const [activePrompt, setActivePrompt] = useState(null)
   const [renderContent, setRenderContent] = useState(false)
   const currentPort = useRef(null)
+  const handledRequestIdsRef = useRef(new Set())
 
-  const setSessionIdSafe = async (sessionId) => {
+  const stopCurrentPort = useCallback(() => {
     if (currentPort.current) {
       try {
         currentPort.current.postMessage({ stop: true })
         currentPort.current.disconnect()
-      } catch (e) {
+      } catch {
         /* empty */
       }
       currentPort.current = null
     }
-    const { session, currentSessions } = await getSession(sessionId)
-    if (session) setSessionId(sessionId)
-    else if (currentSessions.length > 0) setSessionId(currentSessions[0].sessionId)
-  }
+  }, [])
+
+  const setSessionIdSafe = useCallback(
+    async (nextSessionId, nextPrompt = null) => {
+      stopCurrentPort()
+      const { session, currentSessions } = await getSession(nextSessionId)
+      setSessions(currentSessions)
+      if (session) {
+        setActivePrompt(nextPrompt)
+        setSessionId(nextSessionId)
+        setCurrentSession(session)
+      } else if (currentSessions.length > 0) {
+        setActivePrompt(null)
+        setSessionId(currentSessions[0].sessionId)
+        setCurrentSession(currentSessions[0])
+      }
+    },
+    [stopCurrentPort],
+  )
+
+  const applySidePanelRequest = useCallback(
+    async (request) => {
+      if (!request || !request.id || handledRequestIdsRef.current.has(request.id)) return
+      handledRequestIdsRef.current.add(request.id)
+      const nextPrompt = request.prompt
+        ? {
+            sessionId: request.sessionId,
+            prompt: request.prompt,
+            requestId: request.id,
+          }
+        : null
+      await setSessionIdSafe(request.sessionId, nextPrompt)
+      if (window.innerWidth < 720) setSidebarOpen(false)
+    },
+    [setSessionIdSafe],
+  )
 
   useEffect(() => {
-    document.documentElement.dataset.theme = config.themeMode
+    document.documentElement.dataset.theme = config.themeMode || 'auto'
   }, [config.themeMode])
+
+  useEffect(() => {
+    if (i18n.language) {
+      document.documentElement.lang = i18n.language
+    }
+  }, [i18n.language])
+
+  useEffect(() => {
+    const onKeyDown = (event) => {
+      if (event.key === 'Escape' && sidebarOpen && window.innerWidth < 720) {
+        setSidebarOpen(false)
+      }
+    }
+    document.addEventListener('keydown', onKeyDown)
+    return () => document.removeEventListener('keydown', onKeyDown)
+  }, [sidebarOpen])
+
+  useEffect(() => {
+    const onMessage = (message) => {
+      if (message?.type !== SIDE_PANEL_CHAT_REQUEST_TYPE || !message.data) return
+      const request = message.data
+      Browser.runtime
+        .sendMessage({
+          type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
+          data: { id: request.id },
+        })
+        .catch(() => {})
+      void applySidePanelRequest(request)
+    }
+    Browser.runtime.onMessage.addListener(onMessage)
+    return () => {
+      Browser.runtime.onMessage.removeListener(onMessage)
+    }
+  }, [applySidePanelRequest])
+
+  const createNewChat = useCallback(async () => {
+    const { session, currentSessions } = await createSession()
+    setSessions(currentSessions)
+    await setSessionIdSafe(session.sessionId, null)
+    if (window.innerWidth < 720) setSidebarOpen(false)
+  }, [setSessionIdSafe])
 
   useEffect(() => {
     // eslint-disable-next-line
     ;(async () => {
+      let pendingRequest = null
+      try {
+        pendingRequest = await Browser.runtime.sendMessage({
+          type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
+        })
+      } catch {
+        pendingRequest = null
+      }
+
+      if (pendingRequest?.sessionId) {
+        await applySidePanelRequest(pendingRequest)
+        return
+      }
+
       const urlFrom = new URLSearchParams(window.location.search).get('from')
-      const sessions = await getSessions()
+      const loadedSessions = await getSessions()
       if (
         urlFrom !== 'store' &&
-        sessions[0].conversationRecords &&
-        sessions[0].conversationRecords.length > 0
+        loadedSessions[0].conversationRecords &&
+        loadedSessions[0].conversationRecords.length > 0
       ) {
         await createNewChat()
       } else {
-        setSessions(sessions)
-        await setSessionIdSafe(sessions[0].sessionId)
+        setSessions(loadedSessions)
+        await setSessionIdSafe(loadedSessions[0].sessionId, null)
       }
     })()
-  }, [])
+  }, [applySidePanelRequest, createNewChat, setSessionIdSafe])
 
   useEffect(() => {
     if ('sessions' in config && config['sessions']) setSessions(config['sessions'])
   }, [config])
 
   useEffect(() => {
-    // eslint-disable-next-line
+    let active = true
     ;(async () => {
-      if (sessions.length > 0) {
-        setCurrentSession((await getSession(sessionId)).session)
-        setRenderContent(false)
-        setTimeout(() => {
-          setRenderContent(true)
-        })
-      }
+      if (!sessionId) return
+      const { session } = await getSession(sessionId)
+      if (!active || !session) return
+      setCurrentSession(session)
+      setRenderContent(false)
+      setTimeout(() => {
+        if (active) setRenderContent(true)
+      })
     })()
-  }, [sessionId])
-
-  const toggleSidebar = () => {
-    setCollapsed(!collapsed)
-  }
-
-  const createNewChat = async () => {
-    const { session, currentSessions } = await createSession()
-    setSessions(currentSessions)
-    await setSessionIdSafe(session.sessionId)
-  }
+    return () => {
+      active = false
+    }
+  }, [sessionId, activePrompt?.requestId])
 
   const exportConversations = async () => {
-    const sessions = await getSessions()
-    const blob = new Blob([JSON.stringify(sessions, null, 2)], { type: 'text/json;charset=utf-8' })
-    FileSaver.saveAs(blob, 'conversations.json')
+    const loadedSessions = await getSessions()
+    downloadBlob(
+      JSON.stringify(loadedSessions, null, 2),
+      'conversations.json',
+      'application/json;charset=utf-8',
+    )
   }
 
   const clearConversations = async () => {
-    const sessions = await resetSessions()
-    setSessions(sessions)
-    await setSessionIdSafe(sessions[0].sessionId)
+    const reset = await resetSessions()
+    setSessions(reset)
+    await setSessionIdSafe(reset[0].sessionId, null)
   }
 
+  const pendingQuestion =
+    currentSession && activePrompt && activePrompt.sessionId === currentSession.sessionId
+      ? activePrompt.prompt
+      : undefined
+  const cardKey = currentSession
+    ? `${currentSession.sessionId}:${activePrompt?.requestId || ''}`
+    : 'empty'
+
   return (
-    <div className="IndependentPanel">
-      <div className="chat-container">
-        <div className={`chat-sidebar ${collapsed ? 'collapsed' : ''}`}>
-          <div className="chat-sidebar-button-group">
-            <button className="normal-button" onClick={toggleSidebar}>
-              {collapsed ? t('Pin') : t('Unpin')}
-            </button>
-            <button className="normal-button" onClick={createNewChat}>
-              {t('New Chat')}
-            </button>
-            <button className="normal-button" onClick={exportConversations}>
-              {t('Export')}
-            </button>
-          </div>
-          <hr />
-          <div className="chat-list">
-            {sessions.map(
-              (
-                session,
-                index, // TODO editable session name
-              ) => (
-                <button
-                  key={index}
-                  className={`normal-button ${sessionId === session.sessionId ? 'active' : ''}`}
-                  style="display: flex; align-items: center; justify-content: space-between;"
-                  onClick={() => {
-                    setSessionIdSafe(session.sessionId)
-                  }}
-                >
-                  {session.sessionName}
-                  <span className="gpt-util-group">
+    <div className="IndependentPanel cgb-root" data-theme={config.themeMode || 'auto'}>
+      <header className="cgb-panel-topbar">
+        <div className="cgb-panel-topbar__start">
+          <button
+            type="button"
+            className="cgb-icon-btn"
+            aria-label={sidebarOpen ? t('Collapse') : t('Expand')}
+            aria-expanded={sidebarOpen}
+            aria-controls="cgb-panel-sidebar"
+            onClick={() => setSidebarOpen((open) => !open)}
+          >
+            {sidebarOpen ? (
+              <SidebarCollapseIcon size={16} aria-hidden="true" />
+            ) : (
+              <SidebarExpandIcon size={16} aria-hidden="true" />
+            )}
+          </button>
+          <h1 className="cgb-panel-topbar__title">ChatGPTBox</h1>
+        </div>
+        <div className="cgb-panel-topbar__actions">
+          <button
+            type="button"
+            className="cgb-btn cgb-btn--tonal cgb-btn--compact"
+            onClick={createNewChat}
+          >
+            <PlusIcon size={14} aria-hidden="true" />
+            <span>{t('New Chat')}</span>
+          </button>
+          <button
+            type="button"
+            className="cgb-icon-btn"
+            title={t('Export')}
+            aria-label={t('Export')}
+            onClick={exportConversations}
+          >
+            <DesktopDownloadIcon size={16} aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            className="cgb-icon-btn"
+            title={t('Settings')}
+            aria-label={t('Settings')}
+            onClick={() => {
+              openUrl(Browser.runtime.getURL('popup.html'))
+            }}
+          >
+            <GearIcon size={16} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
+
+      <div className={`cgb-panel-workspace ${sidebarOpen ? 'is-sidebar-open' : ''}`}>
+        {sidebarOpen && (
+          <div
+            className="cgb-panel-backdrop"
+            aria-hidden="true"
+            onClick={() => setSidebarOpen(false)}
+          />
+        )}
+        <aside
+          id="cgb-panel-sidebar"
+          className="chat-sidebar cgb-panel-sidebar"
+          aria-label="Conversations"
+          hidden={!sidebarOpen}
+        >
+          <nav className="cgb-panel-nav" aria-label="Conversation history">
+            <ul className="chat-list cgb-session-list">
+              {sessions.map((session) => {
+                const isActive = sessionId === session.sessionId
+                return (
+                  <li
+                    key={session.sessionId}
+                    className={`cgb-session-item ${isActive ? 'is-active' : ''}`}
+                  >
+                    <button
+                      type="button"
+                      className="cgb-session-item__select"
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={() => {
+                        setSessionIdSafe(session.sessionId, null)
+                        if (window.innerWidth < 720) setSidebarOpen(false)
+                      }}
+                    >
+                      <span className="cgb-session-item__name">{session.sessionName}</span>
+                    </button>
                     <DeleteButton
                       size={14}
                       text={t('Delete Conversation')}
                       onConfirm={() =>
-                        deleteSession(session.sessionId).then((sessions) => {
-                          setSessions(sessions)
-                          setSessionIdSafe(sessions[0].sessionId)
+                        deleteSession(session.sessionId).then((nextSessions) => {
+                          setSessions(nextSessions)
+                          setSessionIdSafe(nextSessions[0].sessionId, null)
                         })
                       }
                     />
-                  </span>
-                </button>
-              ),
-            )}
+                  </li>
+                )
+              })}
+            </ul>
+          </nav>
+          <div className="cgb-panel-sidebar__footer">
+            <ConfirmButton
+              text={t('Clear conversations')}
+              className="cgb-btn cgb-btn--danger cgb-btn--compact cgb-panel-sidebar__clear"
+              onConfirm={clearConversations}
+            />
           </div>
-          <hr />
-          <div className="chat-sidebar-button-group">
-            <ConfirmButton text={t('Clear conversations')} onConfirm={clearConversations} />
-            <button
-              className="normal-button"
-              onClick={() => {
-                openUrl(Browser.runtime.getURL('popup.html'))
-              }}
-            >
-              {t('Settings')}
-            </button>
-          </div>
-        </div>
-        <div className="chat-content">
+        </aside>
+
+        <main className="chat-content cgb-panel-main">
           {renderContent && currentSession && currentSession.conversationRecords && (
-            <div className="chatgptbox-container" style="height:100%;">
+            <div className="chatgptbox-container cgb-panel-chat-host">
               <ConversationCard
+                key={cardKey}
                 session={currentSession}
+                question={pendingQuestion}
                 notClampSize={true}
                 pageMode={true}
                 onUpdate={(port, session, cData) => {
@@ -180,7 +339,7 @@ function App() {
               />
             </div>
           )}
-        </div>
+        </main>
       </div>
     </div>
   )

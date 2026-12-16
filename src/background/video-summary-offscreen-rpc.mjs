@@ -208,7 +208,10 @@ export function createVideoSummaryOffscreenRpc({
 
   return {
     attachPort(port) {
-      if (attachedPort) detach(attachedPort)
+      if (attachedPort) {
+        cancelAll()
+        detach(attachedPort)
+      }
       const message = (value) => {
         let parsed
         try {
@@ -222,6 +225,7 @@ export function createVideoSummaryOffscreenRpc({
         }
         if (parsed.type === 'GATEWAY_REQUEST') void dispatchGateway(parsed)
         else if (parsed.type === 'CANCEL_GATEWAY_REQUEST') cancelRequest(parsed)
+        else if (parsed.type === 'KEEPALIVE_PING') return
         else coordinator.handleOffscreenMessage(parsed)
       }
       const disconnect = () => {

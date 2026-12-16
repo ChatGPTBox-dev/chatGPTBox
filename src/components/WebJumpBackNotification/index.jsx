@@ -1,93 +1,68 @@
+import { useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import PropTypes from 'prop-types'
 import Browser from 'webextension-polyfill'
-import { toast, ToastContainer } from 'react-toastify'
-import { useEffect } from 'react'
-import 'react-toastify/dist/ReactToastify.css'
 import { useTheme } from '../../hooks/use-theme.mjs'
 import { getUserConfig } from '../../config/index.mjs'
+import { ToastRegion } from '../ui/ToastRegion.jsx'
 
 const WebJumpBackNotification = (props) => {
   const { t } = useTranslation()
-  const [theme, config] = useTheme()
+  const [, config] = useTheme()
+  const [open, setOpen] = useState(true)
 
-  const buttonStyle = {
-    padding: '0 8px',
-    border: '1px solid',
-    borderRadius: '4px',
-    whiteSpace: 'nowrap',
-    cursor: 'pointer',
-    color: 'inherit',
-    backgroundColor: 'transparent',
-  }
+  const message = props.chatgptMode
+    ? t('Please keep this tab open. You can now use the web mode of ChatGPTBox')
+    : t('You have successfully logged in for ChatGPTBox and can now return')
 
-  useEffect(() => {
-    toast(
-      <div
-        style={{
-          display: 'flex',
-          flexDirection: 'row',
-          alignItems: 'center',
-          gap: '4px',
-          justifyContent: 'space-between',
+  const actions = (
+    <>
+      {props.chatgptMode && (
+        <button
+          type="button"
+          className="cgb-btn cgb-btn--compact"
+          onClick={() => {
+            Browser.runtime.sendMessage({
+              type: 'PIN_TAB',
+              data: {
+                saveAsChatgptConfig: true,
+              },
+            })
+          }}
+        >
+          {t('Pin Tab')}
+        </button>
+      )}
+      <button
+        type="button"
+        className="cgb-btn cgb-btn--primary cgb-btn--compact"
+        onClick={async () => {
+          Browser.runtime.sendMessage({
+            type: 'ACTIVATE_URL',
+            data: {
+              tabId: (await getUserConfig()).notificationJumpBackTabId,
+            },
+          })
         }}
       >
-        <div>
-          {props.chatgptMode
-            ? t('Please keep this tab open. You can now use the web mode of ChatGPTBox')
-            : t('You have successfully logged in for ChatGPTBox and can now return')}
-        </div>
-        <div style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}>
-          {props.chatgptMode && (
-            <button
-              style={buttonStyle}
-              onClick={() => {
-                Browser.runtime.sendMessage({
-                  type: 'PIN_TAB',
-                  data: {
-                    saveAsChatgptConfig: true,
-                  },
-                })
-              }}
-            >
-              {t('Pin Tab')}
-            </button>
-          )}
-          <button
-            style={buttonStyle}
-            onClick={async () => {
-              Browser.runtime.sendMessage({
-                type: 'ACTIVATE_URL',
-                data: {
-                  tabId: (await getUserConfig()).notificationJumpBackTabId,
-                },
-              })
-            }}
-          >
-            {t('Go Back')}
-          </button>
-        </div>
-      </div>,
-      {
-        toastId: 0,
-        updateId: 0,
-      },
-    )
-  }, [config.themeMode, config.preferredLanguage])
+        {t('Go Back')}
+      </button>
+    </>
+  )
 
   return (
-    <ToastContainer
-      style={{
-        width: '440px',
+    <ToastRegion
+      open={open}
+      message={message}
+      announcement={`${message}. Actions available`}
+      actions={actions}
+      autoCloseMs={7000}
+      themeMode={config.themeMode || 'auto'}
+      closeLabel={t('Close')}
+      onClose={() => {
+        setOpen(false)
+        props.container?.remove?.()
       }}
-      position="top-center"
-      autoClose={7000}
-      newestOnTop={false}
-      closeOnClick={false}
-      rtl={false}
-      pauseOnFocusLoss={true}
-      draggable={false}
-      theme={theme}
     />
   )
 }

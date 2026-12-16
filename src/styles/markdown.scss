@@ -1,0 +1,299 @@
+@layer cgb.markdown {
+  .cgb-markdown,
+  .markdown-body {
+    color: var(--cgb-text-primary);
+    background-color: transparent;
+    font-family: var(--cgb-font-sans);
+    font-size: 0.9375rem;
+    line-height: 1.6;
+    overflow-wrap: break-word;
+    text-wrap: pretty;
+
+    & > :first-child {
+      margin-block-start: 0;
+    }
+
+    & > :last-child {
+      margin-block-end: 0;
+    }
+
+    p {
+      margin-block: 0 0.65rem;
+      color: inherit;
+    }
+
+    h1,
+    h2,
+    h3,
+    h4,
+    h5,
+    h6 {
+      margin-block: 1rem 0.5rem;
+      font-weight: 600;
+      line-height: 1.3;
+      color: var(--cgb-text-primary);
+      text-wrap: balance;
+    }
+
+    h1 {
+      font-size: 1.35rem;
+      padding-block-end: 0.25rem;
+      border-block-end: 1px solid var(--cgb-border-subtle);
+    }
+
+    h2 {
+      font-size: 1.15rem;
+      padding-block-end: 0.2rem;
+      border-block-end: 1px solid var(--cgb-border-subtle);
+    }
+
+    h3 {
+      font-size: 1.025rem;
+    }
+
+    h4,
+    h5,
+    h6 {
+      font-size: 0.9375rem;
+    }
+
+    a {
+      color: var(--cgb-accent);
+      text-decoration: underline;
+      text-underline-offset: 0.16em;
+      text-decoration-thickness: 1px;
+
+      &:hover {
+        text-decoration-thickness: 2px;
+      }
+
+      &:focus-visible {
+        outline: 2px solid var(--cgb-focus-ring);
+        outline-offset: 2px;
+        border-radius: 3px;
+      }
+    }
+
+    ul,
+    ol {
+      margin-block: 0 0.75rem;
+      padding-inline-start: 1.4rem;
+    }
+
+    li {
+      margin-block-end: 0.25rem;
+    }
+
+    blockquote {
+      margin-block: 0.5rem 0.75rem;
+      margin-inline: 0;
+      padding-block: 0.25rem;
+      padding-inline: 0.875rem;
+      border-inline-start: 3px solid var(--cgb-border-strong);
+      color: var(--cgb-text-secondary);
+    }
+
+    hr {
+      block-size: 1px;
+      margin-block: 0.875rem;
+      border: 0;
+      background-color: var(--cgb-border-subtle);
+    }
+
+    img {
+      max-inline-size: 100%;
+      block-size: auto;
+      border-radius: var(--cgb-radius-sm);
+    }
+
+    table {
+      display: block;
+      inline-size: max-content;
+      max-inline-size: 100%;
+      overflow-x: auto;
+      margin-block: 0.5rem 0.875rem;
+      border-collapse: collapse;
+      border-spacing: 0;
+      font-size: 0.875rem;
+    }
+
+    th,
+    td {
+      padding-block: 0.4375rem;
+      padding-inline: 0.75rem;
+      border: 1px solid var(--cgb-border-subtle);
+      text-align: start;
+    }
+
+    th {
+      font-weight: 600;
+      background-color: var(--cgb-bg-tonal);
+      text-wrap: balance;
+    }
+
+    tr:nth-child(even) td {
+      background-color: color-mix(in oklab, var(--cgb-bg-tonal) 45%, transparent);
+    }
+
+    code {
+      font-family: var(--cgb-font-mono);
+      font-size: 0.85em;
+      padding-block: 0.1em;
+      padding-inline: 0.35em;
+      border-radius: var(--cgb-radius-xs);
+      background-color: var(--cgb-bg-inline-code);
+      white-space: pre-wrap;
+      overflow-wrap: anywhere;
+    }
+
+    pre {
+      position: relative;
+      margin-block: 0.5rem 0.875rem;
+      padding-block: 2.125rem 0.875rem;
+      padding-inline: 0.875rem;
+      border: 1px solid var(--cgb-border-subtle);
+      border-radius: var(--cgb-radius-sm);
+      background-color: var(--cgb-bg-code);
+      overflow-x: auto;
+      scrollbar-color: var(--cgb-scrollbar-thumb) var(--cgb-scrollbar-track);
+      scrollbar-gutter: stable;
+
+      &:focus-visible {
+        outline: 2px solid var(--cgb-focus-ring);
+        outline-offset: 2px;
+      }
+
+      code {
+        display: block;
+        padding: 0;
+        border-radius: 0;
+        background-color: transparent;
+        white-space: pre;
+        overflow-wrap: normal;
+        font-size: 0.84375rem;
+        line-height: 1.5;
+      }
+    }
+
+    /* Unified light-dark() syntax highlighting tokens (replaces duplicated github / github-dark imports) */
+    .hljs {
+      color: light-dark(#24292e, #c9d1d9);
+      background: transparent;
+    }
+
+    .hljs-doctag,
+    .hljs-keyword,
+    .hljs-meta .hljs-keyword,
+    .hljs-template-tag,
+    .hljs-template-variable,
+    .hljs-type,
+    .hljs-variable.language_ {
+      color: light-dark(#d73a49, #ff7b72);
+    }
+
+    .hljs-title,
+    .hljs-title.class_,
+    .hljs-title.class_.inherited__,
+    .hljs-title.function_ {
+      color: light-dark(#6f42c1, #d2a8ff);
+    }
+
+    .hljs-attr,
+    .hljs-attribute,
+    .hljs-literal,
+    .hljs-meta,
+    .hljs-number,
+    .hljs-operator,
+    .hljs-variable,
+    .hljs-selector-attr,
+    .hljs-selector-class,
+    .hljs-selector-id {
+      color: light-dark(#005cc5, #79c0ff);
+    }
+
+    .hljs-regexp,
+    .hljs-string,
+    .hljs-meta .hljs-string {
+      color: light-dark(#032f62, #a5d6ff);
+    }
+
+    .hljs-built_in,
+    .hljs-symbol {
+      color: light-dark(#e36209, #ffa657);
+    }
+
+    .hljs-comment,
+    .hljs-code,
+    .hljs-formula {
+      color: light-dark(#6a737d, #8b949e);
+    }
+
+    .hljs-name,
+    .hljs-quote,
+    .hljs-selector-tag,
+    .hljs-selector-pseudo {
+      color: light-dark(#22863a, #7ee787);
+    }
+
+    .hljs-subst {
+      color: light-dark(#24292e, #c9d1d9);
+    }
+
+    .hljs-section {
+      color: light-dark(#005cc5, #1f6feb);
+      font-weight: 700;
+    }
+
+    .hljs-bullet {
+      color: light-dark(#735c0f, #f2cc60);
+    }
+
+    .hljs-emphasis {
+      font-style: italic;
+    }
+
+    .hljs-strong {
+      font-weight: 700;
+    }
+
+    .hljs-addition {
+      color: light-dark(#22863a, #aff5b4);
+      background-color: light-dark(#f0fff4, #033a16);
+    }
+
+    .hljs-deletion {
+      color: light-dark(#b31d28, #ffdcd7);
+      background-color: light-dark(#ffeef0, #67060c);
+    }
+
+    .task-list-item {
+      list-style-type: none;
+    }
+
+    .task-list-item-checkbox {
+      margin-inline-end: 0.4rem;
+      vertical-align: middle;
+    }
+
+    .markdown-alert {
+      padding-block: 0.5rem;
+      padding-inline: 0.875rem;
+      margin-block-end: 0.875rem;
+      border-inline-start: 3px solid var(--cgb-border-strong);
+      border-radius: 0 var(--cgb-radius-xs) var(--cgb-radius-xs) 0;
+      background-color: var(--cgb-bg-tonal);
+    }
+
+    .markdown-alert.markdown-alert-note {
+      border-inline-start-color: var(--cgb-accent);
+    }
+
+    .markdown-alert.markdown-alert-warning {
+      border-inline-start-color: var(--cgb-warning);
+    }
+
+    .markdown-alert.markdown-alert-important {
+      border-inline-start-color: var(--cgb-danger);
+    }
+  }
+}

@@ -1,11 +1,13 @@
+import { useId } from 'react'
 import { useTranslation } from 'react-i18next'
 import { parseFloatWithClamp, parseIntWithClamp } from '../../utils/index.mjs'
 import { getModelValue } from '../../utils/model-name-convert.mjs'
 import { isUsingAzureOpenAiApiModel } from '../../config/index.mjs'
 import { canApplyTemperatureOverride } from '../../services/apis/temperature-params.mjs'
 import PropTypes from 'prop-types'
-import { Tab, TabList, TabPanel, Tabs } from 'react-tabs'
 import Browser from 'webextension-polyfill'
+import { Tabs } from '../../components/ui/Tabs.jsx'
+import { Switch } from '../../components/ui/Switch.jsx'
 
 ApiParams.propTypes = {
   config: PropTypes.object.isRequired,
@@ -14,6 +16,9 @@ ApiParams.propTypes = {
 
 function ApiParams({ config, updateConfig }) {
   const { t } = useTranslation()
+  const maxRespId = useId()
+  const maxConvId = useId()
+  const tempId = useId()
   const temperatureOverrideEnabled = config.temperatureOverrideEnabled === true
   // Azure deployment names are opaque aliases, not canonical model identifiers.
   const selectedModel = isUsingAzureOpenAiApiModel(config)
@@ -24,10 +29,15 @@ function ApiParams({ config, updateConfig }) {
   const temperatureOverrideAvailable = canApplyTemperatureOverride(selectedModel)
 
   return (
-    <>
-      <label>
-        {t('Max Response Token Length') + `: ${config.maxResponseTokenLength}`}
+    <section className="cgb-card">
+      <div className="cgb-field">
+        <label className="cgb-field__label" htmlFor={maxRespId}>
+          <span>{t('Max Response Token Length')}</span>
+          <span className="cgb-range-value">{config.maxResponseTokenLength}</span>
+        </label>
         <input
+          id={maxRespId}
+          className="cgb-range"
           type="range"
           min="100"
           max="40000"
@@ -38,10 +48,16 @@ function ApiParams({ config, updateConfig }) {
             updateConfig({ maxResponseTokenLength: value })
           }}
         />
-      </label>
-      <label>
-        {t('Max Conversation Length') + `: ${config.maxConversationContextLength}`}
+      </div>
+
+      <div className="cgb-field">
+        <label className="cgb-field__label" htmlFor={maxConvId}>
+          <span>{t('Max Conversation Length')}</span>
+          <span className="cgb-range-value">{config.maxConversationContextLength}</span>
+        </label>
         <input
+          id={maxConvId}
+          className="cgb-range"
           type="range"
           min="0"
           max="100"
@@ -52,31 +68,36 @@ function ApiParams({ config, updateConfig }) {
             updateConfig({ maxConversationContextLength: value })
           }}
         />
-      </label>
-      <label>
-        <input
-          type="checkbox"
-          checked={temperatureOverrideEnabled}
-          onChange={(e) => {
-            updateConfig({ temperatureOverrideEnabled: e.target.checked })
-          }}
-        />
-        {t('Override provider temperature')}
-      </label>
-      {!temperatureOverrideEnabled ? (
-        <small>
-          {t('The temperature parameter is not sent. The provider or model default is used.')}
-        </small>
-      ) : !temperatureOverrideAvailable ? (
-        <small>
-          {t(
-            'The current model does not accept a custom temperature. The parameter will not be sent.',
-          )}
-        </small>
-      ) : (
-        <label>
-          {t('Temperature') + `: ${config.temperature}`}
+      </div>
+
+      <hr className="cgb-settings-divider" />
+
+      <Switch
+        label={t('Override provider temperature')}
+        checked={temperatureOverrideEnabled}
+        hint={
+          !temperatureOverrideEnabled
+            ? t('The temperature parameter is not sent. The provider or model default is used.')
+            : !temperatureOverrideAvailable
+            ? t(
+                'The current model does not accept a custom temperature. The parameter will not be sent.',
+              )
+            : undefined
+        }
+        onChange={(e) => {
+          updateConfig({ temperatureOverrideEnabled: e.target.checked })
+        }}
+      />
+
+      {temperatureOverrideEnabled && temperatureOverrideAvailable ? (
+        <div className="cgb-field">
+          <label className="cgb-field__label" htmlFor={tempId}>
+            <span>{t('Temperature')}</span>
+            <span className="cgb-range-value">{config.temperature}</span>
+          </label>
           <input
+            id={tempId}
+            className="cgb-range"
             type="range"
             min="0"
             max="2"
@@ -87,9 +108,9 @@ function ApiParams({ config, updateConfig }) {
               updateConfig({ temperature: value })
             }}
           />
-        </label>
-      )}
-    </>
+        </div>
+      ) : null}
+    </section>
   )
 }
 
@@ -100,54 +121,85 @@ ApiUrl.propTypes = {
 
 function ApiUrl({ config, updateConfig }) {
   const { t } = useTranslation()
+  const webUrlId = useId()
+  const webPathId = useId()
+  const openaiUrlId = useId()
+  const anthropicUrlId = useId()
 
   return (
-    <>
-      <label>
-        {t('Custom ChatGPT Web API Url')}
+    <section className="cgb-card">
+      <div className="cgb-field">
+        <label className="cgb-field__label" htmlFor={webUrlId}>
+          {t('Custom ChatGPT Web API Url')}
+        </label>
         <input
-          type="text"
+          id={webUrlId}
+          className="cgb-input"
+          type="url"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           value={config.customChatGptWebApiUrl}
           onChange={(e) => {
-            const value = e.target.value
-            updateConfig({ customChatGptWebApiUrl: value })
+            updateConfig({ customChatGptWebApiUrl: e.target.value })
           }}
         />
-      </label>
-      <label>
-        {t('Custom ChatGPT Web API Path')}
+      </div>
+
+      <div className="cgb-field">
+        <label className="cgb-field__label" htmlFor={webPathId}>
+          {t('Custom ChatGPT Web API Path')}
+        </label>
         <input
+          id={webPathId}
+          className="cgb-input"
           type="text"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           value={config.customChatGptWebApiPath}
           onChange={(e) => {
-            const value = e.target.value
-            updateConfig({ customChatGptWebApiPath: value })
+            updateConfig({ customChatGptWebApiPath: e.target.value })
           }}
         />
-      </label>
-      <label>
-        {t('Custom OpenAI API Url')}
+      </div>
+
+      <div className="cgb-field">
+        <label className="cgb-field__label" htmlFor={openaiUrlId}>
+          {t('Custom OpenAI API Url')}
+        </label>
         <input
-          type="text"
+          id={openaiUrlId}
+          className="cgb-input"
+          type="url"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           value={config.customOpenAiApiUrl}
           onChange={(e) => {
-            const value = e.target.value
-            updateConfig({ customOpenAiApiUrl: value })
+            updateConfig({ customOpenAiApiUrl: e.target.value })
           }}
         />
-      </label>
-      <label>
-        {t('Custom Anthropic API Url')}
+      </div>
+
+      <div className="cgb-field">
+        <label className="cgb-field__label" htmlFor={anthropicUrlId}>
+          {t('Custom Anthropic API Url')}
+        </label>
         <input
-          type="text"
+          id={anthropicUrlId}
+          className="cgb-input"
+          type="url"
+          autoCorrect="off"
+          autoCapitalize="none"
+          spellCheck={false}
           value={config.customAnthropicApiUrl}
           onChange={(e) => {
-            const value = e.target.value
-            updateConfig({ customAnthropicApiUrl: value })
+            updateConfig({ customAnthropicApiUrl: e.target.value })
           }}
         />
-      </label>
-    </>
+      </div>
+    </section>
   )
 }
 
@@ -158,25 +210,25 @@ Others.propTypes = {
 
 function Others({ config, updateConfig }) {
   const { t } = useTranslation()
+  const siteRegexId = useId()
+  const inputQueryId = useId()
+  const appendQueryId = useId()
+  const prependQueryId = useId()
 
   return (
-    <>
-      <label>
-        <input
-          type="checkbox"
+    <div className="cgb-settings-stack">
+      <section className="cgb-card">
+        <Switch
+          label={t(
+            'Disable web mode history for better privacy protection, but it will result in unavailable conversations after a period of time',
+          )}
           checked={config.disableWebModeHistory}
           onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ disableWebModeHistory: checked })
+            updateConfig({ disableWebModeHistory: e.target.checked })
           }}
         />
-        {t(
-          'Disable web mode history for better privacy protection, but it will result in unavailable conversations after a period of time',
-        )}
-      </label>
-      <label>
-        <input
-          type="checkbox"
+        <Switch
+          label={t('Hide context menu of this extension')}
           checked={config.hideContextMenu}
           onChange={async (e) => {
             const checked = e.target.checked
@@ -187,66 +239,94 @@ function Others({ config, updateConfig }) {
             })
           }}
         />
-        {t('Hide context menu of this extension')}
-      </label>
-      <br />
-      <label>
-        {t('Custom Site Regex')}
-        <input
-          type="text"
-          value={config.siteRegex}
-          onChange={(e) => {
-            const regex = e.target.value
-            updateConfig({ siteRegex: regex })
-          }}
-        />
-      </label>
-      <label>
-        <input
-          type="checkbox"
+      </section>
+
+      <section className="cgb-card">
+        <div className="cgb-field">
+          <label className="cgb-field__label" htmlFor={siteRegexId}>
+            {t('Custom Site Regex')}
+          </label>
+          <input
+            id={siteRegexId}
+            className="cgb-input"
+            type="text"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={config.siteRegex}
+            onChange={(e) => {
+              updateConfig({ siteRegex: e.target.value })
+            }}
+          />
+        </div>
+
+        <Switch
+          label={t(
+            'Exclusively use Custom Site Regex for website matching, ignoring built-in rules',
+          )}
           checked={config.useSiteRegexOnly}
           onChange={(e) => {
-            const checked = e.target.checked
-            updateConfig({ useSiteRegexOnly: checked })
+            updateConfig({ useSiteRegexOnly: e.target.checked })
           }}
         />
-        {t('Exclusively use Custom Site Regex for website matching, ignoring built-in rules')}
-      </label>
-      <br />
-      <label>
-        {t('Input Query')}
-        <input
-          type="text"
-          value={config.inputQuery}
-          onChange={(e) => {
-            const query = e.target.value
-            updateConfig({ inputQuery: query })
-          }}
-        />
-      </label>
-      <label>
-        {t('Append Query')}
-        <input
-          type="text"
-          value={config.appendQuery}
-          onChange={(e) => {
-            const query = e.target.value
-            updateConfig({ appendQuery: query })
-          }}
-        />
-      </label>
-      <label>
-        {t('Prepend Query')}
-        <input
-          type="text"
-          value={config.prependQuery}
-          onChange={(e) => {
-            const query = e.target.value
-            updateConfig({ prependQuery: query })
-          }}
-        />
-      </label>
-    </>
+
+        <hr className="cgb-settings-divider" />
+
+        <div className="cgb-field">
+          <label className="cgb-field__label" htmlFor={inputQueryId}>
+            {t('Input Query')}
+          </label>
+          <input
+            id={inputQueryId}
+            className="cgb-input"
+            type="text"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={config.inputQuery}
+            onChange={(e) => {
+              updateConfig({ inputQuery: e.target.value })
+            }}
+          />
+        </div>
+
+        <div className="cgb-field">
+          <label className="cgb-field__label" htmlFor={appendQueryId}>
+            {t('Append Query')}
+          </label>
+          <input
+            id={appendQueryId}
+            className="cgb-input"
+            type="text"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={config.appendQuery}
+            onChange={(e) => {
+              updateConfig({ appendQuery: e.target.value })
+            }}
+          />
+        </div>
+
+        <div className="cgb-field">
+          <label className="cgb-field__label" htmlFor={prependQueryId}>
+            {t('Prepend Query')}
+          </label>
+          <input
+            id={prependQueryId}
+            className="cgb-input"
+            type="text"
+            autoCorrect="off"
+            autoCapitalize="none"
+            spellCheck={false}
+            value={config.prependQuery}
+            onChange={(e) => {
+              updateConfig({ prependQuery: e.target.value })
+            }}
+          />
+        </div>
+      </section>
+    </div>
   )
 }
 
@@ -258,25 +338,23 @@ AdvancedPart.propTypes = {
 export function AdvancedPart({ config, updateConfig }) {
   const { t } = useTranslation()
 
-  return (
-    <>
-      <Tabs selectedTabClassName="popup-tab--selected">
-        <TabList>
-          <Tab className="popup-tab">{t('API Params')}</Tab>
-          <Tab className="popup-tab">{t('API Url')}</Tab>
-          <Tab className="popup-tab">{t('Others')}</Tab>
-        </TabList>
+  const items = [
+    {
+      id: 'api-params',
+      label: t('API Params'),
+      content: <ApiParams config={config} updateConfig={updateConfig} />,
+    },
+    {
+      id: 'api-url',
+      label: t('API Url'),
+      content: <ApiUrl config={config} updateConfig={updateConfig} />,
+    },
+    {
+      id: 'others',
+      label: t('Others'),
+      content: <Others config={config} updateConfig={updateConfig} />,
+    },
+  ]
 
-        <TabPanel>
-          <ApiParams config={config} updateConfig={updateConfig} />
-        </TabPanel>
-        <TabPanel>
-          <ApiUrl config={config} updateConfig={updateConfig} />
-        </TabPanel>
-        <TabPanel>
-          <Others config={config} updateConfig={updateConfig} />
-        </TabPanel>
-      </Tabs>
-    </>
-  )
+  return <Tabs ariaLabel={t('Advanced')} items={items} variant="pills" />
 }
