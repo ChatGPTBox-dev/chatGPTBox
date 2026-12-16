@@ -11,15 +11,15 @@ The extension talks directly to configured AI providers or their web application
 user settings and conversation history through extension storage.
 
 The UI uses Preact with React compatibility, JSX, and SCSS. Browser APIs are normally accessed
-through `webextension-polyfill`. Webpack 5 builds separate Chromium Manifest V3 and Firefox
-Manifest V2 packages; Safari is converted from the Firefox package.
+through `webextension-polyfill`. Webpack 5 builds Chromium Manifest V3 packages targeting Chrome and
+Edge.
 
 ### Runtime boundaries
 
 | Context | Entry point | Responsibility |
 | --- | --- | --- |
 | Content script | `src/content-script/index.jsx` | Inject chat/selection UI, run the active site adapter, read page state, and exchange messages with the extension. |
-| Background | `src/background/index.mjs` | Own privileged browser APIs, provider dispatch, cross-context routing, cookies, context menus, commands, and guarded network requests. It is an MV3 service worker on Chromium and a persistent MV2 background script on Firefox. |
+| Background | `src/background/index.mjs` | Own privileged browser APIs, provider dispatch, cross-context routing, cookies, context menus, commands, and guarded network requests as an MV3 service worker. |
 | Popup/options | `src/popup/index.jsx` | Render settings and provider configuration; the same page is used for the toolbar popup and options UI. |
 | Independent panel | `src/pages/IndependentPanel/index.jsx` | Host the standalone conversation page, popup window, and Chromium side panel. |
 | Video-summary offscreen document | `src/pages/VideoSummaryOffscreen/index.mjs` | Run the long-lived Bilibili transcription/summary task in the full Chromium build without placing provider credentials in page code. |
@@ -59,7 +59,7 @@ This branch contains a second, explicitly gated pipeline in addition to the lega
 
 The enhanced pipeline is enabled only when the build flag, user setting, MV3/offscreen capability,
 and Chromium 116+ runtime checks pass. `VideoSummaryOffscreen.*` is copied only into the full
-Chromium output. Firefox, Safari, minimal builds, unsupported pages, and disabled settings retain
+Chromium output. Minimal builds, unsupported pages, and disabled settings retain
 the existing subtitle-summary path. The design record is
 `docs/superpowers/specs/2026-09-27-video-transcription-summary-design.md`; prefer running code when
 the document and implementation differ.
@@ -86,23 +86,21 @@ locked dependency graph with `npm ci`.
 | --- | --- |
 | `npm run dev` | Webpack development build in watch mode with external source maps and injected CSS. Stop it cleanly before branch/dependency/config switches. |
 | `BUILD_WATCH_ONCE=1 npm run dev` | Produce one development build and exit; useful for CI or diagnostics. |
-| `npm run build` | Production build and zip all Chromium/Firefox full and minimal variants. Allow up to 5–10 minutes; do not kill during bundling. |
+| `npm run build` | Production build and zip the Chromium full and minimal variants (for Chrome and Edge). Allow up to 5–10 minutes; do not kill during bundling. |
 | `npm run analyze` | Production-mode bundle analysis. |
 | `npm run pretty` / `npm run pretty:check` | Format or check JS, MJS, JSX, JSON, CSS, and SCSS. Markdown is not included. |
 | `npm run lint` / `npm run lint:fix` | ESLint source, tests, scripts, and workflow scripts. |
 | `npm test` | Run the Node test suite with the browser shim. |
 | `npm run test:coverage` | Run tests under c8 and write text, lcov, and JSON-summary coverage. |
 | `npm run verify` | Fetch live search-engine pages and validate adapter parsing. Network, anti-bot, or markup failures are not build failures unless search adapters are the task. |
-| `npm run build:safari` | On macOS with Xcode, build all variants, convert the Firefox extension, archive/export the app, and create `build/safari.dmg`. |
-| `npm run release:firefox-sources` | Create the AMO source archive and review instructions. |
-| `npm run release:submit:dry-run` | Validate built store artifacts and release credentials without uploading. |\n| `npm run release:submit` | Upload prepared artifacts to extension stores; run only as an explicitly authorized release operation with all required credentials. |
+| `npm run release:submit:dry-run` | Validate built store artifacts and release credentials without uploading. |
+| `npm run release:submit` | Upload prepared artifacts to Chrome Web Store and Edge Add-ons; run only as an explicitly authorized release operation with all required credentials. |
 
 Production outputs are:
 
-- `build/chromium/` and `build/firefox/`
-- `build/chromium-without-katex-and-tiktoken/` and
-  `build/firefox-without-katex-and-tiktoken/`
-- one zip beside each directory; Safari additionally produces an app bundle and `build/safari.dmg`
+- `build/chromium/`
+- `build/chromium-without-katex-and-tiktoken/`
+- one zip beside each directory
 
 For a Chromium artifact sanity check, expect `manifest.json`, `background.js`,
 `content-script.{js,css}`, `popup.{html,js,css}`, `IndependentPanel.{html,js}`, `shared.js`,
@@ -110,8 +108,8 @@ For a Chromium artifact sanity check, expect `manifest.json`, `background.js`,
 `VideoSummaryOffscreen.{html,js}`.
 
 GitHub Actions run `pretty:check` and lint separately, and run `test:coverage` plus the production
-build for runtime changes. Tagged releases build Chromium, Firefox, Safari, and the Firefox source
-archive before store submission. Real store publication depends on repository secrets and belongs
+build for runtime changes. Tagged releases build Chromium artifacts before Chrome Web Store and Edge
+Add-ons submission. Real store publication depends on repository secrets and belongs
 in the tagged-release workflow; do not invoke it casually from a development shell.
 
 ### Build tuning
@@ -179,13 +177,10 @@ not make live provider credentials or network availability a requirement of `npm
 - `src/_locales/**`-only changes: run `npm run build` and manually check affected UI strings.
 - Markdown/screenshots-only changes: build and browser smoke tests may be skipped. Record
   `Validation skipped: docs/screenshots-only change; no runtime files touched.` in the PR notes.
-- Changes under `safari/**`: also run `npm run build:safari` on macOS; document when unavailable.
 
 Manual testing must load the extension, not serve the files over HTTP:
 
-- Chromium: load unpacked `build/chromium/` from `chrome://extensions/`.
-- Firefox: load `build/firefox/manifest.json` as a temporary add-on from
-  `about:debugging#/runtime/this-firefox`.
+- Chrome / Edge: load unpacked `build/chromium/` from `chrome://extensions/` or `edge://extensions/`.
 - Exercise the changed surface plus the popup, `Ctrl+B`/`Cmd+B` chat, selection tools, context menu,
   and independent panel as relevant. Reload the extension and refresh the page after rebuilding so
   content scripts are reinjected.
@@ -194,9 +189,9 @@ Manual testing must load the extension, not serve the files over HTTP:
 
 ## 5. Security and Data Protection
 
-The manifests intentionally have broad host access, cookies, storage, tabs, and request-related
+The manifest intentionally has broad host access, cookies, storage, tabs, and request-related
 permissions. Do not broaden permissions or expose new web-accessible resources without a concrete
-need and review both MV3 and MV2 manifests.
+need and careful review of `src/manifest.json`.
 
 - Treat API keys, provider secrets, access/refresh tokens, cookies, prompts, selections, page text,
   signed media URLs, transcripts, and conversation records as sensitive. Never commit fixtures or
@@ -231,8 +226,8 @@ Important related boundaries:
 - `src/config/openai-provider-mappings.mjs` maps model groups to provider identities.
 - `src/config/model-key-migrations.mjs` canonicalizes renamed model/session values.
 - `src/config/language*.mjs` resolves browser and preferred languages.
-- `src/manifest.json` is Chromium MV3; `src/manifest.v2.json` is Firefox MV2. Keep versions,
-  commands, content-script entries, and compatible permissions aligned where applicable.
+- `src/manifest.json` is the Chromium Manifest V3 manifest for Chrome and Edge. Keep versions,
+  commands, content-script entries, and permissions consistent.
 - `build.mjs` defines entry points, feature flags, variants, copied artifacts, source maps, cache,
   and packaging. The minimal variant replaces KaTeX/tokenizer behavior and excludes the video
   offscreen entry.

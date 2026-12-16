@@ -1,9 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { isEdge } from '../../../src/utils/is-edge.mjs'
-import { isFirefox } from '../../../src/utils/is-firefox.mjs'
 import { isMobile } from '../../../src/utils/is-mobile.mjs'
-import { isSafari } from '../../../src/utils/is-safari.mjs'
 
 const originalNavigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
 const originalWindowDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'window')
@@ -92,29 +90,4 @@ test('isEdge excludes non-Edge user agent', () => {
   })
 
   assert.equal(isEdge(), false)
-})
-
-test('isFirefox detects Firefox user agent', () => {
-  setBrowserState({
-    userAgent: 'Mozilla/5.0 (X11; Linux x86_64; rv:123.0) Gecko/20100101 Firefox/123.0',
-  })
-
-  assert.equal(isFirefox(), true)
-})
-
-test('isFirefox excludes non-Firefox user agent', () => {
-  setBrowserState({
-    userAgent:
-      'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/17.2 Safari/605.1.15',
-  })
-
-  assert.equal(isFirefox(), false)
-})
-
-test('isSafari requires exact Apple vendor match', () => {
-  setBrowserState({ vendor: 'Apple Computer, Inc.' })
-  assert.equal(isSafari(), true)
-
-  setBrowserState({ vendor: 'Google Inc.' })
-  assert.equal(isSafari(), false)
 })

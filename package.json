@@ -5,7 +5,6 @@
   },
   "scripts": {
     "build": "node build.mjs --production",
-    "build:safari": "bash ./safari/build.sh",
     "dev": "node build.mjs --development",
     "analyze": "node build.mjs --analyze",
     "lint": "eslint --ext .js,.mjs,.jsx . .github/workflows/scripts",
@@ -18,10 +17,8 @@
     "stage:default": "git add $(git diff --name-only --cached --diff-filter=d)",
     "stage:win32": "powershell git add $(git diff --name-only --cached --diff-filter=d)",
     "verify": "node .github/workflows/scripts/verify-search-engine-configs.mjs",
-    "release:firefox-sources": "node scripts/create-firefox-sources-zip.mjs",
     "release:submit": "node scripts/submit-stores.mjs",
     "release:submit:dry-run": "node scripts/submit-stores.mjs --dry-run",
-    "release:update-firefox-metadata": "node scripts/update-firefox-metadata.mjs",
     "release:check-edge-api-key": "node scripts/check-edge-api-key-expiry.mjs"
   },
   "pre-commit": [
@@ -110,8 +107,5 @@
     "thread-loader": "^4.0.4",
     "webpack": "^5.92.1",
     "webpack-bundle-analyzer": "^4.10.2"
-  },
-  "optionalDependencies": {
-    "appdmg": "0.6.6"
   }
 }

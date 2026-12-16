@@ -8,9 +8,7 @@ import {
   createElementAtPosition,
   getApiModesFromConfig,
   getUniquelySelectedApiModeIndex,
-  isFirefox,
   isMobile,
-  isSafari,
   isUsingModelName,
   modelNameToDesc,
 } from '../../utils'
@@ -161,7 +159,7 @@ function ConversationCard(props) {
   }, [])
 
   useEffect(() => {
-    setCompleteDraggable(!isSafari() && !isFirefox() && !isMobile())
+    setCompleteDraggable(!isMobile())
   }, [])
 
   useEffect(() => {
@@ -254,9 +252,9 @@ function ConversationCard(props) {
       switch (msg.error) {
         case 'UNAUTHORIZED':
           updateAnswer(
-            `${t('UNAUTHORIZED')}<br>${t('Please login at https://chatgpt.com first')}${
-              isSafari() ? `<br>${t('Then open https://chatgpt.com/api/auth/session')}` : ''
-            }<br>${t('And refresh this page or type you question again')}` +
+            `${t('UNAUTHORIZED')}<br>${t('Please login at https://chatgpt.com first')}<br>${t(
+              'And refresh this page or type you question again',
+            )}` +
               `<br><br>${t(
                 'Consider creating an api key at https://platform.openai.com/account/api-keys',
               )}`,
@@ -266,11 +264,9 @@ function ConversationCard(props) {
           break
         case 'CLOUDFLARE':
           updateAnswer(
-            `${t('OpenAI Security Check Required')}<br>${
-              isSafari()
-                ? t('Please open https://chatgpt.com/api/auth/session')
-                : t('Please open https://chatgpt.com')
-            }<br>${t('And refresh this page or type you question again')}` +
+            `${t('OpenAI Security Check Required')}<br>${t(
+              'Please open https://chatgpt.com',
+            )}<br>${t('And refresh this page or type you question again')}` +
               `<br><br>${t(
                 'Consider creating an api key at https://platform.openai.com/account/api-keys',
               )}`,
@@ -527,8 +523,7 @@ function ConversationCard(props) {
           className="gpt-util-group"
           style={{
             padding: '15px 0 15px 15px',
-            ...(props.notClampSize ? {} : { flexGrow: isSafari() ? 0 : 1 }),
-            ...(isSafari() ? { maxWidth: '200px' } : {}),
+            ...(props.notClampSize ? {} : { flexGrow: 1 }),
           }}
         >
           {props.closeable ? (
