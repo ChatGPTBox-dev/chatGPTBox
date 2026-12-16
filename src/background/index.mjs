@@ -46,7 +46,7 @@ import {
   getClaudeSessionKey,
   registerPortListener,
 } from '../services/wrappers.mjs'
-import { refreshMenu } from './menus.mjs'
+import { refreshMenu, registerMenus } from './menus.mjs'
 import { registerCommands } from './commands.mjs'
 import { registerActionClick } from './action-click.mjs'
 import {
@@ -857,7 +857,7 @@ async function handleRuntimeMessage(message, sender) {
         break
       }
       case 'REFRESH_MENU':
-        refreshMenu()
+        await refreshMenu()
         break
       case 'PIN_TAB': {
         const data = message.data ?? {}
@@ -1210,8 +1210,4 @@ try {
   logger.error('action-click.register.failed')
 }
 
-try {
-  refreshMenu({ launchSidePanelChat: sidePanelChat.launchChat })
-} catch {
-  logger.error('menu.refresh.failed')
-}
+registerMenus({ launchSidePanelChat: sidePanelChat.launchChat })

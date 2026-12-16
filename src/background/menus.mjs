@@ -55,49 +55,106 @@ const onClickMenu = (info, tab) => {
   }
 }
 
-export function refreshMenu({ launchSidePanelChat } = {}) {
+let refreshQueue = Promise.resolve()
+
+const runRefresh = async ({
+  contextMenus,
+  runtime,
+  getUserConfigImpl,
+  getPreferredLanguageKeyImpl,
+  changeLanguageImpl,
+}) => {
+  await contextMenus.removeAll()
+  if ((await getUserConfigImpl()).hideContextMenu) return
+
+  await changeLanguageImpl(await getPreferredLanguageKeyImpl())
+  const createMenu = (properties) =>
+    new Promise((resolve, reject) => {
+      contextMenus.create(properties, () => {
+        const error = runtime.lastError
+        if (error) reject(new Error(error.message))
+        else resolve()
+      })
+    })
+
+  await createMenu({
+    id: menuId,
+    title: 'ChatGPTBox',
+    contexts: ['all'],
+  })
+  for (const [key, entry] of Object.entries(menuConfig)) {
+    await createMenu({
+      id: menuId + key,
+      parentId: menuId,
+      title: t(entry.label),
+      contexts: ['all'],
+    })
+  }
+  await createMenu({
+    id: menuId + 'separator1',
+    parentId: menuId,
+    contexts: ['selection'],
+    type: 'separator',
+  })
+  for (const index in defaultConfig.selectionTools) {
+    const key = defaultConfig.selectionTools[index]
+    const desc = defaultConfig.selectionToolsDesc[index]
+    await createMenu({
+      id: menuId + key,
+      parentId: menuId,
+      title: t(desc),
+      contexts: ['selection'],
+    })
+  }
+}
+
+export function refreshMenu({
+  contextMenus = Browser.contextMenus,
+  runtime = Browser.runtime,
+  getUserConfigImpl = getUserConfig,
+  getPreferredLanguageKeyImpl = getPreferredLanguageKey,
+  changeLanguageImpl = changeLanguage,
+  launchSidePanelChat,
+} = {}) {
   if (typeof launchSidePanelChat === 'function') {
     currentLaunchSidePanelChat = launchSidePanelChat
   }
-  if (Browser.contextMenus.onClicked.hasListener(onClickMenu))
-    Browser.contextMenus.onClicked.removeListener(onClickMenu)
-  Browser.contextMenus.removeAll().then(async () => {
-    if ((await getUserConfig()).hideContextMenu) return
+  const result = refreshQueue.then(() =>
+    runRefresh({
+      contextMenus,
+      runtime,
+      getUserConfigImpl,
+      getPreferredLanguageKeyImpl,
+      changeLanguageImpl,
+    }),
+  )
+  refreshQueue = result.catch(() => {})
+  return result
+}
 
-    await getPreferredLanguageKey().then((lang) => {
-      changeLanguage(lang)
+export function registerMenus(dependencies = {}) {
+  const {
+    contextMenus = Browser.contextMenus,
+    runtime = Browser.runtime,
+    storage = Browser.storage,
+  } = dependencies
+  if (typeof dependencies.launchSidePanelChat === 'function') {
+    currentLaunchSidePanelChat = dependencies.launchSidePanelChat
+  }
+  contextMenus.onClicked.addListener(onClickMenu)
+  runtime.onInstalled.addListener(() => {
+    refreshMenu(dependencies).catch(() => {
+      console.error('menu.refresh.failed')
     })
-    Browser.contextMenus.create({
-      id: menuId,
-      title: 'ChatGPTBox',
-      contexts: ['all'],
-    })
-
-    for (const [k, v] of Object.entries(menuConfig)) {
-      Browser.contextMenus.create({
-        id: menuId + k,
-        parentId: menuId,
-        title: t(v.label),
-        contexts: ['all'],
-      })
-    }
-    Browser.contextMenus.create({
-      id: menuId + 'separator1',
-      parentId: menuId,
-      contexts: ['selection'],
-      type: 'separator',
-    })
-    for (const index in defaultConfig.selectionTools) {
-      const key = defaultConfig.selectionTools[index]
-      const desc = defaultConfig.selectionToolsDesc[index]
-      Browser.contextMenus.create({
-        id: menuId + key,
-        parentId: menuId,
-        title: t(desc),
-        contexts: ['selection'],
-      })
-    }
-
-    Browser.contextMenus.onClicked.addListener(onClickMenu)
   })
+  if (storage?.onChanged?.addListener) {
+    storage.onChanged.addListener((changes, areaName) => {
+      if (areaName && areaName !== 'local') return
+      if (!Object.hasOwn(changes, 'preferredLanguage') && !Object.hasOwn(changes, 'userLanguage'))
+        return
+      refreshMenu(dependencies).catch(() => {
+        console.error('menu.refresh.failed')
+      })
+    })
+  }
 }
