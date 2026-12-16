@@ -18,6 +18,7 @@ export async function generateAnswersWithBingWebApi(
   sydneyMode = false,
   configOverride,
   adapterOptions,
+  fetchImpl,
 ) {
   const { controller, cleanController, messageListener, disconnectListener } =
     setAbortController(port)
@@ -38,7 +39,11 @@ export async function generateAnswersWithBingWebApi(
 
   diagnostics.debug('mode', modelMode)
 
-  const bingAIClient = new BingAIClient({ userToken: accessToken, features: { genImage: false } })
+  const bingAIClient = new BingAIClient({
+    userToken: accessToken,
+    features: { genImage: false },
+    ...(fetchImpl ? { fetchImpl } : {}),
+  })
   if (session.bingWeb_jailbreakConversationCache)
     bingAIClient.conversationsCache.set(
       session.bingWeb_jailbreakConversationId,

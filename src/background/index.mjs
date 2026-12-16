@@ -77,6 +77,8 @@ import {
   tagProxyRequestGeneration,
 } from './proxy-generation-state.mjs'
 import { createMediaKitGateway } from './media-kit-gateway.mjs'
+import { createProviderRequestRuleRegistrar } from './request-rules.mjs'
+
 import { createModelGateway } from './model-gateway.mjs'
 import { createModelTextDispatcher } from './model-text-dispatcher.mjs'
 import { createVideoSummaryChatgptProxy } from './video-summary-chatgpt-proxy.mjs'
@@ -122,6 +124,35 @@ const videoSummaryLogger = {
     videoSummaryDiagnosticLogger.error(safe.event || 'video-summary.unlabeled', safe)
   },
 }
+
+const providerRequestRules = createProviderRequestRuleRegistrar({
+  declarativeNetRequest: Browser.declarativeNetRequest,
+  runtime: Browser.runtime,
+})
+let providerRulesReadyPromise = null
+function ensureProviderRulesReady() {
+  if (!providerRulesReadyPromise) {
+    providerRulesReadyPromise = providerRequestRules.ensureRegistered().catch((error) => {
+      providerRulesReadyPromise = null
+      throw error
+    })
+  }
+  return providerRulesReadyPromise
+}
+async function backgroundFetch(input, init) {
+  await ensureProviderRulesReady()
+  return fetch(input, init)
+}
+if (Browser.runtime?.onStartup?.addListener) {
+  Browser.runtime.onStartup.addListener(() => {
+    ensureProviderRulesReady().catch(() => logger.error('provider-rules.startup-register.failed'))
+  })
+}
+if (Browser.runtime?.onInstalled?.addListener) {
+  Browser.runtime.onInstalled.addListener(() => {
+    ensureProviderRulesReady().catch(() => logger.error('provider-rules.install-register.failed'))
+  })
+}
 const mediaKitGateway = createMediaKitGateway({
   storageArea: Browser.storage.local,
   fetchImpl: fetch,
@@ -144,7 +175,25 @@ const modelTextDispatcher = createModelTextDispatcher({
   generateAnswersWithChatgptWebApi,
   generateAnswersWithClaudeWebApi,
   generateAnswersWithMoonshotWebApi,
-  generateAnswersWithBingWebApi,
+  generateAnswersWithBingWebApi: (
+    port,
+    question,
+    session,
+    accessToken,
+    sydneyMode,
+    config,
+    adapterOptions,
+  ) =>
+    generateAnswersWithBingWebApi(
+      port,
+      question,
+      session,
+      accessToken,
+      sydneyMode,
+      config,
+      adapterOptions,
+      backgroundFetch,
+    ),
   generateAnswersWithBardWebApi,
   generateAnswersWithOpenAICompatibleApi,
   generateAnswersWithClaudeApi,
@@ -183,7 +232,10 @@ function describeModelTextSupport(_config, modelIdentity) {
 const modelGateway = createModelGateway({
   getUserConfig,
   describeModelTextSupport,
-  generateTextWithModel: (args) => modelTextDispatcher.generateText(args),
+  generateTextWithModel: async (args) => {
+    await ensureProviderRulesReady()
+    return modelTextDispatcher.generateText(args)
+  },
   logger: videoSummaryLogger,
 })
 const videoSummaryClock = {
@@ -599,6 +651,12 @@ async function executeApi(
   connectionPort = port,
 ) {
   try {
+    // Cold service-worker wake-ups do not fire onStartup. ChatGPT/Claude web
+    // adapters call fetch directly, so gate every provider dispatch here.
+    await ensureProviderRulesReady()
+    if (!isLatestSessionRequest()) {
+      return
+    }
     if (isUsingChatgptWebModel(session)) {
       let tabId
       if (
@@ -681,9 +739,27 @@ async function executeApi(
       const accessToken = await getBingAccessToken()
       if (!isLatestSessionRequest()) return
       if (isUsingModelName('bingFreeSydney', session)) {
-        await generateAnswersWithBingWebApi(port, session.question, session, accessToken, true)
+        await generateAnswersWithBingWebApi(
+          port,
+          session.question,
+          session,
+          accessToken,
+          true,
+          undefined,
+          undefined,
+          backgroundFetch,
+        )
       } else {
-        await generateAnswersWithBingWebApi(port, session.question, session, accessToken)
+        await generateAnswersWithBingWebApi(
+          port,
+          session.question,
+          session,
+          accessToken,
+          false,
+          undefined,
+          undefined,
+          backgroundFetch,
+        )
       }
     } else if (isUsingGeminiWebModel(session)) {
       const cookies = await getBardCookies()
@@ -717,11 +793,13 @@ async function handleRuntimeMessage(message, sender) {
   try {
     switch (message.type) {
       case 'FEEDBACK': {
+        await ensureProviderRulesReady()
         const token = await getChatGptAccessToken()
         await sendMessageFeedback(token, message.data)
         break
       }
       case 'DELETE_CONVERSATION': {
+        await ensureProviderRulesReady()
         const token = await getChatGptAccessToken()
         await deleteConversation(token, message.data.conversationId)
         break
@@ -870,6 +948,7 @@ async function handleRuntimeMessage(message, sender) {
         }
 
         try {
+          await ensureProviderRulesReady()
           const response = await fetch(validatedUrl, message.data?.init)
           const text = await response.text()
           const responseObject = {
