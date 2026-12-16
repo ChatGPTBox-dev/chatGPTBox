@@ -29,10 +29,13 @@ import { getChatGptAccessToken, registerPortListener } from '../services/wrapper
 import { generateAnswersWithChatgptWebApi } from '../services/apis/chatgpt-web.mjs'
 import WebJumpBackNotification from '../components/WebJumpBackNotification'
 import { getPortErrorMessage, shouldDelegatePortError } from './port-error.mjs'
+import { createDiagnosticLogger } from '../utils/diagnostic-logger.mjs'
 import {
   VIDEO_SUMMARY_CHATGPT_PROXY_PORT_PREFIX,
   registerVideoSummaryChatgptProxyListener,
 } from './video-summary-chatgpt-proxy.mjs'
+
+const logger = createDiagnosticLogger('content')
 
 /**
  * @param {string} siteName
@@ -43,16 +46,13 @@ async function mountComponent(siteName, siteConfig) {
     return
   }
 
-  console.debug('[content] mountComponent called with siteConfig:', siteConfig)
   try {
     const userConfig = await getUserConfig()
 
     const retry = 10
     let oldUrl = location.href
     for (let i = 1; i <= retry; i++) {
-      console.debug(`[content] mountComponent retry ${i}/${retry} for element detection.`)
       if (location.href !== oldUrl) {
-        console.log('[content] URL changed during retry, stopping mountComponent.')
         return
       }
       const e =
@@ -63,12 +63,10 @@ async function mountComponent(siteName, siteConfig) {
         getPossibleElementByQuerySelector([userConfig.prependQuery]) ||
         getPossibleElementByQuerySelector([userConfig.appendQuery])
       if (e) {
-        console.log('[content] Element found for mounting component:', e)
         break
       } else {
-        console.debug(`[content] Element not found on retry ${i}.`)
         if (i === retry) {
-          console.warn('[content] Element not found after all retries for mountComponent.')
+          logger.warn('mount.element-not-found')
           return
         }
         await new Promise((r) => setTimeout(r, 500))
@@ -79,40 +77,29 @@ async function mountComponent(siteName, siteConfig) {
       try {
         unmountComponentAtNode(e)
         e.remove()
-      } catch (err) {
-        console.error('[content] Error removing existing chatgptbox container:', err)
+      } catch {
+        logger.error('mount.container-remove.failed')
       }
     })
 
     let question
     if (userConfig.inputQuery) {
-      console.debug('[content] Getting input from userConfig.inputQuery')
       question = await getInput([userConfig.inputQuery])
     }
     if (!question && siteConfig) {
-      console.debug('[content] Getting input from siteConfig.inputQuery')
       question = await getInput(siteConfig.inputQuery)
     }
-    console.debug(
-      '[content] Question for component:',
-      question ? `{present, length=${question.length}}` : 'none',
-    )
 
     // Ensure cleanup again in case getInput took time and new elements were added
     document.querySelectorAll('.chatgptbox-container,#chatgptbox-container').forEach((e) => {
       try {
         unmountComponentAtNode(e)
         e.remove()
-      } catch (err) {
-        console.error('[content] Error removing existing chatgptbox container post getInput:', err)
+      } catch {
+        logger.error('mount.container-remove.failed')
       }
     })
 
-    if (!question) {
-      console.log('[content] No question found; rendering DecisionCard fallback.')
-    }
-
-    console.log('[content] Rendering DecisionCard.')
     const container = document.createElement('div')
     container.id = 'chatgptbox-container'
     if (siteName === 'google' || siteName === 'kagi') {
@@ -131,37 +118,30 @@ async function mountComponent(siteName, siteConfig) {
       />,
       container,
     )
-    console.log('[content] DecisionCard rendered.')
-  } catch (error) {
-    console.error('[content] Error in mountComponent:', error)
+  } catch {
+    logger.error('mount.failed')
   }
 }
 
 async function getInput(inputQuery) {
-  console.debug('[content] getInput called with query:', inputQuery)
   try {
     let input
     if (typeof inputQuery === 'function') {
-      console.debug('[content] Input query is a function.')
       input = await inputQuery()
       if (input) {
         const preferredLanguage = await getPreferredLanguage()
         const replyPromptBelow = `Reply in ${preferredLanguage}. Regardless of the language of content I provide below. !!This is very important!!`
         const replyPromptAbove = `Reply in ${preferredLanguage}. Regardless of the language of content I provide above. !!This is very important!!`
         const result = `${replyPromptBelow}\n\n${input}\n\n${replyPromptAbove}`
-        console.debug('[content] getInput from function generated prompt.', {
-          inputLength: input.length,
-          promptLength: result.length,
-        })
+
         return result
       }
-      console.debug('[content] getInput from function returned no input.')
+
       return input
     }
-    console.debug('[content] Input query is a selector.')
+
     const searchInput = getPossibleElementByQuerySelector(inputQuery)
     if (searchInput) {
-      console.debug('[content] Found search input element:', searchInput)
       if (searchInput.value) input = searchInput.value
       else if (searchInput.textContent) input = searchInput.textContent
       if (input) {
@@ -171,17 +151,14 @@ async function getInput(inputQuery) {
           `giving useful content or solutions and as much information as you can related to it, ` +
           `use markdown syntax to make your answer more readable, such as code blocks, bold, list:\n` +
           input
-        console.debug('[content] getInput from selector generated prompt.', {
-          inputLength: input.length,
-          promptLength: result.length,
-        })
+
         return result
       }
     }
-    console.debug('[content] No input found from selector or element empty.')
+
     return undefined
-  } catch (error) {
-    console.error('[content] Error in getInput:', error)
+  } catch {
+    logger.error('get-input.failed')
     return undefined
   }
 }
@@ -192,23 +169,16 @@ const deleteToolbar = () => {
   toolbarCreationVersion += 1
   try {
     if (toolbarContainer && toolbarContainer.className === 'chatgptbox-toolbar-container') {
-      console.debug('[content] Deleting toolbar:', toolbarContainer)
       unmountComponentAtNode(toolbarContainer)
       toolbarContainer.remove()
       toolbarContainer = null
     }
-  } catch (error) {
-    console.error('[content] Error in deleteToolbar:', error)
+  } catch {
+    logger.error('toolbar.delete.failed')
   }
 }
 
 const createSelectionTools = async (toolbarContainerElement, selection, creationVersion) => {
-  console.debug(
-    '[content] createSelectionTools called with selection:',
-    selection,
-    'and container:',
-    toolbarContainerElement,
-  )
   try {
     toolbarContainerElement.className = 'chatgptbox-toolbar-container'
     await getUserConfig()
@@ -217,16 +187,14 @@ const createSelectionTools = async (toolbarContainerElement, selection, creation
       toolbarContainerElement !== toolbarContainer ||
       !toolbarContainerElement.isConnected
     ) {
-      console.debug('[content] Selection tools creation was superseded, skipping render.')
       return
     }
     render(
       <FloatingToolbar selection={selection} container={toolbarContainerElement} />,
       toolbarContainerElement,
     )
-    console.log('[content] Selection tools rendered.')
-  } catch (error) {
-    console.error('[content] Error in createSelectionTools:', error)
+  } catch {
+    logger.error('selection-tools.create.failed')
   }
 }
 
@@ -234,22 +202,19 @@ let selectionToolsInitialized = false
 
 async function prepareForSelectionTools() {
   if (selectionToolsInitialized) {
-    console.debug('[content] Selection tools already initialized, skipping.')
     return
   }
   selectionToolsInitialized = true
-  console.log('[content] Initializing selection tools.')
+
   document.addEventListener('mouseup', (e) => {
     try {
       if (toolbarContainer?.contains(e.target)) {
-        console.debug('[content] Mouseup inside toolbar, ignoring.')
         return
       }
       const selectionElement =
         window.getSelection()?.rangeCount > 0 &&
         window.getSelection()?.getRangeAt(0).endContainer.parentElement
       if (selectionElement && toolbarContainer?.contains(selectionElement)) {
-        console.debug('[content] Mouseup selection is inside toolbar, ignoring.')
         return
       }
 
@@ -264,7 +229,6 @@ async function prepareForSelectionTools() {
             .trim()
             .replace(/^-+|-+$/g, '')
           if (selection) {
-            console.debug('[content] Text selected. Length:', selection.length)
             let position
 
             const config = await getUserConfig()
@@ -278,10 +242,6 @@ async function prepareForSelectionTools() {
                 (activeElement?.matches('input, textarea') ? activeElement : null)
 
               if (inputElement) {
-                console.debug(
-                  '[content] Input element found for positioning toolbar:',
-                  inputElement,
-                )
                 const clientRect = getClientPosition(inputElement)
                 position = {
                   x: clientRect.x + window.scrollX + inputElement.offsetWidth + 50,
@@ -291,37 +251,34 @@ async function prepareForSelectionTools() {
                 position = { x: e.pageX + 20, y: e.pageY + 20 }
               }
             }
-            console.debug('[content] Toolbar position:', position)
+
             const container = createElementAtPosition(position.x, position.y)
             toolbarContainer = container
             await createSelectionTools(container, selection, creationVersion)
-          } else {
-            console.debug('[content] No text selected on mouseup.')
           }
-        } catch (err) {
-          console.error('[content] Error in mouseup setTimeout callback for selection tools:', err)
+        } catch {
+          logger.error('selection-tools.mouseup-timeout.failed')
         }
       }, 0)
-    } catch (error) {
-      console.error('[content] Error in mouseup listener for selection tools:', error)
+    } catch {
+      logger.error('selection-tools.mouseup.failed')
     }
   })
 
   document.addEventListener('mousedown', (e) => {
     try {
       if (toolbarContainer?.contains(e.target)) {
-        console.debug('[content] Mousedown inside toolbar, ignoring.')
         return
       }
-      console.debug('[content] Mousedown outside toolbar, removing existing toolbars.')
+
       toolbarCreationVersion += 1
       document.querySelectorAll('.chatgptbox-toolbar-container').forEach((el) => {
         unmountComponentAtNode(el)
         el.remove()
       })
       toolbarContainer = null
-    } catch (error) {
-      console.error('[content] Error in mousedown listener for selection tools:', error)
+    } catch {
+      logger.error('selection-tools.mousedown.failed')
     }
   })
 
@@ -332,20 +289,18 @@ async function prepareForSelectionTools() {
         !toolbarContainer.contains(e.target) &&
         (e.target.nodeName === 'INPUT' || e.target.nodeName === 'TEXTAREA')
       ) {
-        console.debug('[content] Keydown in input/textarea outside toolbar.')
         setTimeout(() => {
           try {
             if (!window.getSelection()?.toString().trim()) {
-              console.debug('[content] No selection after keydown, deleting toolbar.')
               deleteToolbar()
             }
-          } catch (err_inner) {
-            console.error('[content] Error in keydown setTimeout callback:', err_inner)
+          } catch {
+            logger.error('selection-tools.keydown-timeout.failed')
           }
         }, 0)
       }
-    } catch (error) {
-      console.error('[content] Error in keydown listener for selection tools:', error)
+    } catch {
+      logger.error('selection-tools.keydown.failed')
     }
   })
 }
@@ -354,22 +309,19 @@ let selectionToolsTouchInitialized = false
 
 async function prepareForSelectionToolsTouch() {
   if (selectionToolsTouchInitialized) {
-    console.debug('[content] Touch selection tools already initialized, skipping.')
     return
   }
   selectionToolsTouchInitialized = true
-  console.log('[content] Initializing touch selection tools.')
+
   document.addEventListener('touchend', (e) => {
     try {
       if (toolbarContainer?.contains(e.target)) {
-        console.debug('[content] Touchend inside toolbar, ignoring.')
         return
       }
       if (
         window.getSelection()?.rangeCount > 0 &&
         toolbarContainer?.contains(window.getSelection()?.getRangeAt(0).endContainer.parentElement)
       ) {
-        console.debug('[content] Touchend selection is inside toolbar, ignoring.')
         return
       }
 
@@ -384,41 +336,34 @@ async function prepareForSelectionToolsTouch() {
             .trim()
             .replace(/^-+|-+$/g, '')
           if (selection) {
-            console.debug('[content] Text selected via touch:', selection)
             const touch = e.changedTouches[0]
             const container = createElementAtPosition(touch.pageX + 20, touch.pageY + 20)
             toolbarContainer = container
             await createSelectionTools(container, selection, creationVersion)
-          } else {
-            console.debug('[content] No text selected on touchend.')
           }
-        } catch (err) {
-          console.error(
-            '[content] Error in touchend setTimeout callback for touch selection tools:',
-            err,
-          )
+        } catch {
+          logger.error('selection-tools.touchend-timeout.failed')
         }
       }, 0)
-    } catch (error) {
-      console.error('[content] Error in touchend listener for touch selection tools:', error)
+    } catch {
+      logger.error('selection-tools.touchend.failed')
     }
   })
 
   document.addEventListener('touchstart', (e) => {
     try {
       if (toolbarContainer?.contains(e.target)) {
-        console.debug('[content] Touchstart inside toolbar, ignoring.')
         return
       }
-      console.debug('[content] Touchstart outside toolbar, removing existing toolbars.')
+
       toolbarCreationVersion += 1
       document.querySelectorAll('.chatgptbox-toolbar-container').forEach((el) => {
         unmountComponentAtNode(el)
         el.remove()
       })
       toolbarContainer = null
-    } catch (error) {
-      console.error('[content] Error in touchstart listener for touch selection tools:', error)
+    } catch {
+      logger.error('selection-tools.touchstart.failed')
     }
   })
 }
@@ -427,18 +372,16 @@ let rightClickMenuInitialized = false
 
 async function prepareForRightClickMenu() {
   if (rightClickMenuInitialized) {
-    console.debug('[content] Page content message handler already initialized, skipping.')
     return
   }
   rightClickMenuInitialized = true
-  console.log('[content] Initializing page content extraction handler for side panel.')
 
   Browser.runtime.onMessage.addListener((message) => {
     if (message?.type === EXTRACT_PAGE_CONTENT_TYPE) {
       try {
         return Promise.resolve({ content: getCoreContentText() || '' })
-      } catch (error) {
-        console.error('[content] Error extracting page content:', error)
+      } catch {
+        logger.error('page-content.extract.failed')
         return Promise.resolve({ content: '' })
       }
     }
@@ -446,7 +389,6 @@ async function prepareForRightClickMenu() {
 }
 
 async function prepareForStaticCard() {
-  console.log('[content] Initializing static card.')
   try {
     const userConfig = await getUserConfig()
     let siteRegexPattern
@@ -458,24 +400,18 @@ async function prepareForStaticCard() {
     }
 
     if (!siteRegexPattern) {
-      console.debug('[content] No site regex pattern defined for static card.')
       return
     }
     const siteRegex = new RegExp(siteRegexPattern)
-    console.debug('[content] Static card site regex:', siteRegex)
 
     const matches = location.hostname.match(siteRegex)
     if (matches) {
       const siteName = matches[0]
-      console.log(`[content] Static card matched site: ${siteName}`)
 
       if (
         userConfig.siteAdapters.includes(siteName) &&
         !userConfig.activeSiteAdapters.includes(siteName)
       ) {
-        console.log(
-          `[content] Site adapter for ${siteName} is installed but not active. Skipping static card.`,
-        )
         return
       }
 
@@ -483,144 +419,114 @@ async function prepareForStaticCard() {
       if (siteName in siteConfig) {
         const siteAdapterAction = siteConfig[siteName].action
         if (siteAdapterAction?.init) {
-          console.debug(`[content] Initializing site adapter action for ${siteName}.`)
           initSuccess = await siteAdapterAction.init(
             location.hostname,
             userConfig,
             getInput,
             mountComponent,
           )
-          console.debug(`[content] Site adapter init success for ${siteName}: ${initSuccess}`)
         }
       }
 
       if (initSuccess) {
-        console.log(`[content] Mounting static card for site: ${siteName}`)
         await mountComponent(siteName, siteConfig[siteName])
       } else {
-        console.warn(`[content] Static card init failed for site: ${siteName}`)
+        logger.warn('static-card.init.failed')
       }
-    } else {
-      console.debug('[content] No static card match for current site:', location.hostname)
     }
-  } catch (error) {
-    console.error('[content] Error in prepareForStaticCard:', error)
+  } catch {
+    logger.error('static-card.prepare.failed')
   }
 }
 
 async function overwriteAccessToken() {
-  console.debug('[content] overwriteAccessToken called for hostname:', location.hostname)
   try {
     const isKimiHost =
       location.hostname === 'kimi.moonshot.cn' ||
       location.hostname === 'kimi.com' ||
       location.hostname === 'www.kimi.com'
     if (isKimiHost) {
-      console.log(`[content] On ${location.hostname}, attempting to save refresh token.`)
       const refreshToken = window.localStorage.refresh_token
       if (refreshToken) {
         await setUserConfig({ kimiMoonShotRefreshToken: refreshToken })
-        console.log('[content] Kimi Moonshot refresh token saved.')
       } else {
         const config = await getUserConfig()
         if (config.kimiMoonShotRefreshToken) {
           await setUserConfig({ kimiMoonShotRefreshToken: '' })
-          console.log('[content] Kimi Moonshot refresh token cleared.')
         }
-        console.warn('[content] Kimi Moonshot refresh token not found in localStorage.')
+        logger.warn('kimi.refresh-token.missing')
       }
       return
     }
 
     if (location.hostname !== 'chatgpt.com') {
-      console.debug('[content] Not on chatgpt.com, skipping access token overwrite.')
       return
     }
 
-    console.log('[content] On chatgpt.com, attempting to overwrite access token.')
     let data
     if (location.pathname === '/api/auth/session') {
-      console.debug('[content] On /api/auth/session page.')
       const preElement = document.querySelector('pre')
       if (preElement?.textContent) {
         const response = preElement.textContent
         try {
           data = JSON.parse(response)
-          console.debug('[content] Parsed access token data from <pre> tag.')
-        } catch (error) {
-          console.error('[content] Failed to parse JSON from <pre> tag for access token:', error)
+        } catch {
+          logger.error('chatgpt-token.parse.failed')
         }
       } else {
-        console.warn(
-          '[content] <pre> tag not found or empty for access token on /api/auth/session.',
-        )
+        logger.warn('chatgpt-token.pre-missing')
       }
     } else {
-      console.debug('[content] Not on /api/auth/session page, fetching token from API endpoint.')
       try {
         const resp = await fetch('https://chatgpt.com/api/auth/session')
         if (resp.ok) {
           data = await resp.json()
-          console.debug('[content] Fetched access token data from API endpoint.')
         } else {
-          console.warn(
-            `[content] Failed to fetch access token, status: ${resp.status} ${resp.statusText}`,
-          )
+          logger.warn('chatgpt-token.fetch.failed')
         }
-      } catch (error) {
-        console.error('[content] Error fetching access token from API:', error)
+      } catch {
+        logger.error('chatgpt-token.fetch.failed')
       }
     }
 
     if (data?.accessToken) {
       await setAccessToken(data.accessToken)
-      console.log('[content] ChatGPT Access token has been set successfully from page data.')
     } else {
-      console.warn('[content] No access token found in page data or fetch response.')
+      logger.warn('chatgpt-token.missing')
     }
-  } catch (error) {
-    console.error('[content] Error in overwriteAccessToken:', error)
+  } catch {
+    logger.error('access-token.overwrite.failed')
   }
 }
 
 async function getClaudeSessionKey() {
-  console.debug('[content] getClaudeSessionKey called.')
   try {
     const sessionKey = await Browser.runtime.sendMessage({
       type: 'GET_COOKIE',
       data: { url: 'https://claude.ai/', name: 'sessionKey' },
     })
-    console.debug(
-      '[content] Claude session key from background:',
-      sessionKey ? 'found' : 'not found',
-    )
+
     return sessionKey
-  } catch (error) {
-    console.error('[content] Error in getClaudeSessionKey sending message:', error)
+  } catch {
+    logger.error('claude-session-key.send.failed')
     return null
   }
 }
 
 async function prepareForJumpBackNotification() {
-  console.log('[content] Initializing jump back notification.')
   try {
     if (
       location.hostname === 'chatgpt.com' &&
       document.querySelector('button[data-testid=login-button]')
     ) {
-      console.log('[content] ChatGPT login button found, user not logged in. Skipping jump back.')
       return
     }
 
     const url = new URL(window.location.href)
     if (url.searchParams.has('chatgptbox_notification')) {
-      console.log('[content] chatgptbox_notification param found in URL.')
-
       if (location.hostname === 'claude.ai') {
-        console.debug('[content] On claude.ai, checking login status.')
         let claudeSession = await getClaudeSessionKey()
         if (!claudeSession) {
-          console.log('[content] Claude session key not found, waiting for it...')
           let promiseSettled = false
           let timerId = null
           let timeoutId = null
@@ -638,12 +544,12 @@ async function prepareForJumpBackNotification() {
                   if (claudeSession && !promiseSettled) {
                     promiseSettled = true
                     cleanup()
-                    console.log('[content] Claude session key found after waiting.')
+
                     resolve()
                     return
                   }
                 } catch (err) {
-                  console.error('[content] Error polling for Claude session key:', err)
+                  logger.error('claude-session-key.poll.failed')
                   const rawMessage =
                     typeof err?.message === 'string' ? err.message : String(err ?? '')
                   const errMsg = rawMessage.toLowerCase()
@@ -671,20 +577,15 @@ async function prepareForJumpBackNotification() {
                 if (!promiseSettled) {
                   promiseSettled = true
                   cleanup()
-                  console.warn('[content] Timed out waiting for Claude session key.')
+                  logger.warn('claude-session-key.timeout')
                   reject(new Error('Timed out waiting for Claude session key.'))
                 }
               }, 30000)
             })
-          } catch (err) {
-            console.error(
-              '[content] Failed to get Claude session key for jump back notification:',
-              err,
-            )
+          } catch {
+            logger.error('claude-session-key.get.failed')
             return
           }
-        } else {
-          console.log('[content] Claude session key found immediately.')
         }
       }
 
@@ -693,20 +594,18 @@ async function prepareForJumpBackNotification() {
         location.hostname === 'kimi.com' ||
         location.hostname === 'www.kimi.com'
       if (isKimiHost) {
-        console.debug('[content] On Kimi host, checking login status.')
         if (!window.localStorage.refresh_token) {
-          console.log('[content] Kimi refresh token not found, attempting to trigger login.')
           setTimeout(() => {
             try {
               const loginContainer = document.querySelector('.user-info-container')
               if (!loginContainer) {
-                console.warn('[content] Kimi login container not found, skipping auto-click.')
+                logger.warn('kimi.login-container.missing')
                 return
               }
-              console.log('[content] Clicking Kimi login container.')
+
               loginContainer.click()
-            } catch (err_click) {
-              console.error('[content] Error clicking Kimi login container:', err_click)
+            } catch {
+              logger.error('kimi.login-click.failed')
             }
           }, 1000)
 
@@ -727,14 +626,14 @@ async function prepareForJumpBackNotification() {
                   if (token) {
                     promiseSettled = true
                     cleanup()
-                    console.log('[content] Kimi refresh token found after waiting.')
+
                     await setUserConfig({ kimiMoonShotRefreshToken: token })
-                    console.log('[content] Kimi refresh token saved to config.')
+
                     resolve()
                     return
                   }
-                } catch (err_set) {
-                  console.error('[content] Error setting Kimi refresh token from polling:', err_set)
+                } catch {
+                  logger.error('kimi.refresh-token.save.failed')
                   // Do not reject on polling error, let timeout handle failure.
                 }
                 if (!promiseSettled) {
@@ -748,25 +647,20 @@ async function prepareForJumpBackNotification() {
                 if (!promiseSettled) {
                   promiseSettled = true
                   cleanup()
-                  console.warn('[content] Timed out waiting for Kimi refresh token.')
+                  logger.warn('kimi.refresh-token.timeout')
                   reject(new Error('Timed out waiting for Kimi refresh token.'))
                 }
               }, 30000)
             })
-          } catch (err) {
-            console.error(
-              '[content] Failed to get Kimi refresh token for jump back notification:',
-              err,
-            )
+          } catch {
+            logger.error('kimi.refresh-token.get.failed')
             return
           }
         } else {
-          console.log('[content] Kimi refresh token found in localStorage.')
           await setUserConfig({ kimiMoonShotRefreshToken: window.localStorage.refresh_token })
         }
       }
 
-      console.log('[content] Rendering WebJumpBackNotification.')
       const div = document.createElement('div')
       document.body.append(div)
       render(
@@ -776,12 +670,9 @@ async function prepareForJumpBackNotification() {
         />,
         div,
       )
-      console.log('[content] WebJumpBackNotification rendered.')
-    } else {
-      console.debug('[content] No chatgptbox_notification param in URL.')
     }
-  } catch (error) {
-    console.error('[content] Error in prepareForJumpBackNotification:', error)
+  } catch {
+    logger.error('jump-back.prepare.failed')
   }
 }
 
@@ -802,101 +693,83 @@ function ensureVideoSummaryChatgptProxyListenerRegistered() {
     runtime: Browser.runtime,
     getAccessToken: getChatGptAccessToken,
     generateAnswers: generateAnswersWithChatgptWebApi,
-    logger: console,
+    // The proxy only logs a fixed event label; drop requestId/errorCode.
+    logger: {
+      error(entry) {
+        logger.error(typeof entry?.event === 'string' ? entry.event : 'video-summary.proxy.failed')
+      },
+    },
   })
   videoSummaryChatgptProxyListenerRegistered = true
 }
 
 function ensureChatGptPortListenerRegistered() {
   if (chatGPTBoxPortListenerRegistered) {
-    console.log('[content] Port listener already registered, skipping.')
     return
   }
 
   if (location.hostname !== 'chatgpt.com' || location.pathname === '/auth/login') {
-    console.debug(
-      '[content] Not on chatgpt.com or on login page, skipping port listener registration.',
-    )
     return
   }
 
   try {
-    console.log('[content] Attempting to register port listener for chatgpt.com.')
     registerPortListener(
       async (session, port, _config, isLatestSessionRequest) => {
-        console.debug(
-          `[content] Port listener callback triggered. Session model: ${session?.modelName}, Port: ${port.name}`,
-        )
         try {
           if (isUsingChatgptWebModel(session)) {
-            console.log(
-              '[content] Session is for ChatGPT Web Model, processing request for question:',
-              session.question,
-            )
             const accessToken = await getChatGptAccessToken()
             if (!isLatestSessionRequest()) {
-              console.debug('[content] Skipping a superseded ChatGPT Web session request.')
               return
             }
             if (!accessToken) {
-              console.warn('[content] No ChatGPT access token available for web API call.')
+              logger.warn('chatgpt-web.token-missing')
               port.postMessage({ error: 'Missing ChatGPT access token.' })
               return
             }
             await generateAnswersWithChatgptWebApi(port, session.question, session, accessToken)
-            console.log('[content] generateAnswersWithChatgptWebApi call completed.')
-          } else {
-            console.debug(
-              '[content] Session is not for ChatGPT Web Model, skipping processing in this listener.',
-            )
           }
         } catch (e) {
           if (!isLatestSessionRequest()) {
-            console.debug('[content] Ignoring an error from a superseded session request.')
             return
           }
           if (shouldDelegatePortError(e)) throw e
-          console.error('[content] Error in port listener callback:', e, 'Session:', session)
+          logger.error('port-listener.callback.failed')
           try {
             port.postMessage({
               error: getPortErrorMessage(e),
             })
-          } catch (postError) {
-            console.error('[content] Error sending error message back via port:', postError)
+          } catch {
+            logger.error('port-listener.error-post.failed')
           }
         }
       },
       (port) => !port?.name?.startsWith(VIDEO_SUMMARY_CHATGPT_PROXY_PORT_PREFIX),
     )
-    console.log('[content] Generic port listener registered successfully for chatgpt.com pages.')
+
     chatGPTBoxPortListenerRegistered = true
-  } catch (error) {
-    console.error('[content] Error registering global port listener:', error)
+  } catch {
+    logger.error('port-listener.register.failed')
   }
 }
 
 async function run() {
-  console.log('[content] Script run started.')
   try {
     ensureVideoSummaryChatgptProxyListenerRegistered()
     ensureChatGptPortListenerRegistered()
 
     await getPreferredLanguageKey()
       .then((lang) => {
-        console.log(`[content] Setting language to: ${lang}`)
         changeLanguage(lang)
       })
-      .catch((err) => console.error('[content] Error setting preferred language:', err))
+      .catch(() => logger.error('preferred-language.set.failed'))
 
     Browser.runtime.onMessage.addListener(async (message) => {
-      console.debug('[content] Received runtime message:', message)
       try {
         if (message.type === 'CHANGE_LANG') {
-          console.log('[content] Processing CHANGE_LANG message:', message.data)
           changeLanguage(message.data.lang)
         }
-      } catch (error) {
-        console.error('[content] Error in global runtime.onMessage listener:', error, message)
+      } catch {
+        logger.error('runtime-message.handle.failed')
       }
     })
 
@@ -906,7 +779,6 @@ async function run() {
       await manageChatGptTabState()
 
       Browser.storage.onChanged.addListener(async (changes, areaName) => {
-        console.debug('[content] Storage changed:', changes, 'in area:', areaName)
         try {
           const chatGptTabKeys = new Set([
             'activeApiModes',
@@ -918,46 +790,36 @@ async function run() {
             'ollamaModelName',
           ])
           if (areaName === 'local' && Object.keys(changes).some((key) => chatGptTabKeys.has(key))) {
-            console.log(
-              '[content] User config changed in storage, re-evaluating ChatGPT tab state.',
-            )
             await manageChatGptTabState()
           }
-        } catch (error) {
-          console.error('[content] Error in storage.onChanged listener:', error)
+        } catch {
+          logger.error('storage-changed.handle.failed')
         }
       })
     }
 
     await prepareForSelectionTools()
     await prepareForSelectionToolsTouch()
-    prepareForStaticCard().catch((error) => {
-      console.error('[content] Error in prepareForStaticCard (unhandled):', error)
+    prepareForStaticCard().catch(() => {
+      logger.error('static-card.prepare.unhandled')
     })
     await prepareForRightClickMenu()
-    prepareForJumpBackNotification().catch((error) => {
-      console.error('[content] Error in prepareForJumpBackNotification (unhandled):', error)
+    prepareForJumpBackNotification().catch(() => {
+      logger.error('jump-back.prepare.unhandled')
     })
-
-    console.log('[content] Script run completed successfully.')
-  } catch (error) {
-    console.error('[content] Error in run function:', error)
+  } catch {
+    logger.error('content.run.failed')
   }
 }
 
 async function manageChatGptTabState() {
   if (manageChatGptTabStatePromise) {
-    console.debug('[content] manageChatGptTabState already running, waiting for in-flight call.')
     return manageChatGptTabStatePromise
   }
 
   manageChatGptTabStatePromise = (async () => {
-    console.debug('[content] manageChatGptTabState called. Current location:', location.href)
     try {
       if (location.hostname !== 'chatgpt.com' || location.pathname === '/auth/login') {
-        console.debug(
-          '[content] Not on main chatgpt.com page, skipping manageChatGptTabState logic.',
-        )
         return
       }
 
@@ -965,23 +827,15 @@ async function manageChatGptTabState() {
       const isThisTabDesignatedForChatGptWeb = chatgptWebModelKeys.some((model) =>
         getApiModesStringArrayFromConfig(userConfig, true).includes(model),
       )
-      console.debug(
-        '[content] Is this tab designated for ChatGPT Web:',
-        isThisTabDesignatedForChatGptWeb,
-      )
 
       if (isThisTabDesignatedForChatGptWeb) {
-        console.log('[content] Sending SET_CHATGPT_TAB message.')
         await Browser.runtime.sendMessage({
           type: 'SET_CHATGPT_TAB',
           data: {},
         })
-        console.log('[content] SET_CHATGPT_TAB message sent successfully.')
-      } else {
-        console.log('[content] This tab is NOT configured for ChatGPT Web model processing.')
       }
-    } catch (error) {
-      console.error('[content] Error in manageChatGptTabState:', error)
+    } catch {
+      logger.error('chatgpt-tab-state.manage.failed')
     }
   })()
 

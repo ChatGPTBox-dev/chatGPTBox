@@ -1,4 +1,6 @@
 import Browser from 'webextension-polyfill'
+import { createDiagnosticLogger } from '../utils/diagnostic-logger.mjs'
+import { sanitizeVideoSummaryLogEntry } from '../video-summary/logging.mjs'
 import {
   deleteConversation,
   generateAnswersWithChatgptWebApi,
@@ -62,7 +64,6 @@ import { generateAnswersWithBardWebApi } from '../services/apis/bard-web.mjs'
 import { generateAnswersWithClaudeWebApi } from '../services/apis/claude-web.mjs'
 import { generateAnswersWithMoonshotWebApi } from '../services/apis/moonshot-web.mjs'
 import { isUsingModelName } from '../utils/model-name-convert.mjs'
-import { redactSensitiveFields } from './redact.mjs'
 import {
   clearProxyReconnectErrorSuppression,
   consumeProxyReconnectErrorSuppression,
@@ -97,15 +98,28 @@ const POPUP_PAGE_URL = Browser.runtime.getURL('popup.html')
 const readYouTubePageData = createYouTubePageDataReader({
   executeScript: (details) => globalThis.chrome.scripting.executeScript(details),
 })
+// Only these video-summary codes may reach the console; anything else is dropped.
+const SAFE_VIDEO_SUMMARY_CODES = new Set([
+  'VIDEO_SUMMARY_OFFSCREEN_RESET_FAILED',
+  'MODEL_GATEWAY_GENERATION_FAILED',
+  'MEDIAKIT_KEY_MISSING',
+  'MEDIAKIT_REQUEST_FAILED',
+])
+const logger = createDiagnosticLogger('background')
+const videoSummaryDiagnosticLogger = createDiagnosticLogger('background', {
+  allowedCodes: SAFE_VIDEO_SUMMARY_CODES,
+})
+// Video-summary entries are already allowlisted by sanitizeVideoSummaryLogEntry.
+// Keep the event label and safe fields; info is silent by default.
 const videoSummaryLogger = {
-  info(entry) {
-    console.info('[background]', entry)
-  },
+  info() {},
   warn(entry) {
-    console.warn('[background]', entry)
+    const safe = sanitizeVideoSummaryLogEntry(entry)
+    videoSummaryDiagnosticLogger.warn(safe.event || 'video-summary.unlabeled', safe)
   },
   error(entry) {
-    console.error('[background]', entry)
+    const safe = sanitizeVideoSummaryLogEntry(entry)
+    videoSummaryDiagnosticLogger.error(safe.event || 'video-summary.unlabeled', safe)
   },
 }
 const mediaKitGateway = createMediaKitGateway({
@@ -210,7 +224,7 @@ const videoSummaryStartupReady = closeVideoSummaryOffscreenDocument({
   chromeOffscreen: globalThis.chrome?.offscreen,
 }).catch((error) => {
   videoSummaryLogger.warn({
-    event: 'video-summary-offscreen.initial-reset-failed',
+    event: 'video-summary.offscreen.initial-reset-failed',
     error: error?.message || 'VIDEO_SUMMARY_OFFSCREEN_RESET_FAILED',
   })
 })
@@ -300,7 +314,6 @@ const RECONNECT_CONFIG = {
 }
 function setPortProxy(port, proxyTabId) {
   try {
-    console.debug(`[background] Attempting to connect to proxy tab: ${proxyTabId}`)
     if (port._reconnectTimerId) {
       clearTimeout(port._reconnectTimerId)
       port._reconnectTimerId = null
@@ -317,18 +330,15 @@ function setPortProxy(port, proxyTabId) {
         if (port._proxyOnDisconnect) {
           previousProxy.onDisconnect.removeListener(port._proxyOnDisconnect)
         }
-      } catch (e) {
-        console.warn(
-          '[background] Error removing old listeners from previous port.proxy instance:',
-          e,
-        )
+      } catch {
+        logger.warn('proxy.old-listener-remove.failed')
       }
       try {
         if (typeof previousProxy.disconnect === 'function') {
           previousProxy.disconnect()
         }
-      } catch (e) {
-        console.warn('[background] Error disconnecting previous port.proxy instance:', e)
+      } catch {
+        logger.warn('proxy.previous-disconnect-failed')
       } finally {
         port.proxy = null
         port._proxyTabId = null
@@ -341,46 +351,33 @@ function setPortProxy(port, proxyTabId) {
     port.proxy = Browser.tabs.connect(proxyTabId, { name: 'background-to-content-script-proxy' })
     port._proxyTabId = proxyTabId
     port._isClosed = false
-    console.debug(`[background] Successfully connected to proxy tab: ${proxyTabId}`)
 
     port._proxyOnMessage = (msg) => {
-      const redactedMsg = redactSensitiveFields(msg)
-      console.debug('[background] Message from proxy tab (redacted):', redactedMsg)
       if (port._reconnectAttempts) {
         port._reconnectAttempts = 0
-        console.debug('[background] Reset reconnect attempts after successful proxy message.')
       }
       if (port._isClosed) {
-        console.debug('[background] Main port closed; skipping proxy message.')
         return
       }
       if (!isCurrentProxyGenerationMessage(port, msg)) {
-        console.debug('[background] Ignoring a message from a superseded proxy generation.')
         return
       }
       markProxyGenerationFinishedFromMessage(port, msg)
       try {
         port.postMessage(msg)
-      } catch (e) {
-        console.warn('[background] Failed to post message to main port (likely disconnected):', e)
+      } catch {
+        logger.warn('proxy.post.failed')
       }
     }
     port._portOnMessage = (msg) => {
       if (msg?.session && !msg?.stop) {
-        console.debug('[background] Session message handled by executeApi; skipping proxy forward.')
         return
       }
-      const redactedMsg = redactSensitiveFields(msg)
-      console.debug('[background] Message to proxy tab (redacted):', redactedMsg)
       if (port.proxy) {
         try {
           forwardProxyMessage(port, msg)
-        } catch (e) {
-          console.error(
-            '[background] Error posting message to proxy tab in _portOnMessage:',
-            e,
-            redactedMsg,
-          )
+        } catch {
+          logger.error('proxy.post.failed')
           if (!msg?.stop) {
             try {
               // Attempt to notify the original sender about the failure
@@ -389,21 +386,18 @@ function setPortProxy(port, proxyTabId) {
                   'Failed to forward message to target tab. Tab might be closed or an extension error occurred.',
               })
             } catch (notifyError) {
-              console.error(
-                '[background] Error sending forwarding failure notification back to original sender:',
-                notifyError,
-              )
+              logger.error('proxy.forward-failure-notify.failed')
             }
           }
         }
       } else {
         if (msg?.stop) interruptProxyGeneration(port)
-        console.warn('[background] Port proxy not available to send message:', redactedMsg)
+        logger.warn('proxy.post.unavailable')
       }
     }
 
     port._proxyOnDisconnect = () => {
-      console.warn(`[background] Proxy tab ${proxyTabId} disconnected.`)
+      logger.warn('proxy.tab.disconnected')
 
       const proxyRef = port.proxy
       port.proxy = null
@@ -414,8 +408,8 @@ function setPortProxy(port, proxyTabId) {
             port.postMessage(
               tagProxyRequestGeneration(port, { done: true, proxyDisconnected: true }),
             )
-          } catch (e) {
-            console.warn('[background] Error posting done on proxy disconnect:', e)
+          } catch {
+            logger.warn('proxy.done-post-failed')
           }
         }
       }
@@ -432,57 +426,45 @@ function setPortProxy(port, proxyTabId) {
         if (port._proxyOnMessage) {
           try {
             proxyRef.onMessage.removeListener(port._proxyOnMessage)
-          } catch (e) {
-            console.warn(
-              '[background] Error removing _proxyOnMessage from disconnected proxyRef:',
-              e,
-            )
+          } catch {
+            logger.warn('proxy.listener-remove.failed')
           }
         }
         if (port._proxyOnDisconnect) {
           try {
             proxyRef.onDisconnect.removeListener(port._proxyOnDisconnect)
-          } catch (e) {
-            console.warn(
-              '[background] Error removing _proxyOnDisconnect from disconnected proxyRef:',
-              e,
-            )
+          } catch {
+            logger.warn('proxy.listener-remove.failed')
           }
         }
       }
 
       port._reconnectAttempts = (port._reconnectAttempts || 0) + 1
       if (port._reconnectAttempts >= RECONNECT_CONFIG.MAX_ATTEMPTS) {
-        console.error(
-          `[background] Max reconnect attempts (${RECONNECT_CONFIG.MAX_ATTEMPTS}) reached for tab ${proxyTabId}. Giving up.`,
-        )
+        logger.error('proxy.reconnect.exhausted')
         if (port._portOnMessage) {
           try {
             port.onMessage.removeListener(port._portOnMessage)
-          } catch (e) {
-            console.warn('[background] Error removing _portOnMessage on max retries:', e)
+          } catch {
+            logger.warn('port.listener-remove.failed')
           }
         }
         if (port._portOnDisconnect) {
           try {
             port.onDisconnect.removeListener(port._portOnDisconnect)
-          } catch (e) {
-            console.warn('[background] Error removing _portOnDisconnect on max retries:', e)
+          } catch {
+            logger.warn('port.listener-remove.failed')
           }
         }
-        if (consumeProxyReconnectErrorSuppression(port)) {
-          console.debug(
-            '[background] Skipping reconnect error because the interrupted generation was already completed.',
-          )
-        } else {
+        if (!consumeProxyReconnectErrorSuppression(port)) {
           try {
             port.postMessage(
               tagProxyRequestGeneration(port, {
                 error: `Connection to ChatGPT tab lost after ${RECONNECT_CONFIG.MAX_ATTEMPTS} attempts. Please refresh the page.`,
               }),
             )
-          } catch (e) {
-            console.warn('[background] Error sending final error message on max retries:', e)
+          } catch {
+            logger.warn('proxy.final-error-post-failed')
           }
         }
         return
@@ -491,46 +473,31 @@ function setPortProxy(port, proxyTabId) {
       const delay =
         Math.pow(RECONNECT_CONFIG.BACKOFF_MULTIPLIER, port._reconnectAttempts - 1) *
         RECONNECT_CONFIG.BASE_DELAY_MS
-      console.log(
-        `[background] Attempting reconnect #${port._reconnectAttempts} in ${
-          delay / 1000
-        }s for tab ${proxyTabId}.`,
-      )
 
       port._reconnectTimerId = setTimeout(async () => {
         if (port._isClosed) {
-          console.debug('[background] Main port closed; skipping proxy reconnect.')
           return
         }
         port._reconnectTimerId = null
         try {
           await Browser.tabs.get(proxyTabId)
-        } catch (error) {
-          console.warn(
-            `[background] Proxy tab ${proxyTabId} no longer exists. Aborting reconnect.`,
-            error,
-          )
+        } catch {
+          logger.warn('proxy.tab.missing')
           return
         }
         if (shouldSkipProxyReconnect(port)) {
-          console.debug('[background] Proxy already replaced; skipping stale reconnect callback.')
           return
         }
-        console.debug(
-          `[background] Retrying connection to tab ${proxyTabId}, attempt ${port._reconnectAttempts}.`,
-        )
+
         try {
           setPortProxy(port, proxyTabId)
-        } catch (error) {
-          console.warn(`[background] Error reconnecting to tab ${proxyTabId}:`, error)
+        } catch {
+          logger.warn('proxy.reconnect.failed')
         }
       }, delay)
     }
 
     port._portOnDisconnect = () => {
-      console.log(
-        '[background] Main port disconnected (e.g. popup/sidebar closed). Cleaning up proxy connections and listeners.',
-      )
       port._isClosed = true
       markProxyGenerationFinished(port)
       if (port._reconnectTimerId) {
@@ -544,8 +511,8 @@ function setPortProxy(port, proxyTabId) {
       if (port._portOnMessage) {
         try {
           port.onMessage.removeListener(port._portOnMessage)
-        } catch (e) {
-          console.warn('[background] Error removing _portOnMessage on main port disconnect:', e)
+        } catch {
+          logger.warn('port.listener-remove.failed')
         }
       }
       const proxyRef = port.proxy
@@ -553,27 +520,21 @@ function setPortProxy(port, proxyTabId) {
         if (port._proxyOnMessage) {
           try {
             proxyRef.onMessage.removeListener(port._proxyOnMessage)
-          } catch (e) {
-            console.warn(
-              '[background] Error removing _proxyOnMessage from proxyRef on main port disconnect:',
-              e,
-            )
+          } catch {
+            logger.warn('proxy.listener-remove.failed')
           }
         }
         if (port._proxyOnDisconnect) {
           try {
             proxyRef.onDisconnect.removeListener(port._proxyOnDisconnect)
-          } catch (e) {
-            console.warn(
-              '[background] Error removing _proxyOnDisconnect from proxyRef on main port disconnect:',
-              e,
-            )
+          } catch {
+            logger.warn('proxy.listener-remove.failed')
           }
         }
         try {
           proxyRef.disconnect()
-        } catch (e) {
-          console.warn('[background] Error disconnecting proxyRef on main port disconnect:', e)
+        } catch {
+          logger.warn('proxy.disconnect-failed')
         }
         port.proxy = null
         port._proxyTabId = null
@@ -581,8 +542,8 @@ function setPortProxy(port, proxyTabId) {
       if (port._portOnDisconnect) {
         try {
           port.onDisconnect.removeListener(port._portOnDisconnect)
-        } catch (e) {
-          console.warn('[background] Error removing _portOnDisconnect on main port disconnect:', e)
+        } catch {
+          logger.warn('port.listener-remove.failed')
         }
       }
       port._reconnectAttempts = 0
@@ -603,12 +564,11 @@ function setPortProxy(port, proxyTabId) {
       }
       if (port._reconnectAttempts) {
         port._reconnectAttempts = 0
-        console.debug('[background] Reset reconnect attempts after stable proxy connection.')
       }
       clearProxyReconnectErrorSuppression(port)
     }, RECONNECT_CONFIG.STABLE_CONNECT_RESET_DELAY_MS)
-  } catch (error) {
-    console.error(`[background] Error in setPortProxy for tab ${proxyTabId}:`, error)
+  } catch {
+    logger.error('proxy.setup.failed')
   }
 }
 
@@ -638,22 +598,8 @@ async function executeApi(
   requestGenerationId,
   connectionPort = port,
 ) {
-  console.log(
-    `[background] executeApi called for model: ${session.modelName}, apiMode: ${session.apiMode}`,
-  )
-  const redactedSession = redactSensitiveFields(session)
-  const redactedConfig = redactSensitiveFields(config)
-  console.debug('[background] Full session details (redacted):', redactedSession)
-  console.debug('[background] Full config details (redacted):', redactedConfig)
-  if (session.apiMode) {
-    console.debug(
-      '[background] Session apiMode details (redacted):',
-      redactSensitiveFields(session.apiMode),
-    )
-  }
   try {
     if (isUsingChatgptWebModel(session)) {
-      console.debug('[background] Using ChatGPT Web Model')
       let tabId
       if (
         config.chatgptTabId &&
@@ -662,130 +608,84 @@ async function executeApi(
         try {
           const tab = await Browser.tabs.get(config.chatgptTabId)
           if (tab) tabId = tab.id
-        } catch (e) {
-          console.warn(
-            `[background] Failed to get ChatGPT tab with ID ${config.chatgptTabId}:`,
-            e.message,
-          )
+        } catch {
+          logger.warn('chatgpt-tab.query.failed')
         }
       }
       if (tabId) {
         const proxyPort = connectionPort
         if (!isLatestSessionRequest()) {
-          console.debug('[background] Skipping a superseded ChatGPT Web session request.')
           return
         }
-        console.debug(`[background] ChatGPT Tab ID ${tabId} found.`)
+
         const hasMatchingProxy = Boolean(proxyPort.proxy && proxyPort._proxyTabId === tabId)
         if (!hasMatchingProxy) {
-          if (proxyPort.proxy) {
-            console.debug(
-              `[background] Existing proxy tab ${proxyPort._proxyTabId} does not match ${tabId}; reconnecting.`,
-            )
-          } else {
-            console.debug('[background] port.proxy not found, calling setPortProxy.')
-          }
           setPortProxy(proxyPort, tabId)
         }
         if (proxyPort.proxy && proxyPort._proxyTabId === tabId) {
-          if (hasMatchingProxy) {
-            console.debug('[background] Proxy already established; forwarding session.')
-          }
-          console.debug('[background] Posting message to proxy tab:', { session: redactedSession })
           try {
             postProxySession(proxyPort, session, requestGenerationId)
-          } catch (e) {
-            console.warn(
-              '[background] Error posting message to existing proxy tab in executeApi (ChatGPT Web Model):',
-              e,
-              '. Attempting to reconnect.',
-              { session: redactedSession },
-            )
+          } catch {
+            logger.warn('proxy.post-existing-failed')
             setPortProxy(proxyPort, tabId)
             if (proxyPort.proxy) {
-              console.debug('[background] Proxy re-established. Attempting to post message again.')
               try {
                 postProxySession(proxyPort, session, requestGenerationId)
-                console.info('[background] Successfully posted session after proxy reconnection.')
               } catch (e2) {
-                console.error(
-                  '[background] Error posting message even after proxy reconnection:',
-                  e2,
-                  { session: redactedSession },
-                )
+                logger.error('proxy.post-after-reconnect.failed')
                 try {
                   port.postMessage({
                     error:
                       'Failed to communicate with ChatGPT tab after reconnection attempt. Try refreshing the page.',
                   })
                 } catch (notifyError) {
-                  console.error(
-                    '[background] Error sending final communication failure notification back:',
-                    notifyError,
-                  )
+                  logger.error('proxy.final-failure-notify.failed')
                 }
               }
             } else {
-              console.error(
-                '[background] Failed to re-establish proxy connection. Cannot send session.',
-              )
+              logger.error('proxy.reestablish.failed')
               try {
                 port.postMessage({
                   error:
                     'Could not re-establish connection to ChatGPT tab. Try refreshing the page.',
                 })
               } catch (notifyError) {
-                console.error(
-                  '[background] Error sending re-establishment failure notification back:',
-                  notifyError,
-                )
+                logger.error('proxy.reestablish-notify.failed')
               }
             }
           }
         } else {
-          console.error(
-            '[background] Failed to send message: port.proxy is still not available after initial setPortProxy attempt.',
-          )
+          logger.error('proxy.send.failed')
           try {
             port.postMessage({
               error: 'Failed to initialize connection to ChatGPT tab. Try refreshing the page.',
             })
           } catch (notifyError) {
-            console.error(
-              '[background] Error sending initial connection failure notification back:',
-              notifyError,
-            )
+            logger.error('proxy.initial-failure-notify.failed')
           }
         }
       } else {
-        console.debug('[background] No valid ChatGPT Tab ID found. Using direct API call.')
         const accessToken = await getChatGptAccessToken()
         if (!isLatestSessionRequest()) {
-          console.debug('[background] Skipping a superseded direct ChatGPT Web session request.')
           return
         }
         await generateAnswersWithChatgptWebApi(port, session.question, session, accessToken)
       }
     } else if (isUsingClaudeWebModel(session)) {
-      console.debug('[background] Using Claude Web Model')
       const sessionKey = await getClaudeSessionKey()
       if (!isLatestSessionRequest()) return
       await generateAnswersWithClaudeWebApi(port, session.question, session, sessionKey)
     } else if (isUsingMoonshotWebModel(session)) {
-      console.debug('[background] Using Moonshot Web Model')
       await generateAnswersWithMoonshotWebApi(port, session.question, session, config)
     } else if (isUsingBingWebModel(session)) {
-      console.debug('[background] Using Bing Web Model')
       const accessToken = await getBingAccessToken()
       if (!isLatestSessionRequest()) return
       if (isUsingModelName('bingFreeSydney', session)) {
-        console.debug('[background] Using Bing Free Sydney model')
         await generateAnswersWithBingWebApi(port, session.question, session, accessToken, true)
       } else {
         await generateAnswersWithBingWebApi(port, session.question, session, accessToken)
       }
     } else if (isUsingGeminiWebModel(session)) {
-      console.debug('[background] Using Gemini Web Model')
       const cookies = await getBardCookies()
       if (!isLatestSessionRequest()) return
       await generateAnswersWithBardWebApi(
@@ -796,45 +696,37 @@ async function executeApi(
         isLatestSessionRequest,
       )
     } else if (isUsingOpenAICompatibleApiSession(session)) {
-      console.debug('[background] Using OpenAI-compatible API provider')
       await generateAnswersWithOpenAICompatibleApi(port, session.question, session, config)
     } else if (isUsingClaudeApiModel(session)) {
-      console.debug('[background] Using Anthropic API Model')
       await generateAnswersWithClaudeApi(port, session.question, session)
     } else if (isUsingAzureOpenAiApiModel(session)) {
-      console.debug('[background] Using Azure OpenAI API Model')
       await generateAnswersWithAzureOpenaiApi(port, session.question, session)
     } else if (isUsingGithubThirdPartyApiModel(session)) {
-      console.debug('[background] Using Github Third Party API Model')
       await generateAnswersWithWaylaidwandererApi(port, session.question, session)
     } else {
-      console.warn('[background] Unknown model or session configuration:', redactedSession)
+      logger.warn('api.dispatch.unknown-model')
       port.postMessage({ error: 'Unknown model configuration' })
     }
   } catch (error) {
-    console.error(`[background] Error in executeApi for model ${session.modelName}:`, error)
+    logger.error('api.execute.failed')
     throw error
   }
 }
 
 async function handleRuntimeMessage(message, sender) {
-  console.debug('[background] Received message type:', message?.type, 'from sender:', sender?.id)
   try {
     switch (message.type) {
       case 'FEEDBACK': {
-        console.log('[background] Processing FEEDBACK message')
         const token = await getChatGptAccessToken()
         await sendMessageFeedback(token, message.data)
         break
       }
       case 'DELETE_CONVERSATION': {
-        console.log('[background] Processing DELETE_CONVERSATION message')
         const token = await getChatGptAccessToken()
         await deleteConversation(token, message.data.conversationId)
         break
       }
       case 'NEW_URL': {
-        console.log('[background] Processing NEW_URL message:', message.data)
         await Browser.tabs.create({
           url: message.data.url,
           pinned: message.data.pinned,
@@ -842,10 +734,10 @@ async function handleRuntimeMessage(message, sender) {
         if (message.data.jumpBack) {
           const jumpBackTabId = sender.tab?.id
           if (!jumpBackTabId) {
-            console.warn('[background] NEW_URL jumpBack missing sender tab id:', sender)
+            logger.warn('new-url.jumpback.rejected.sender')
             return null
           }
-          console.debug('[background] Setting jumpBackTabId:', jumpBackTabId)
+
           await setUserConfig({
             notificationJumpBackTabId: jumpBackTabId,
           })
@@ -854,9 +746,9 @@ async function handleRuntimeMessage(message, sender) {
       }
       case 'SET_CHATGPT_TAB': {
         const chatgptTabId = sender.tab?.id
-        console.log('[background] Processing SET_CHATGPT_TAB message. Tab ID:', chatgptTabId)
+
         if (!chatgptTabId) {
-          console.warn('[background] SET_CHATGPT_TAB missing sender tab id:', sender)
+          logger.warn('chatgpt-tab.set.rejected.sender')
           break
         }
         await setUserConfig({
@@ -865,23 +757,18 @@ async function handleRuntimeMessage(message, sender) {
         break
       }
       case 'ACTIVATE_URL':
-        console.log('[background] Processing ACTIVATE_URL message:', message.data)
         await Browser.tabs.update(message.data.tabId, { active: true })
         break
       case 'OPEN_URL':
-        console.log('[background] Processing OPEN_URL message:', message.data)
         openUrl(message.data.url)
         break
       case 'OPEN_CHAT_WINDOW': {
-        console.log('[background] Processing OPEN_CHAT_WINDOW message')
         const config = await getUserConfig()
         const url = Browser.runtime.getURL('IndependentPanel.html')
         const tabs = await Browser.tabs.query({ url: url, windowType: 'popup' })
         if (!config.alwaysCreateNewConversationWindow && tabs.length > 0) {
-          console.debug('[background] Focusing existing chat window:', tabs[0].windowId)
           await Browser.windows.update(tabs[0].windowId, { focused: true })
         } else {
-          console.debug('[background] Creating new chat window.')
           await Browser.windows.create({
             url: url,
             type: 'popup',
@@ -892,21 +779,18 @@ async function handleRuntimeMessage(message, sender) {
         break
       }
       case 'REFRESH_MENU':
-        console.log('[background] Processing REFRESH_MENU message')
         refreshMenu()
         break
       case 'PIN_TAB': {
-        console.log('[background] Processing PIN_TAB message:', message.data)
         const data = message.data ?? {}
         let tabId = data.tabId ?? sender.tab?.id
         if (tabId) {
           await Browser.tabs.update(tabId, { pinned: true })
           if (data.saveAsChatgptConfig) {
-            console.debug('[background] Saving pinned tab as ChatGPT config tab:', tabId)
             await setUserConfig({ chatgptTabId: tabId })
           }
         } else {
-          console.warn('[background] No tabId found for PIN_TAB message.')
+          logger.warn('pin-tab.rejected.no-tab')
         }
         break
       }
@@ -934,20 +818,14 @@ async function handleRuntimeMessage(message, sender) {
         )
       case 'VIDEO_SUMMARY_MEDIAKIT_KEY_STATE': {
         if (!isPopupSender(sender)) {
-          console.warn(
-            '[background] Rejecting VIDEO_SUMMARY_MEDIAKIT_KEY_STATE from non-popup sender:',
-            sender,
-          )
+          logger.warn('mediakit.key-state.rejected.sender')
           return { message: 'Unauthorized sender' }
         }
         return mediaKitGateway.getKeyState()
       }
       case 'VIDEO_SUMMARY_SET_MEDIAKIT_KEY': {
         if (!isPopupSender(sender)) {
-          console.warn(
-            '[background] Rejecting VIDEO_SUMMARY_SET_MEDIAKIT_KEY from non-popup sender:',
-            sender,
-          )
+          logger.warn('mediakit.set-key.rejected.sender')
           return { message: 'Unauthorized sender' }
         }
         await mediaKitGateway.setKey(message.data?.apiKey)
@@ -955,10 +833,7 @@ async function handleRuntimeMessage(message, sender) {
       }
       case 'VIDEO_SUMMARY_DELETE_MEDIAKIT_KEY': {
         if (!isPopupSender(sender)) {
-          console.warn(
-            '[background] Rejecting VIDEO_SUMMARY_DELETE_MEDIAKIT_KEY from non-popup sender:',
-            sender,
-          )
+          logger.warn('mediakit.delete-key.rejected.sender')
           return { message: 'Unauthorized sender' }
         }
         await mediaKitGateway.deleteKey()
@@ -966,32 +841,30 @@ async function handleRuntimeMessage(message, sender) {
       }
       case 'FETCH': {
         if (!isTrustedExtensionSender(sender)) {
-          console.warn('[background] Rejecting FETCH message from untrusted sender:', sender)
+          logger.warn('fetch.request.rejected.sender')
           return [null, { message: 'Unauthorized sender' }]
         }
 
         const fetchInput =
           message.data?.input instanceof URL ? message.data.input.toString() : message.data?.input
         if (typeof fetchInput !== 'string') {
-          console.warn('[background] Invalid FETCH input:', message.data?.input)
+          logger.warn('fetch.request.rejected.invalid-input')
           return [null, { message: 'Invalid fetch input' }]
         }
         let validatedUrl
         try {
           const url = new URL(fetchInput)
           if (url.protocol !== 'https:' && url.protocol !== 'http:') {
-            console.warn('[background] Rejecting FETCH for non-http(s) URL:', fetchInput)
+            logger.warn('fetch.request.rejected.protocol')
             return [null, { message: 'Unsupported fetch protocol' }]
           }
           validatedUrl = url.toString()
-        } catch (error) {
-          console.warn('[background] Invalid FETCH input URL:', fetchInput, error)
+        } catch {
+          logger.warn('fetch.request.rejected.invalid-url')
           return [null, { message: 'Invalid fetch URL' }]
         }
 
-        console.log('[background] Processing FETCH message for URL:', validatedUrl)
         if (validatedUrl.includes('bing.com')) {
-          console.debug('[background] Fetching Bing access token for FETCH message.')
           const accessToken = await getBingAccessToken()
           await setUserConfig({ bingAccessToken: accessToken })
         }
@@ -1009,23 +882,19 @@ async function handleRuntimeMessage(message, sender) {
           }
           if (!response.ok) {
             responseObject.error = `HTTP error ${response.status}: ${response.statusText}`
-            console.warn(
-              `[background] FETCH received error status: ${response.status} for ${validatedUrl}`,
-            )
+            logger.warn('fetch.response.not-ok')
           }
-          console.debug(
-            `[background] FETCH successful for ${validatedUrl}, status: ${response.status}`,
-          )
+
           return [responseObject, null]
         } catch (error) {
-          console.error(`[background] FETCH error for ${validatedUrl}:`, error)
+          logger.error('fetch.failed')
           return [null, { message: error.message }]
         }
       }
       case 'GET_COOKIE': {
         const senderId = sender?.id
         if (!senderId || senderId !== Browser.runtime.id) {
-          console.warn('[background] Rejecting GET_COOKIE message from untrusted sender:', sender)
+          logger.warn('cookie.request.rejected.sender')
           return null
         }
 
@@ -1037,52 +906,41 @@ async function handleRuntimeMessage(message, sender) {
           typeof cookieNameInput !== 'string' ||
           !cookieNameInput.trim()
         ) {
-          console.warn('[background] Rejecting GET_COOKIE with invalid payload:', message.data)
+          logger.warn('cookie.request.rejected.invalid-payload')
           return null
         }
 
         let cookieUrl
         try {
           cookieUrl = new URL(cookieUrlInput.trim())
-        } catch (error) {
-          console.warn('[background] Rejecting GET_COOKIE with invalid URL:', cookieUrlInput)
+        } catch {
+          logger.warn('cookie.request.rejected.invalid-payload')
           return null
         }
         if (cookieUrl.protocol !== 'http:' && cookieUrl.protocol !== 'https:') {
-          console.warn(
-            '[background] Rejecting GET_COOKIE with disallowed protocol:',
-            cookieUrl.protocol,
-          )
+          logger.warn('cookie.request.rejected.protocol')
           return null
         }
 
         const cookieName = cookieNameInput.trim()
-        console.debug('[background] Processing GET_COOKIE message for:', cookieUrl.href)
+
         try {
           const cookie = await Browser.cookies.get({
             url: cookieUrl.href,
             name: cookieName,
           })
-          console.debug('[background] Cookie found:', cookie ? 'yes' : 'no')
+
           return cookie?.value
-        } catch (error) {
-          console.error(
-            `[background] Error getting cookie ${cookieName} for ${cookieUrl.href}:`,
-            error,
-          )
+        } catch {
+          logger.error('cookie.get.failed')
           return null
         }
       }
       default:
-        console.warn('[background] Unknown message type received:', message.type)
+        logger.warn('message.unknown-type')
     }
   } catch (error) {
-    console.error(
-      `[background] Error processing message type ${message.type}:`,
-      error,
-      'Original message:',
-      message,
-    )
+    logger.error('message.handle.failed')
     if (message.type === 'FETCH') {
       return [null, { message: error.message }]
     }
@@ -1095,7 +953,7 @@ Browser.runtime.onMessage.addListener((message, sender) => {
   }
   if (message?.type === OPEN_SIDE_PANEL_CHAT_TYPE) {
     if (!isTrustedExtensionSender(sender)) {
-      console.warn('[background] Rejecting OPEN_SIDE_PANEL_CHAT from untrusted sender:', sender)
+      logger.warn('side-panel.open.rejected.sender')
       return Promise.resolve({ ok: false })
     }
     const data = message.data && typeof message.data === 'object' ? message.data : {}
@@ -1112,10 +970,7 @@ Browser.runtime.onMessage.addListener((message, sender) => {
   }
   if (message?.type === CONSUME_SIDE_PANEL_REQUEST_TYPE) {
     if (!isTrustedExtensionSender(sender)) {
-      console.warn(
-        '[background] Rejecting CONSUME_SIDE_PANEL_REQUEST from untrusted sender:',
-        sender,
-      )
+      logger.warn('side-panel.consume.rejected.sender')
       return Promise.resolve(null)
     }
     return Promise.resolve(sidePanelChat.consumePendingRequest(message.data?.id))
@@ -1127,12 +982,10 @@ try {
   Browser.webRequest.onBeforeRequest.addListener(
     (details) => {
       try {
-        console.debug('[background] onBeforeRequest triggered for URL:', details.url)
         if (
           details.url.includes('/public_key') &&
           !details.url.includes(defaultConfig.chatgptArkoseReqParams)
         ) {
-          console.log('[background] Capturing Arkose public_key request:', details.url)
           let formData = new URLSearchParams()
           if (details.requestBody?.formData) {
             for (const k in details.requestBody.formData) {
@@ -1153,23 +1006,17 @@ try {
               : '')
 
           if (!formString) {
-            console.warn(
-              '[background] Arkose request captured without body; skipping config update.',
-            )
+            logger.warn('arkose.request.missing-body')
             return
           }
 
           setUserConfig({
             chatgptArkoseReqUrl: details.url,
             chatgptArkoseReqForm: formString,
-          })
-            .then(() => {
-              console.log('[background] Arkose req url and form saved successfully.')
-            })
-            .catch((e) => console.error('[background] Error saving Arkose req url and form:', e))
+          }).catch(() => logger.error('arkose.config-save.failed'))
         }
-      } catch (error) {
-        console.error('[background] Error in onBeforeRequest listener callback:', error, details)
+      } catch {
+        logger.error('web-request.listener.failed')
       }
     },
     {
@@ -1180,24 +1027,13 @@ try {
   )
 
   Browser.tabs.onUpdated.addListener(async (tabId, info, tab) => {
-    const outerTryCatchError = (error) => {
-      console.error(
-        '[background] Error in tabs.onUpdated listener callback (outer):',
-        error,
-        tabId,
-        info,
-      )
+    const outerTryCatchError = () => {
+      logger.error('tabs.on-updated.failed')
     }
     try {
       if (!tab.url) {
-        console.debug(
-          `[background] Skipping side panel update for tabId: ${tabId}. Tab URL: ${tab.url}, Info Status: ${info.status}`,
-        )
         return
       }
-      console.debug(
-        `[background] tabs.onUpdated event for tabId: ${tabId}, status: ${info.status}, url: ${tab.url}. Proceeding with side panel update.`,
-      )
 
       let sidePanelSet = false
       try {
@@ -1207,17 +1043,14 @@ try {
             path: 'IndependentPanel.html',
             enabled: true,
           })
-          console.debug(
-            `[background] Side panel options set for tab ${tabId} using Browser.sidePanel`,
-          )
+
           sidePanelSet = true
         }
-      } catch (browserError) {
-        console.warn('[background] Browser.sidePanel.setOptions failed:', browserError.message)
+      } catch {
+        logger.warn('side-panel.set-options.failed')
       }
 
       if (!sidePanelSet) {
-        console.debug('[background] Attempting chrome.sidePanel.setOptions as fallback.')
         const chromeApi = globalThis.chrome
         if (chromeApi?.sidePanel && typeof chromeApi.sidePanel.setOptions === 'function') {
           try {
@@ -1226,24 +1059,16 @@ try {
               path: 'IndependentPanel.html',
               enabled: true,
             })
-            console.debug(
-              `[background] Side panel options set for tab ${tabId} using chrome.sidePanel`,
-            )
+
             sidePanelSet = true
-          } catch (chromeError) {
-            console.error(
-              '[background] chrome.sidePanel.setOptions also failed:',
-              chromeError.message,
-            )
+          } catch {
+            logger.error('side-panel.set-options-fallback.failed')
           }
         }
       }
 
       if (!sidePanelSet) {
-        console.warn(
-          '[background] SidePanel API (Browser.sidePanel or chrome.sidePanel) not available or setOptions failed in this browser. Side panel options not set for tab:',
-          tabId,
-        )
+        logger.warn('side-panel.set-options.unavailable')
       }
     } catch (error) {
       outerTryCatchError(error)
@@ -1273,16 +1098,13 @@ try {
       videoSummaryRouter.handleTabRemoved(tabId)
     })
   }
-} catch (error) {
-  console.error('[background] Error setting up webRequest or tabs listeners:', error)
+} catch {
+  logger.error('listeners.setup.failed')
 }
 
 try {
   registerPortListener(
     async (session, port, config, isLatestSessionRequest, requestGenerationId, connectionPort) => {
-      console.debug(
-        `[background] Port listener triggered for session: ${session.modelName}, port: ${port.name}`,
-      )
       await executeApi(
         session,
         port,
@@ -1293,28 +1115,24 @@ try {
       )
     },
   )
-  console.log('[background] Port listener registered successfully.')
-} catch (error) {
-  console.error('[background] Error registering port listener:', error)
+} catch {
+  logger.error('port-listener.register.failed')
 }
 
 try {
   registerCommands({ launchSidePanelChat: sidePanelChat.launchChat })
-  console.log('[background] Commands registered successfully.')
-} catch (error) {
-  console.error('[background] Error registering commands:', error)
+} catch {
+  logger.error('commands.register.failed')
 }
 
 try {
   registerActionClick({ launchSidePanelChat: sidePanelChat.launchChat })
-  console.log('[background] Action click handler registered successfully.')
-} catch (error) {
-  console.error('[background] Error registering action click handler:', error)
+} catch {
+  logger.error('action-click.register.failed')
 }
 
 try {
   refreshMenu({ launchSidePanelChat: sidePanelChat.launchChat })
-  console.log('[background] Menu refreshed successfully.')
-} catch (error) {
-  console.error('[background] Error refreshing menu:', error)
+} catch {
+  logger.error('menu.refresh.failed')
 }
