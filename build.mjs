@@ -8,7 +8,12 @@ import CssMinimizerPlugin from 'css-minimizer-webpack-plugin'
 import MiniCssExtractPlugin from 'mini-css-extract-plugin'
 import { EsbuildPlugin } from 'esbuild-loader'
 import { BundleAnalyzerPlugin } from 'webpack-bundle-analyzer'
-import { excludeFromBabel } from './scripts/build-module-rules.mjs'
+import {
+  babelEnvOptions,
+  chromiumTarget,
+  excludeFromBabel,
+  manifestPath,
+} from './scripts/build-module-rules.mjs'
 
 const outdir = 'build'
 
@@ -186,6 +191,8 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
       buildDependencies: {
         config: [
           path.resolve('build.mjs'),
+          manifestPath,
+          path.resolve('scripts/build-module-rules.mjs'),
           ...['package.json', 'package-lock.json']
             .map((p) => path.resolve(p))
             .filter((p) => fs.existsSync(p)),
@@ -196,7 +203,7 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
       minimizer: [
         // Use esbuild for JS minification (faster than Terser)
         new EsbuildPlugin({
-          target: 'chrome125',
+          target: chromiumTarget,
           legalComments: 'none',
         }),
         // Use esbuild-based CSS minify via css-minimizer plugin
@@ -286,7 +293,7 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
               options: {
                 cacheDirectory: true,
                 cacheCompression: false,
-                presets: ['@babel/preset-env'],
+                presets: [['@babel/preset-env', babelEnvOptions]],
                 plugins: [
                   ['@babel/plugin-transform-runtime'],
                   [
