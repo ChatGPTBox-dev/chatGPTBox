@@ -13,6 +13,11 @@ import {
   canonicalizeModelKeyArray,
 } from './model-key-migrations.mjs'
 
+export const obsoleteVideoSummarySwitches = [
+  'videoTranscriptionEnabled',
+  'bilibiliVideoTranscriptionEnabled',
+]
+
 // Provider IDs added after custom providers became configurable need one-time secret migration.
 const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral'])
 function normalizeText(value) {
@@ -160,16 +165,10 @@ export function migrateUserConfig(options, defaultConfig, defaultApiModeIds) {
   let dirty = false
   const storageKeysToRemove = []
 
-  const hasCanonicalVideoSwitch = typeof migrated.videoTranscriptionEnabled === 'boolean'
-  const hasLegacyVideoSwitch = typeof migrated.bilibiliVideoTranscriptionEnabled === 'boolean'
-  if (!hasCanonicalVideoSwitch) {
-    migrated.videoTranscriptionEnabled = hasLegacyVideoSwitch
-      ? migrated.bilibiliVideoTranscriptionEnabled
-      : defaultConfig.videoTranscriptionEnabled
-    dirty = true
-  }
-  if ('bilibiliVideoTranscriptionEnabled' in migrated) {
-    storageKeysToRemove.push('bilibiliVideoTranscriptionEnabled')
+  for (const key of obsoleteVideoSummarySwitches) {
+    if (!Object.hasOwn(migrated, key)) continue
+    delete migrated[key]
+    storageKeysToRemove.push(key)
     dirty = true
   }
 

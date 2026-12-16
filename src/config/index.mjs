@@ -2,7 +2,11 @@ import { defaults } from 'lodash-es'
 import Browser from 'webextension-polyfill'
 import { defaultConfig } from './default-config.mjs'
 import { getNavigatorLanguage, resolvePreferredLanguageKey } from './language-data.mjs'
-import { areStringRecordValuesEqual, migrateUserConfig } from './migrate-user-config.mjs'
+import {
+  areStringRecordValuesEqual,
+  migrateUserConfig,
+  obsoleteVideoSummarySwitches,
+} from './migrate-user-config.mjs'
 import { defaultApiModeIds } from './model-catalog.mjs'
 import { LEGACY_SECRET_KEY_TO_PROVIDER_ID } from './openai-provider-mappings.mjs'
 
@@ -34,7 +38,7 @@ const structuredMigrationFields = [
   'completedBuiltinProviderIdMigrations',
 ]
 
-const scalarMigrationFields = ['modelName', 'configSchemaVersion', 'videoTranscriptionEnabled']
+const scalarMigrationFields = ['modelName', 'configSchemaVersion']
 
 /**
  * get user config from local storage
@@ -45,7 +49,7 @@ export async function getUserConfig() {
   const options = await Browser.storage.local.get([
     ...Object.keys(defaultConfig),
     ...Object.keys(legacyAnthropicFields),
-    'bilibiliVideoTranscriptionEnabled',
+    ...obsoleteVideoSummarySwitches,
   ])
 
   for (const [legacyKey, currentKey] of Object.entries(legacyAnthropicFields)) {

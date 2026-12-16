@@ -32,10 +32,9 @@ function identity(platform, videoId, mediaId = videoId) {
   return { platform, videoId, mediaId }
 }
 
-function createHarness({ initialIdentity = null, initialMode = 'none', target = null } = {}) {
+function createHarness({ initialIdentity = null, target = null } = {}) {
   const state = {
     identity: initialIdentity,
-    mode: initialMode,
     target,
     listeners: new Set(),
     mounts: [],
@@ -44,10 +43,9 @@ function createHarness({ initialIdentity = null, initialMode = 'none', target = 
     nextIntervalId: 1,
   }
 
-  const mount = (mode) => async (options) => {
+  const mount = async (options) => {
     const handle = {
       ...options,
-      mode,
       connected: true,
       disposeCount: 0,
       dispose() {
@@ -64,9 +62,7 @@ function createHarness({ initialIdentity = null, initialMode = 'none', target = 
 
   const controller = createVideoSummaryAdapterController({
     getPageIdentity: () => state.identity,
-    resolveMode: () => state.mode,
-    mountEnhanced: mount('enhanced'),
-    mountLegacy: mount('legacy'),
+    mount,
     subscribeToPageChanges(listener) {
       state.listeners.add(listener)
       return () => state.listeners.delete(listener)
@@ -87,19 +83,16 @@ function createHarness({ initialIdentity = null, initialMode = 'none', target = 
     },
   })
 
-  const navigate = async ({ pageIdentity, mode, nextTarget = state.target }) => {
+  const navigate = async ({ pageIdentity, nextTarget = state.target }) => {
     state.identity = pageIdentity
-    state.mode = mode
     state.target = nextTarget
     for (const listener of state.listeners) listener()
     await waitFor(
       () =>
-        (mode === 'none' && liveHandles(state).length === 0) ||
+        (!pageIdentity && liveHandles(state).length === 0) ||
         state.mounts.some(
           (handle) =>
-            handle.mode === mode &&
-            handle.pageIdentity?.mediaId === pageIdentity?.mediaId &&
-            handle.disposeCount === 0,
+            handle.pageIdentity?.mediaId === pageIdentity?.mediaId && handle.disposeCount === 0,
         ),
       'navigation did not reconcile',
     )
@@ -112,14 +105,14 @@ function liveHandles(state) {
   return state.mounts.filter((handle) => handle.disposeCount === 0)
 }
 
-test('owns one handle across YouTube home, watch, live, Shorts, and unsupported transitions', async () => {
+test('owns one handle across supported video pages and removes it on navigation away', async () => {
   const watchA = identity('youtube', 'SYNTHVID01A')
   const watchB = identity('youtube', 'SYNTHVID01B')
   const { controller, navigate, state } = createHarness()
   await controller.start()
   assert.equal(state.mounts.length, 0)
 
-  await navigate({ pageIdentity: watchA, mode: 'enhanced', nextTarget: { id: 'secondary' } })
+  await navigate({ pageIdentity: watchA, nextTarget: { id: 'secondary' } })
   assert.equal(liveHandles(state).length, 1)
   const first = liveHandles(state)[0]
 
@@ -127,15 +120,11 @@ test('owns one handle across YouTube home, watch, live, Shorts, and unsupported 
   await nextTask()
   assert.equal(state.mounts.length, 1)
 
-  await navigate({ pageIdentity: watchB, mode: 'enhanced' })
+  await navigate({ pageIdentity: watchB })
   assert.equal(first.disposeCount, 1)
   assert.equal(liveHandles(state).length, 1)
 
-  await navigate({ pageIdentity: watchB, mode: 'legacy' })
-  assert.equal(liveHandles(state).length, 1)
-  assert.equal(liveHandles(state)[0].mode, 'legacy')
-
-  await navigate({ pageIdentity: watchB, mode: 'none' })
+  await navigate({ pageIdentity: null })
   assert.equal(liveHandles(state).length, 0)
   controller.dispose()
 })
@@ -143,7 +132,6 @@ test('owns one handle across YouTube home, watch, live, Shorts, and unsupported 
 test('Bilibili BVID plus CID identity replacement disposes exactly once', async () => {
   const { controller, navigate, state } = createHarness({
     initialIdentity: identity('bilibili', 'BV1test', 'BV1test:100'),
-    initialMode: 'enhanced',
     target: { id: 'danmuku' },
   })
   await controller.start()
@@ -151,7 +139,6 @@ test('Bilibili BVID plus CID identity replacement disposes exactly once', async 
 
   await navigate({
     pageIdentity: identity('bilibili', 'BV1test', 'BV1test:200'),
-    mode: 'enhanced',
   })
 
   assert.equal(first.disposeCount, 1)
@@ -164,7 +151,6 @@ test('Bilibili BVID plus CID identity replacement disposes exactly once', async 
 test('remounts when only the mounted host child becomes disconnected', async () => {
   const { controller, state } = createHarness({
     initialIdentity: identity('youtube', 'SYNTHVID01A'),
-    initialMode: 'enhanced',
     target: { id: 'secondary' },
   })
   await controller.start()
@@ -184,7 +170,6 @@ test('page generation rejects stale target waits and stale async mounts', async 
   const watchB = identity('youtube', 'SYNTHVID01B')
   const { controller, navigate, state } = createHarness({
     initialIdentity: watchA,
-    initialMode: 'enhanced',
   })
   const start = controller.start()
   await waitFor(() => state.waitResults.length === 1, 'target wait did not start')
@@ -201,14 +186,13 @@ test('page generation rejects stale target waits and stale async mounts', async 
   assert.equal(state.mounts.length, 1)
   assert.equal(state.mounts[0].pageIdentity.mediaId, watchB.mediaId)
   assert.equal(liveHandles(state).length, 1)
-  await navigate({ pageIdentity: watchB, mode: 'enhanced' })
+  await navigate({ pageIdentity: watchB })
   assert.equal(state.mounts.length, 1)
 })
 
 test('dispose invalidates pending work and releases subscription and monitor', async () => {
   const { controller, state } = createHarness({
     initialIdentity: identity('youtube', 'SYNTHVID01A'),
-    initialMode: 'enhanced',
   })
   const start = controller.start()
   await waitFor(() => state.waitResults.length === 1, 'target wait did not start')

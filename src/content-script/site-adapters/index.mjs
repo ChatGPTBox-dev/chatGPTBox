@@ -20,11 +20,11 @@ import arxiv from './arxiv'
  */
 /**
  * @typedef {object} SiteConfig
- * @property {string[]|function} inputQuery - for search box
- * @property {string[]} sidebarContainerQuery - prepend child to
- * @property {string[]} appendContainerQuery - if sidebarContainer not exists, append child to
- * @property {string[]} resultsContainerQuery - prepend child to if insertAtTop is true
- * @property {SiteConfigAction} action
+ * @property {string[]|function} [inputQuery] - for search box
+ * @property {string[]} [sidebarContainerQuery] - prepend child to
+ * @property {string[]} [appendContainerQuery] - if sidebarContainer not exists, append child to
+ * @property {string[]} [resultsContainerQuery] - prepend child to if insertAtTop is true
+ * @property {SiteConfigAction} [action]
  */
 /**
  * @type {Object.<string,SiteConfig>}
@@ -131,23 +131,11 @@ export const config = {
     resultsContainerQuery: ['div.text-gray-300.relative.z-1'],
   },
   bilibili: {
-    inputQuery: bilibili.inputQuery,
-    sidebarContainerQuery: ['#danmukuBox'],
-    appendContainerQuery: [],
-    resultsContainerQuery: ['#danmukuBox'],
     action: {
       init: bilibili.init,
     },
   },
   youtube: {
-    inputQuery: youtube.inputQuery,
-    sidebarContainerQuery: [
-      '#secondary:not([style*="display: none"]):not(.ytd-two-column-browse-results-renderer)',
-    ],
-    appendContainerQuery: [],
-    resultsContainerQuery: [
-      '#secondary:not([style*="display: none"]):not(.ytd-two-column-browse-results-renderer)',
-    ],
     action: {
       init: youtube.init,
     },

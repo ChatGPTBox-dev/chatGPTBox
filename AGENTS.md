@@ -22,7 +22,7 @@ Edge.
 | Background | `src/background/index.mjs` | Own privileged browser APIs, provider dispatch, cross-context routing, cookies, context menus, commands, and guarded network requests as an MV3 service worker. |
 | Popup/options | `src/popup/index.jsx` | Render settings and provider configuration; the same page is used for the toolbar popup and options UI. |
 | Independent panel | `src/pages/IndependentPanel/index.jsx` | Host the standalone conversation page, popup window, and Chromium side panel. |
-| Video-summary offscreen document | `src/pages/VideoSummaryOffscreen/index.mjs` | Run the long-lived Bilibili transcription/summary task in the full Chromium build without placing provider credentials in page code. |
+| Video-summary offscreen document | `src/pages/VideoSummaryOffscreen/index.mjs` | Run long-lived video transcription and summary tasks without placing provider credentials in page code. |
 
 ### Main application flow
 
@@ -39,12 +39,12 @@ Edge.
   `src/services/local-session.mjs`. Common UI belongs in `src/components/`; browser-independent
   helpers belong in `src/utils/`.
 
-### Bilibili video-summary pipeline
+### Video-summary pipeline
 
-This branch contains a second, explicitly gated pipeline in addition to the legacy subtitle prompt:
+Bilibili and YouTube use the same video-summary pipeline:
 
-1. `site-adapters/bilibili/video-page-bridge.mjs` reads the current Bilibili SSR/API state, native
-   subtitles, and HTTPS DASH audio candidates, and owns local timestamp seeking.
+1. The page bridges under `site-adapters/bilibili/` and `site-adapters/youtube/` read video identity,
+   native subtitles, and available media candidates, and own local timestamp seeking.
 2. `video-summary-host.mjs` renders the shared `VideoSummaryView` and sends structured-clone-safe
    task commands through a named port. No DOM object, callback, signal, or secret crosses that boundary.
 3. `background/video-summary-router.mjs` derives ownership from the port sender as
@@ -57,10 +57,9 @@ This branch contains a second, explicitly gated pipeline in addition to the lega
    The runner chunks transcripts, invokes structured tools for chunk summaries and final synthesis,
    and builds a deterministic result with transcript coverage and failed ranges.
 
-The enhanced pipeline is enabled only when the build flag, user setting, MV3/offscreen capability,
-and Chromium 125+ runtime checks pass. `VideoSummaryOffscreen.*` is copied only into the full
-Chromium output. Minimal builds, unsupported pages, and disabled settings retain
-the existing subtitle-summary path. The design record is
+The full and minimal Chromium builds both package `VideoSummaryOffscreen.*`. The site adapter
+preferences control whether a summary panel appears on Bilibili `/video/` and non-live YouTube
+`/watch` pages. Audio transcription requires confirmation for each task. The original design record is
 `docs/superpowers/specs/2026-09-27-video-transcription-summary-design.md`; prefer running code when
 the document and implementation differ.
 
@@ -104,8 +103,7 @@ Production outputs are:
 
 For a Chromium artifact sanity check, expect `manifest.json`, `background.js`,
 `content-script.{js,css}`, `popup.{html,js,css}`, `IndependentPanel.{html,js,css}`, `shared.js`,
-`logo.png`, and `rules.json`. The full Chromium package also contains
-`VideoSummaryOffscreen.{html,js}`.
+`logo.png`, `rules.json`, and `VideoSummaryOffscreen.{html,js}`.
 
 ### Browser support policy
 
@@ -240,10 +238,9 @@ Important related boundaries:
 - `src/manifest.json` is the Chromium Manifest V3 manifest for Chrome and Edge. Keep versions,
   commands, content-script entries, and permissions consistent.
 - `build.mjs` defines entry points, feature flags, variants, copied artifacts, source maps, cache,
-  and packaging. The minimal variant replaces KaTeX/tokenizer behavior and excludes the video
-  offscreen entry.
-- Bilibili transcription defaults are disabled, speaker identification is enabled, and maximum
-  summary output defaults to 20,000 tokens (normalized to 1,000–40,000).
+  and packaging. The minimal variant replaces KaTeX/tokenizer behavior.
+- Video transcription speaker identification defaults to enabled. Maximum summary output defaults
+  to 20,000 tokens (normalized to 1,000–40,000).
 
 There is no required repository `.env` for normal development. Provider credentials are entered in
 the extension UI and stored by the extension. Release scripts consume CI environment secrets; use

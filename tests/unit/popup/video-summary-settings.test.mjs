@@ -9,15 +9,10 @@ register(
   pathToFileURL(cwd() + '/').href,
 )
 
-const { buildExportCredentialWarningMessage, getVideoSummaryEnabledUpdate } = await import(
+const { buildExportCredentialWarningMessage } = await import(
   '../../../src/popup/sections/VideoSummarySettings.jsx'
 )
 
 test('export warning explicitly mentions plaintext credentials', () => {
   assert.equal(buildExportCredentialWarningMessage().includes('plaintext API credentials'), true)
-})
-
-test('shared video summary switch writes only the canonical field', () => {
-  assert.deepEqual(getVideoSummaryEnabledUpdate(true), { videoTranscriptionEnabled: true })
-  assert.deepEqual(getVideoSummaryEnabledUpdate(false), { videoTranscriptionEnabled: false })
 })

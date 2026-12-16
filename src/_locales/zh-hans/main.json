@@ -161,7 +161,6 @@
   "Import All Data": "导入所有数据",
   "Exporting all data writes plaintext API credentials to disk, including the MediaKit API key.": "导出所有数据会将明文 API 凭据写入磁盘，包括 MediaKit API 密钥。",
   "Video summary": "视频总结",
-  "Enable video summary transcription for Bilibili and YouTube (Chromium only)": "启用哔哩哔哩和 YouTube 视频总结转写（仅 Chromium）",
   "Use author subtitles": "使用作者字幕",
   "Use Bilibili AI subtitles": "使用 B 站 AI 字幕",
   "Use Bilibili subtitles: {{label}}": "使用 B 站字幕：{{label}}",

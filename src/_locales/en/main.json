@@ -167,7 +167,6 @@
   "Import All Data": "Import All Data",
   "Exporting all data writes plaintext API credentials to disk, including the MediaKit API key.": "Exporting all data writes plaintext API credentials to disk, including the MediaKit API key.",
   "Video summary": "Video summary",
-  "Enable video summary transcription for Bilibili and YouTube (Chromium only)": "Enable video summary transcription for Bilibili and YouTube (Chromium only)",
   "Use author subtitles": "Use author subtitles",
   "Use Bilibili AI subtitles": "Use Bilibili AI subtitles",
   "Use Bilibili subtitles: {{label}}": "Use Bilibili subtitles: {{label}}",

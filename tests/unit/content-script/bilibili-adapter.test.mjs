@@ -5,33 +5,19 @@ import { after, before, beforeEach, test } from 'node:test'
 const hookSource = `
 const stubs = new Map([
   ['../../../utils', 'test:bilibili-utils'],
-  ['../index.mjs', 'test:bilibili-site-adapters'],
-  ['../../video-summary-capability.mjs', 'test:bilibili-capability'],
   ['../../video-summary-adapter-controller.mjs', 'test:bilibili-controller'],
-  ['../../video-summary-page-mode.mjs', 'test:bilibili-page-mode'],
   ['../../video-summary-host.mjs', 'test:bilibili-host'],
   ['./video-page-bridge.mjs', 'test:bilibili-bridge'],
 ])
 const sources = {
   'test:bilibili-utils': \`
-    export const cropText = async (value) => value
     export const waitForElementToExistAndSelect = async () => globalThis.__BILIBILI_ADAPTER_TEST__.target
-  \`,
-  'test:bilibili-site-adapters': \`export const config = { bilibili: {} }\`,
-  'test:bilibili-capability': \`
-    export const isEnhancedVideoSummaryAvailable = () => globalThis.__BILIBILI_ADAPTER_TEST__.enhanced
   \`,
   'test:bilibili-controller': \`
     export const createVideoSummaryAdapterController = (options) => {
       globalThis.__BILIBILI_ADAPTER_TEST__.options = options
       return { async start() { globalThis.__BILIBILI_ADAPTER_TEST__.starts += 1 } }
     }
-  \`,
-  'test:bilibili-page-mode': \`
-    export const resolvePageMode = ({ pageIdentity, pageState, capabilities }) =>
-      pageIdentity && pageState.enhancedSupported && capabilities.enhanced
-        ? 'enhanced'
-        : pageState.legacySupported ? 'legacy' : 'none'
   \`,
   'test:bilibili-host': \`
     export const mountVideoSummaryHost = (options) => {
@@ -81,10 +67,8 @@ before(async () => {
     document: {
       configurable: true,
       value: {
-        documentElement: {},
         querySelector: (selector) =>
           selector === '#danmukuBox' ? globalThis.__BILIBILI_ADAPTER_TEST__.target : null,
-        querySelectorAll: () => [{ remove() {} }],
       },
     },
     window: { configurable: true, value: { setInterval: () => 1, clearInterval() {} } },
@@ -97,7 +81,6 @@ before(async () => {
 beforeEach(() => {
   location.pathname = '/video/BV1test'
   globalThis.__BILIBILI_ADAPTER_TEST__ = {
-    enhanced: true,
     identity: { platform: 'bilibili', videoId: 'BV1test', mediaId: '100' },
     target: {},
     starts: 0,
@@ -127,28 +110,25 @@ test('Bilibili uses one controller whose identity includes BVID and CID', async 
   const state = globalThis.__BILIBILI_ADAPTER_TEST__
   assert.equal(state.starts, 1)
   assert.deepEqual(await state.options.getPageIdentity(), state.identity)
-  assert.equal(await state.options.resolveMode({ pageIdentity: state.identity }), 'enhanced')
 
   state.identity = { platform: 'bilibili', videoId: 'BV1test', mediaId: '200' }
   assert.deepEqual(await state.options.getPageIdentity(), state.identity)
   location.pathname = '/bangumi/play/ep1'
-  assert.equal(await state.options.resolveMode({ pageIdentity: null }), 'none')
+  assert.equal(await state.options.getPageIdentity(), null)
 })
 
-test('legacy mode preserves the existing prompt mount', async () => {
-  const mounts = []
-  globalThis.__BILIBILI_ADAPTER_TEST__.enhanced = false
+test('Bilibili mounts the video summary host even when the old switch is off', async () => {
   await adapter.init(
     'www.bilibili.com',
-    {},
+    { videoTranscriptionEnabled: false },
     () => {},
-    async (...args) => mounts.push(args),
+    async () => assert.fail('generic card mounted'),
   )
-  const options = globalThis.__BILIBILI_ADAPTER_TEST__.options
+  const { options, target } = globalThis.__BILIBILI_ADAPTER_TEST__
   const pageIdentity = await options.getPageIdentity()
-  assert.equal(await options.resolveMode({ pageIdentity }), 'legacy')
-  const handle = await options.mountLegacy({ pageIdentity, pageGeneration: 2, targetElement: {} })
-  assert.deepEqual(mounts, [['bilibili', {}]])
+  assert.equal(options.findTargetElement(), target)
+  const handle = await options.mount({ pageIdentity, pageGeneration: 2, targetElement: target })
+  assert.equal(handle.platform, 'bilibili')
   assert.equal(handle.isConnected(), true)
   handle.dispose()
   assert.equal(handle.isConnected(), false)

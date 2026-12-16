@@ -165,13 +165,9 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
         import: './src/pages/IndependentPanel/index.jsx',
         dependOn: 'shared',
       },
-      ...(!minimal
-        ? {
-            VideoSummaryOffscreen: {
-              import: './src/pages/VideoSummaryOffscreen/index.mjs',
-            },
-          }
-        : {}),
+      VideoSummaryOffscreen: {
+        import: './src/pages/VideoSummaryOffscreen/index.mjs',
+      },
       shared: shared,
     },
     output: {
@@ -222,9 +218,6 @@ async function runWebpack(isWithoutKatex, isWithoutTiktoken, minimal, sourceBuil
             process: 'process/browser.js',
             Buffer: ['buffer', 'Buffer'],
           }),
-      new webpack.DefinePlugin({
-        __ENABLE_VIDEO_SUMMARY__: JSON.stringify(!minimal),
-      }),
       new ProgressBarPlugin({
         format: '  build [:bar] :percent (:elapsed seconds)',
         clear: false,
@@ -567,6 +560,9 @@ async function finishOutput(outputDirSuffix, sourceBuildDir = outdir) {
     { src: `${sourceBuildDir}/IndependentPanel.js`, dst: 'IndependentPanel.js' },
     { src: `${sourceBuildDir}/IndependentPanel.css`, dst: 'IndependentPanel.css' },
     { src: 'src/pages/IndependentPanel/index.html', dst: 'IndependentPanel.html' },
+
+    { src: `${sourceBuildDir}/VideoSummaryOffscreen.js`, dst: 'VideoSummaryOffscreen.js' },
+    { src: 'src/pages/VideoSummaryOffscreen/index.html', dst: 'VideoSummaryOffscreen.html' },
     // Dev-only: copy external source maps for CSP-safe debugging
     ...(isProduction
       ? []
@@ -576,38 +572,14 @@ async function finishOutput(outputDirSuffix, sourceBuildDir = outdir) {
           { src: `${sourceBuildDir}/background.js.map`, dst: 'background.js.map' },
           { src: `${sourceBuildDir}/popup.js.map`, dst: 'popup.js.map' },
           { src: `${sourceBuildDir}/IndependentPanel.js.map`, dst: 'IndependentPanel.js.map' },
+          {
+            src: `${sourceBuildDir}/VideoSummaryOffscreen.js.map`,
+            dst: 'VideoSummaryOffscreen.js.map',
+          },
         ]),
   ]
-  const chromiumFullOnlyFiles = []
-  if (outputDirSuffix === '') {
-    const offscreenHtmlSource = 'src/pages/VideoSummaryOffscreen/index.html'
-    if (await fs.pathExists(offscreenHtmlSource)) {
-      chromiumFullOnlyFiles.push({
-        src: offscreenHtmlSource,
-        dst: 'VideoSummaryOffscreen.html',
-      })
-    }
-    const offscreenJsSource = `${sourceBuildDir}/VideoSummaryOffscreen.js`
-    if (await fs.pathExists(offscreenJsSource)) {
-      chromiumFullOnlyFiles.push({
-        src: offscreenJsSource,
-        dst: 'VideoSummaryOffscreen.js',
-      })
-    }
-    if (!isProduction) {
-      const offscreenJsMapSource = `${sourceBuildDir}/VideoSummaryOffscreen.js.map`
-      if (await fs.pathExists(offscreenJsMapSource)) {
-        chromiumFullOnlyFiles.push({
-          src: offscreenJsMapSource,
-          dst: 'VideoSummaryOffscreen.js.map',
-        })
-      }
-    }
-  }
-
-  // chromium
   const chromiumOutputDir = `./${outdir}/chromium${outputDirSuffix}`
-  await copyFiles([...commonFiles, ...chromiumFullOnlyFiles], chromiumOutputDir)
+  await copyFiles(commonFiles, chromiumOutputDir)
   await writeChromiumManifest(chromiumOutputDir)
   await ensureDevCssPlaceholders(
     Array.from(

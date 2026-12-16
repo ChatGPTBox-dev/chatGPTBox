@@ -67,7 +67,6 @@ export const defaultConfig = {
   googleApiKey: '',
   xaiApiKey: '',
 
-  videoTranscriptionEnabled: false,
   bilibiliSpeakerIdentificationEnabled: true,
   bilibiliSummaryMaxOutputTokens: DEFAULT_VIDEO_SUMMARY_MAX_OUTPUT_TOKENS,
 

@@ -2,9 +2,7 @@ import { pageIdentitiesEqual } from '../video-summary/protocol.mjs'
 
 export function createVideoSummaryAdapterController({
   getPageIdentity,
-  resolveMode,
-  mountEnhanced,
-  mountLegacy,
+  mount,
   subscribeToPageChanges,
   findTargetElement,
   waitForTargetElement,
@@ -14,7 +12,6 @@ export function createVideoSummaryAdapterController({
   let pageIdentity = null
   let pageGeneration = 0
   let reconciliationRevision = 0
-  let mode = 'none'
   let handle = null
   let targetElement = null
   let unsubscribe = null
@@ -40,15 +37,14 @@ export function createVideoSummaryAdapterController({
     targetElement = null
   }
 
-  async function mountMode({ expectedIdentity, expectedGeneration, expectedMode, target }) {
-    const mount = expectedMode === 'enhanced' ? mountEnhanced : mountLegacy
+  async function mountForPage({ expectedIdentity, expectedGeneration, target }) {
     const nextHandle = await mount({
       pageIdentity: expectedIdentity,
       pageGeneration: expectedGeneration,
       targetElement: target,
       isCurrentPage: () => isCurrentPage(expectedIdentity, expectedGeneration),
     })
-    if (!isCurrentPage(expectedIdentity, expectedGeneration) || mode !== expectedMode) {
+    if (!isCurrentPage(expectedIdentity, expectedGeneration)) {
       nextHandle?.dispose()
       return
     }
@@ -67,43 +63,33 @@ export function createVideoSummaryAdapterController({
   async function reconcile(expectedRevision) {
     const nextIdentity = (await getPageIdentity()) || null
     if (disposed || reconciliationRevision !== expectedRevision) return
-    const nextMode = await resolveMode({ pageIdentity: nextIdentity })
-    if (disposed || reconciliationRevision !== expectedRevision) return
-    if (!['enhanced', 'legacy', 'none'].includes(nextMode)) {
-      throw new Error('VIDEO_SUMMARY_PAGE_MODE_INVALID')
-    }
-
     const identityChanged = !identitiesEqual(pageIdentity, nextIdentity)
-    const modeChanged = mode !== nextMode
     const disconnected = Boolean(handle && !handle.isConnected())
-    const nextTarget = nextMode === 'none' ? null : findTargetElement()
+    const nextTarget = nextIdentity ? findTargetElement() : null
     const targetChanged = targetElement !== nextTarget
-    if (!identityChanged && !modeChanged && !disconnected && !targetChanged) return
+    if (!identityChanged && !disconnected && !targetChanged) return
 
     pageGeneration += 1
     const expectedGeneration = pageGeneration
     pageIdentity = nextIdentity
-    mode = nextMode
     disposeHandle()
-    if (nextMode === 'none' || !nextIdentity) return
+    if (!nextIdentity) return
 
     if (!nextTarget) {
       void Promise.resolve(waitForTargetElement()).then((resolvedTarget) => {
         if (!resolvedTarget || !isCurrentPage(nextIdentity, expectedGeneration)) return
-        return mountMode({
+        return mountForPage({
           expectedIdentity: nextIdentity,
           expectedGeneration,
-          expectedMode: nextMode,
           target: resolvedTarget,
         })
       })
       return
     }
 
-    await mountMode({
+    await mountForPage({
       expectedIdentity: nextIdentity,
       expectedGeneration,
-      expectedMode: nextMode,
       target: nextTarget,
     })
   }
@@ -133,7 +119,7 @@ export function createVideoSummaryAdapterController({
       if (!unsubscribe) unsubscribe = subscribeToPageChanges(() => void requestReconciliation())
       if (monitor === null) {
         monitor = setIntervalFn(() => {
-          const nextTarget = mode === 'none' ? null : findTargetElement()
+          const nextTarget = pageIdentity ? findTargetElement() : null
           if (nextTarget !== targetElement || (handle && !handle.isConnected())) {
             void requestReconciliation()
           }
