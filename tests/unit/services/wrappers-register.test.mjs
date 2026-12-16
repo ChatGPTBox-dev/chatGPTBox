@@ -558,7 +558,7 @@ test('getChatGptAccessToken omits Cookie header when Browser.cookies.getAll is u
   t.mock.method(console, 'debug', () => {})
   setStorage({ tokenSavedOn: Date.now() })
 
-  // Simulate environments (e.g. some Firefox / restricted contexts) where
+  // Simulate restricted environments where
   // chrome.cookies.getAll is not exposed. Override on the polyfill object
   // and restore afterwards so other tests are unaffected.
   const originalGetAll = Browser.cookies.getAll

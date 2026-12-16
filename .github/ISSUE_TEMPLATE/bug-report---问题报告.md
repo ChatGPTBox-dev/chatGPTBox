@@ -30,7 +30,7 @@ If applicable, add screenshots to help explain your problem.
 **Please complete the following information):**
 **请补全以下内容**
  - OS: [e.g. Windows]
- - Browser: [e.g. chrome, safari]
+ - Browser: [e.g. Chrome, Edge]
  - Extension Version: [e.g. v2.0.2]
 
 **Additional context**

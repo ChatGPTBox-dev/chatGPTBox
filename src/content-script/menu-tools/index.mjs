@@ -64,7 +64,7 @@ export const config = {
       if (fromBackground) {
         // eslint-disable-next-line no-undef
         if (typeof chrome === 'undefined' || !chrome.sidePanel?.open) {
-          // sidePanel API is not available in this browser (e.g. Firefox)
+          // sidePanel API is not available in this runtime
           return Promise.reject(new Error('chrome.sidePanel API is not available'))
         }
         // contextMenus.onClicked / commands.onCommand document `tab` as

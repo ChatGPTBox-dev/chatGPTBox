@@ -1,6 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import { useState } from 'react'
-import { isEdge, isFirefox, isMobile, isSafari, openUrl } from '../../utils/index.mjs'
+import { isEdge, isMobile, openUrl } from '../../utils/index.mjs'
 import Browser from 'webextension-polyfill'
 import PropTypes from 'prop-types'
 
@@ -13,14 +13,14 @@ export function FeaturePages({ config, updateConfig }) {
   const { t } = useTranslation()
   const [backgroundPermission, setBackgroundPermission] = useState(false)
 
-  if (!isMobile() && !isFirefox() && !isSafari())
+  if (!isMobile())
     Browser.permissions.contains({ permissions: ['background'] }).then((result) => {
       setBackgroundPermission(result)
     })
 
   return (
     <div style="display:flex;flex-direction:column;align-items:left;">
-      {!isMobile() && !isFirefox() && !isSafari() && (
+      {!isMobile() && (
         <button
           type="button"
           onClick={() => {
@@ -57,7 +57,7 @@ export function FeaturePages({ config, updateConfig }) {
           {t('Open Conversation Window')}
         </button>
       )}
-      {!isMobile() && !isFirefox() && !isSafari() && (
+      {!isMobile() && (
         <label>
           <input
             type="checkbox"

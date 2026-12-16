@@ -626,23 +626,6 @@ async function finishOutput(outputDirSuffix, sourceBuildDir = outdir) {
     ),
   )
   if (isProduction) await zipFolder(chromiumOutputDir)
-
-  // firefox
-  const firefoxOutputDir = `./${outdir}/firefox${outputDirSuffix}`
-  await copyFiles(
-    [...commonFiles, { src: 'src/manifest.v2.json', dst: 'manifest.json' }],
-    firefoxOutputDir,
-  )
-  await ensureDevCssPlaceholders(
-    Array.from(
-      new Set(
-        commonFiles
-          .filter((file) => file.dst.endsWith('.css'))
-          .map((file) => path.join(firefoxOutputDir, file.dst)),
-      ),
-    ),
-  )
-  if (isProduction) await zipFolder(firefoxOutputDir)
 }
 
 async function build() {

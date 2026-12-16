@@ -67,7 +67,7 @@ test('handlePortError adds a neutral summary to Chromium fetch failures', (t) =>
   ])
 })
 
-test('handlePortError uses the same summary for Firefox fetch failures', (t) => {
+test('handlePortError uses the same summary for alternate fetch failure messages', (t) => {
   t.mock.method(console, 'error', () => {})
   const port = createFakePort()
   const message = 'NetworkError when attempting to fetch resource.'

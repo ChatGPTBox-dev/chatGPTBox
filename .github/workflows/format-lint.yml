@@ -8,7 +8,6 @@ on:
       - "synchronize"
     paths:
       - "src/**"
-      - "safari/**"
       - "build.mjs"
       - "tests/**"
       - "package.json"
@@ -24,7 +23,6 @@ on:
       - "master"
     paths:
       - "src/**"
-      - "safari/**"
       - "build.mjs"
       - "tests/**"
       - "package.json"

@@ -46,9 +46,7 @@ const sources = {
     export const createElementAtPosition = () => document.createElement('div')
     export const getApiModesFromConfig = () => []
     export const getUniquelySelectedApiModeIndex = () => -1
-    export const isFirefox = () => false
     export const isMobile = () => false
-    export const isSafari = () => false
     export const isUsingModelName = () => false
     export const modelNameToDesc = () => 'Test Model'
   `,

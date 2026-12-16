@@ -21,8 +21,6 @@ Tarayıcınıza derin ChatGPT entegrasyonu, tamamen ücretsiz.
 
 [![Chrome][Chrome-image]][Chrome-url]
 [![Edge][Edge-image]][Edge-url]
-[![Firefox][Firefox-image]][Firefox-url]
-[![Safari][Safari-image]][Safari-url]
 [![Android][Android-image]][Android-url]
 [![GitHub][Github-image]][Github-url]
 
@@ -53,14 +51,6 @@ Tarayıcınıza derin ChatGPT entegrasyonu, tamamen ücretsiz.
 [Edge-image]: https://img.shields.io/badge/-Edge-blue?logo=microsoft-edge&logoColor=white
 
 [Edge-url]: https://microsoftedge.microsoft.com/addons/detail/fission-chatbox-best/enjmfilpkbbabhgeoadmdpjjpnahkogf
-
-[Firefox-image]: https://img.shields.io/badge/-Firefox-orange?logo=firefox-browser&logoColor=white
-
-[Firefox-url]: https://addons.mozilla.org/firefox/addon/chatgptbox/
-
-[Safari-image]: https://img.shields.io/badge/-Safari-blue?logo=safari&logoColor=white
-
-[Safari-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/wiki/Install#install-to-safarimacos
 
 [Android-image]: https://img.shields.io/badge/-Android-brightgreen?logo=android&logoColor=white
 
