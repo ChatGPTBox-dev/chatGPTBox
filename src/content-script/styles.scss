@@ -391,19 +391,91 @@
   }
 
   .chatgptbox-selection-toolbar {
+    position: relative;
     display: inline-flex;
     align-items: center;
     gap: 0.125rem;
-    padding: 0.25rem;
+    padding: 0.1875rem;
     border: 1px solid var(--cgb-border-subtle);
-    border-radius: var(--cgb-radius-pill);
+    border-radius: var(--cgb-radius-md);
     background-color: var(--cgb-bg-elevated);
-    box-shadow: var(--cgb-shadow-md);
+    box-shadow: var(--cgb-shadow-sm);
   }
 
   .chatgptbox-selection-toolbar-button {
-    border-radius: var(--cgb-radius-pill);
+    position: relative;
+    min-inline-size: 2rem;
+    min-block-size: 2rem;
+    border-radius: var(--cgb-radius-sm);
+    color: var(--cgb-text-secondary);
+
+    &:hover,
+    &:focus-visible {
+      color: var(--cgb-accent);
+    }
+  }
+
+  .chatgptbox-selection-toolbar-tooltip {
+    position: absolute;
+    inset-block-end: calc(100% + 0.625rem);
+    inset-inline-start: 50%;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 0.125rem;
+    inline-size: max-content;
+    max-inline-size: min(16rem, calc(100dvw - 1rem));
+    padding-block: 0.375rem;
+    padding-inline: 0.625rem;
+    border: 1px solid var(--cgb-border-subtle);
+    border-radius: var(--cgb-radius-sm);
+    background-color: var(--cgb-bg-elevated);
+    box-shadow: var(--cgb-shadow-md);
     color: var(--cgb-text-primary);
+    font-size: 0.75rem;
+    line-height: 1.4;
+    text-align: center;
+    white-space: normal;
+    pointer-events: none;
+    opacity: 0;
+    translate: -50% 0.25rem;
+    transition: opacity var(--cgb-duration-fast) var(--cgb-ease-standard),
+      translate var(--cgb-duration-fast) var(--cgb-ease-standard);
+
+    strong {
+      font-weight: 600;
+    }
+
+    span {
+      color: var(--cgb-text-secondary);
+    }
+  }
+
+  .chatgptbox-selection-toolbar-button:first-child .chatgptbox-selection-toolbar-tooltip {
+    inset-inline-start: 0;
+    translate: 0 0.25rem;
+  }
+
+  .chatgptbox-selection-toolbar-button:last-child .chatgptbox-selection-toolbar-tooltip {
+    inset-inline: auto 0;
+    translate: 0 0.25rem;
+  }
+
+  .chatgptbox-selection-toolbar-button:is(:hover, :focus-visible)
+    .chatgptbox-selection-toolbar-tooltip {
+    opacity: 1;
+    translate: -50% 0;
+  }
+
+  .chatgptbox-selection-toolbar-button:is(:first-child, :last-child):is(:hover, :focus-visible)
+    .chatgptbox-selection-toolbar-tooltip {
+    translate: 0 0;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    .chatgptbox-selection-toolbar-tooltip {
+      transition: none;
+    }
   }
 }
 
@@ -456,8 +528,11 @@
   }
 
   button.chatgptbox-selection-toolbar-button {
-    border-radius: var(--cgb-radius-pill);
-    color: var(--cgb-text-primary);
+    position: relative;
+    min-inline-size: 2rem;
+    min-block-size: 2rem;
+    border-radius: var(--cgb-radius-sm);
+    color: var(--cgb-text-secondary);
   }
 
   button.cgb-btn {

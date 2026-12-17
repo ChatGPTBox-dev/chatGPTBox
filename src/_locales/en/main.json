@@ -353,5 +353,17 @@
   "History": "History",
   "More actions": "More actions",
   "Send": "Send",
-  "Summary source": "Summary source"
+  "Summary source": "Summary source",
+  "Explain the selected text simply": "Explain the selected text simply",
+  "Translate into your preferred language": "Translate into your preferred language",
+  "Translate the selected text into English": "Translate the selected text into English",
+  "Translate the selected text into Chinese": "Translate the selected text into Chinese",
+  "Translate between your language and English": "Translate between your language and English",
+  "Summarize the key points": "Summarize the key points",
+  "Improve clarity without changing meaning": "Improve clarity without changing meaning",
+  "Identify the emotional tone": "Identify the emotional tone",
+  "Split the text into readable paragraphs": "Split the text into readable paragraphs",
+  "Explain how the selected code works": "Explain how the selected code works",
+  "Answer a question about the selected text": "Answer a question about the selected text",
+  "Run this custom action on the selected text": "Run this custom action on the selected text"
 }

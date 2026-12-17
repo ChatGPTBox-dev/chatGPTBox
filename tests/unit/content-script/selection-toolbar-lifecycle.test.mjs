@@ -210,9 +210,14 @@ test('clicking a selection toolbar button dispatches side panel open and removes
     () => Boolean(container.querySelector('.chatgptbox-selection-toolbar-button')),
     'selection toolbar button was not rendered',
   )
-  container
-    .querySelector('.chatgptbox-selection-toolbar-button')
-    .dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  const button = container.querySelector('.chatgptbox-selection-toolbar-button')
+  assert.equal(button.getAttribute('aria-label'), 'Test Tool')
+  assert.equal(button.getAttribute('title'), null)
+  const tooltip = button.querySelector('[role="tooltip"]')
+  assert.equal(button.getAttribute('aria-describedby'), tooltip.id)
+  assert.equal(tooltip.textContent, 'Test Tool')
+
+  button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
 
   assert.equal(state.sentMessages.length, 1)
   assert.equal(state.sentMessages[0].type, 'OPEN_SIDE_PANEL_CHAT')

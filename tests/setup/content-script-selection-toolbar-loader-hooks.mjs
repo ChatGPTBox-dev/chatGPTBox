@@ -116,6 +116,7 @@ const sources = {
     export const useCallback = React.useCallback
     export const useEffect = React.useEffect
     export const useLayoutEffect = React.useLayoutEffect
+    export const useId = React.useId
     export const useRef = React.useRef
     export const useState = (initialValue) => {
       const [value, setValue] = React.useState(initialValue)

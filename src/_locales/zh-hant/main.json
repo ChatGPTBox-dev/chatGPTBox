@@ -290,5 +290,17 @@
   "History": "歷史",
   "More actions": "更多操作",
   "Send": "傳送",
-  "Summary source": "摘要來源"
+  "Summary source": "摘要來源",
+  "Explain the selected text simply": "以淺顯方式解釋所選內容",
+  "Translate into your preferred language": "翻譯為偏好語言",
+  "Translate the selected text into English": "將所選內容譯為英文",
+  "Translate the selected text into Chinese": "將所選內容譯為中文",
+  "Translate between your language and English": "在偏好語言與英文之間互譯",
+  "Summarize the key points": "整理內容重點",
+  "Improve clarity without changing meaning": "潤飾表達，維持原意",
+  "Identify the emotional tone": "分析內容的情緒傾向",
+  "Split the text into readable paragraphs": "將內容整理為易讀段落",
+  "Explain how the selected code works": "說明所選程式碼的運作方式",
+  "Answer a question about the selected text": "回答與所選內容相關的問題",
+  "Run this custom action on the selected text": "對所選內容執行此自訂動作"
 }

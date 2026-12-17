@@ -1,4 +1,12 @@
-import { cloneElement, useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  cloneElement,
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 import { unmountComponentAtNode } from 'react-dom'
 import Browser from 'webextension-polyfill'
 import PropTypes from 'prop-types'
@@ -18,6 +26,7 @@ function FloatingToolbar(props) {
   const [render, setRender] = useState(false)
   const [position] = useState(() => getClientPosition(props.container))
   const mountedRef = useRef(true)
+  const tooltipId = useId()
   const positionTimerRef = useRef(null)
   const toolbarRef = useRef(null)
 
@@ -107,7 +116,7 @@ function FloatingToolbar(props) {
   }
 
   const tools = []
-  const pushTool = (iconKey, name, payloadBuilder, keySuffix) => {
+  const pushTool = (iconKey, name, payloadBuilder, keySuffix, description = '') => {
     const iconElement = toolsConfig[iconKey]?.icon
     if (!iconElement) return
 
@@ -132,8 +141,8 @@ function FloatingToolbar(props) {
         cloneElement(iconElement, {
           key: keySuffix,
           className: 'chatgptbox-selection-toolbar-button cgb-icon-btn',
-          title: name,
           'aria-label': name,
+          'aria-describedby': tooltipId,
           onClick,
         }),
       )
@@ -143,11 +152,15 @@ function FloatingToolbar(props) {
           key={keySuffix}
           type="button"
           className="chatgptbox-selection-toolbar-button cgb-icon-btn"
-          title={name}
           aria-label={name}
+          aria-describedby={tooltipId}
           onClick={onClick}
         >
           {cloneElement(iconElement, { size: 18, 'aria-hidden': 'true' })}
+          <span id={tooltipId} role="tooltip" className="chatgptbox-selection-toolbar-tooltip">
+            <strong>{name}</strong>
+            {description && <span>{description}</span>}
+          </span>
         </button>,
       )
     }
@@ -161,6 +174,7 @@ function FloatingToolbar(props) {
         t(toolConfig.label),
         (selectedText) => ({ itemId: key, selectionText: selectedText }),
         `builtin-${key}`,
+        toolConfig.description ? t(toolConfig.description) : '',
       )
     }
   }
@@ -172,6 +186,7 @@ function FloatingToolbar(props) {
         tool.name,
         (selectedText) => ({ prompt: tool.prompt.replace('{{selection}}', selectedText) }),
         `custom-${idx}`,
+        t('Run this custom action on the selected text'),
       )
     }
   }

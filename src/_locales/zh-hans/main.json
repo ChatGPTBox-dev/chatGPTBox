@@ -295,5 +295,17 @@
   "History": "历史",
   "More actions": "更多操作",
   "Send": "发送",
-  "Summary source": "摘要来源"
+  "Summary source": "摘要来源",
+  "Explain the selected text simply": "通俗解释所选内容",
+  "Translate into your preferred language": "翻译为首选语言",
+  "Translate the selected text into English": "将所选内容译为英语",
+  "Translate the selected text into Chinese": "将所选内容译为中文",
+  "Translate between your language and English": "在首选语言与英语之间互译",
+  "Summarize the key points": "提炼内容要点",
+  "Improve clarity without changing meaning": "润色表达，保持原意",
+  "Identify the emotional tone": "分析内容的情绪倾向",
+  "Split the text into readable paragraphs": "将内容整理为易读段落",
+  "Explain how the selected code works": "讲解所选代码的工作原理",
+  "Answer a question about the selected text": "回答与所选内容相关的问题",
+  "Run this custom action on the selected text": "对所选内容执行此自定义操作"
 }
