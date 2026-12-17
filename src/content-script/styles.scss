@@ -273,6 +273,52 @@
       padding: 0.5rem 0.75rem;
     }
 
+    .cgb-chat-header__session {
+      min-inline-size: 0;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      color: var(--cgb-text-secondary);
+      font-size: 0.8125rem;
+      font-weight: 600;
+    }
+
+    .cgb-chat-card--workspace .cgb-chat-header__start {
+      flex: 1 1 0;
+    }
+
+    .cgb-composer__shell--workspace {
+      flex-direction: column;
+      align-items: stretch;
+      gap: 0.375rem;
+      margin: 0.125rem 0.75rem 0.75rem;
+      padding: 0.5rem;
+      border: 1px solid var(--cgb-border-subtle);
+      border-radius: var(--cgb-radius-md);
+      box-shadow: var(--cgb-shadow-sm);
+
+      &:focus-within {
+        border-color: var(--cgb-focus-ring);
+      }
+
+      textarea.interact-input {
+        border: 0;
+        background-color: var(--cgb-bg-surface);
+        padding: 0.375rem;
+      }
+    }
+
+    .cgb-composer__actions {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 0.5rem;
+
+      .submit-button {
+        flex: none;
+      }
+    }
+
     .input-resize-handle {
       position: relative;
       flex: 0 0 10px;

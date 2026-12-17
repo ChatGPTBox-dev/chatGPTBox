@@ -57,6 +57,7 @@ import {
   SIDE_PANEL_VISIBILITY_TYPE,
   createSidePanelChatController,
 } from './side-panel-chat.mjs'
+import { OPEN_TOOLBAR_WORKSPACE_TYPE } from '../video-summary/side-panel-contract.mjs'
 import {
   CONSUME_SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE,
   OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE,
@@ -1157,6 +1158,11 @@ Browser.runtime.onMessage.addListener((message, sender) => {
     return Promise.resolve({
       visible: sidePanelPortsByWindow.has(sender?.tab?.windowId),
     })
+  }
+  if (message?.type === OPEN_TOOLBAR_WORKSPACE_TYPE) {
+    const { tabId, windowId, workspace } = message.data ?? {}
+    return videoSummarySidePanel.openToolbarWorkspace({ sender, tabId, windowId, workspace })
+      .openPromise
   }
   if (message?.type === OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE) {
     // Must run synchronously inside the message listener: Chrome only honours

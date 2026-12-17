@@ -39,8 +39,7 @@ const OPENAI_COMPATIBLE_RUNTIME_CONFIG_KEYS = [
 
 const OPENROUTER_API_ORIGIN = 'https://openrouter.ai'
 const OPENROUTER_ATTRIBUTION_HEADERS = {
-  'HTTP-Referer': 'https://github.com/ChatGPTBox-dev/chatGPTBox',
-  'X-OpenRouter-Title': 'ChatGPTBox',
+  'X-OpenRouter-Title': 'LumoPage',
   'X-OpenRouter-Categories': 'general-chat,writing-assistant',
 }
 

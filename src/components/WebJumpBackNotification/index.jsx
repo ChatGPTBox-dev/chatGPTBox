@@ -12,8 +12,8 @@ const WebJumpBackNotification = (props) => {
   const [open, setOpen] = useState(true)
 
   const message = props.chatgptMode
-    ? t('Please keep this tab open. You can now use the web mode of ChatGPTBox')
-    : t('You have successfully logged in for ChatGPTBox and can now return')
+    ? t('Please keep this tab open. You can now use the web mode of LumoPage')
+    : t('You have successfully logged in for LumoPage and can now return')
 
   const actions = (
     <>

@@ -1,6 +1,7 @@
 import Browser from 'webextension-polyfill'
 import { getUserConfig } from '../config/index.mjs'
 import { config as menuConfig } from '../content-script/menu-tools/index.mjs'
+import { TOOLBAR_POPUP_PATH } from '../video-summary/side-panel-contract.mjs'
 import { openUrl } from '../utils/open-url.mjs'
 
 export async function syncActionPanelBehavior(
@@ -85,6 +86,16 @@ export function registerActionClick({
 } = {}) {
   let cachedClickIconAction = null
 
+  async function syncToolbarAction(clickIconAction) {
+    const enablePopup = clickIconAction === 'popup' || !(clickIconAction in menuConfigImpl)
+    try {
+      await actionApi?.setPopup?.({ popup: enablePopup ? TOOLBAR_POPUP_PATH : '' })
+    } catch (error) {
+      console.warn('[background] Failed to update toolbar popup:', error)
+    }
+    await syncActionPanelBehavior(clickIconAction, { sidePanel })
+  }
+
   if (actionApi?.onClicked?.addListener) {
     actionApi.onClicked.addListener((tab) => {
       if (
@@ -105,7 +116,7 @@ export function registerActionClick({
   getUserConfigImpl()
     .then((config) => {
       cachedClickIconAction = config?.clickIconAction || 'popup'
-      return syncActionPanelBehavior(cachedClickIconAction, { sidePanel })
+      return syncToolbarAction(cachedClickIconAction)
     })
     .catch((error) => {
       console.warn('[background] Failed to load initial clickIconAction:', error)
@@ -116,7 +127,7 @@ export function registerActionClick({
       if (areaName && areaName !== 'local') return
       if (Object.hasOwn(changes, 'clickIconAction')) {
         cachedClickIconAction = changes.clickIconAction?.newValue || 'popup'
-        syncActionPanelBehavior(cachedClickIconAction, { sidePanel })
+        void syncToolbarAction(cachedClickIconAction)
       }
     })
   }

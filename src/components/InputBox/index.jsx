@@ -14,7 +14,14 @@ import {
 } from './resize.mjs'
 import { shouldHandleInputAction } from './input-action.mjs'
 
-export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, initialValue = '' }) {
+export function InputBox({
+  onSubmit,
+  enabled,
+  postMessage,
+  reverseResizeDir,
+  modelSelect,
+  initialValue = '',
+}) {
   const { t } = useTranslation()
   const autoId = useId()
   const [value, setValue] = useState(initialValue)
@@ -134,6 +141,30 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
     )
   }
 
+  const submitButton = (
+    <button
+      type="button"
+      className={`submit-button cgb-btn cgb-btn--compact ${
+        hasTopResizeHandle ? 'cgb-composer__submit' : ''
+      } ${enabled ? 'cgb-btn--primary' : 'cgb-btn--danger-solid'}`}
+      title={enabled ? t('Ask') : t('Stop')}
+      aria-label={enabled ? t('Ask') : t('Stop')}
+      onClick={handleKeyDownOrClick}
+    >
+      {hasTopResizeHandle ? (
+        enabled ? (
+          <ArrowUpIcon size={18} aria-hidden="true" />
+        ) : (
+          <StopIcon size={16} aria-hidden="true" />
+        )
+      ) : enabled ? (
+        t(modelSelect ? 'Send' : 'Ask')
+      ) : (
+        t('Stop')
+      )}
+    </button>
+  )
+
   return (
     <div className={`input-box cgb-composer ${hasTopResizeHandle ? 'cgb-composer--panel' : ''}`}>
       {hasTopResizeHandle && (
@@ -157,11 +188,13 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
         />
       )}
       <div
-        className={
-          hasTopResizeHandle
-            ? 'input-resize-content cgb-composer__shell cgb-composer__shell--panel'
-            : 'cgb-composer__shell'
-        }
+        className={[
+          'cgb-composer__shell',
+          hasTopResizeHandle ? 'input-resize-content cgb-composer__shell--panel' : '',
+          modelSelect ? 'cgb-composer__shell--workspace' : '',
+        ]
+          .filter(Boolean)
+          .join(' ')}
         style={hasTopResizeHandle ? { height: `${inputHeight}px` } : undefined}
       >
         <label htmlFor={inputId} className="cgb-sr-only">
@@ -199,27 +232,14 @@ export function InputBox({ onSubmit, enabled, postMessage, reverseResizeDir, ini
             <span>{t('Shift + Enter for a new line')}</span>
           </div>
         )}
-        <button
-          type="button"
-          className={`submit-button cgb-composer__submit cgb-btn cgb-btn--compact ${
-            enabled ? 'cgb-btn--primary' : 'cgb-btn--danger-solid'
-          }`}
-          title={enabled ? t('Ask') : t('Stop')}
-          aria-label={enabled ? t('Ask') : t('Stop')}
-          onClick={handleKeyDownOrClick}
-        >
-          {hasTopResizeHandle ? (
-            enabled ? (
-              <ArrowUpIcon size={18} aria-hidden="true" />
-            ) : (
-              <StopIcon size={16} aria-hidden="true" />
-            )
-          ) : enabled ? (
-            t('Ask')
-          ) : (
-            t('Stop')
-          )}
-        </button>
+        {modelSelect ? (
+          <div className="cgb-composer__actions">
+            {modelSelect}
+            {submitButton}
+          </div>
+        ) : (
+          submitButton
+        )}
       </div>
     </div>
   )
@@ -230,6 +250,7 @@ InputBox.propTypes = {
   enabled: PropTypes.bool.isRequired,
   reverseResizeDir: PropTypes.bool,
   initialValue: PropTypes.string,
+  modelSelect: PropTypes.node,
   postMessage: PropTypes.func.isRequired,
 }
 

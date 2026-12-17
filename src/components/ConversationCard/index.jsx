@@ -378,61 +378,70 @@ function ConversationCard(props) {
 
   const retryFn = useMemo(() => getRetryFn(session), [session, isReady, conversationItemData, port])
 
+  const modelInComposer = props.pageMode && (!props.waitForTrigger || triggered)
+  const modelSelect = (
+    <select
+      name="model"
+      aria-label={t('Model')}
+      className="normal-button cgb-chat-model-select"
+      required
+      value={selectedApiModeValue}
+      onChange={(e) => {
+        if (e.target.value === UNMATCHED_API_MODE_VALUE) return
+
+        let apiMode = null
+        let modelName = 'customModel'
+        if (e.target.value !== '-1') {
+          const selectedApiMode = apiModes[Number(e.target.value)]
+          if (!selectedApiMode) return
+          apiMode = selectedApiMode
+          modelName = apiModeToModelName(apiMode)
+        }
+        const newSession = {
+          ...session,
+          modelName,
+          apiMode,
+          aiName: apiMode
+            ? getApiModeDisplayLabel(apiMode, t, customOpenAIProviders)
+            : modelNameToDesc(modelName, t, config.customModelName),
+        }
+        if (config.autoRegenAfterSwitchModel && conversationItemData.length > 0)
+          getRetryFn(newSession)()
+        else setSession(newSession)
+      }}
+    >
+      {selectedApiModeValue === UNMATCHED_API_MODE_VALUE && (
+        <option value={UNMATCHED_API_MODE_VALUE} disabled>
+          {currentAiName}
+        </option>
+      )}
+      {apiModes.map((apiMode, index) => {
+        const desc = getApiModeDisplayLabel(apiMode, t, customOpenAIProviders)
+        if (desc) {
+          return (
+            <option value={index} key={index}>
+              {desc}
+            </option>
+          )
+        }
+      })}
+      <option value={-1}>{t(Models.customModel.desc)}</option>
+    </select>
+  )
+
   return (
-    <div className="gpt-inner cgb-chat-card">
+    <div className={`gpt-inner cgb-chat-card${props.pageMode ? ' cgb-chat-card--workspace' : ''}`}>
       <div className="gpt-header cgb-chat-header">
         <div
           className="gpt-util-group cgb-chat-header__start"
           style={props.notClampSize ? undefined : { flexGrow: 1 }}
         >
-          <img src={logo} alt="" width="20" height="20" className="cgb-chat-header__logo" />
-          <select
-            name="model"
-            aria-label={t('Model')}
-            className="normal-button cgb-chat-model-select"
-            required
-            value={selectedApiModeValue}
-            onChange={(e) => {
-              if (e.target.value === UNMATCHED_API_MODE_VALUE) return
-
-              let apiMode = null
-              let modelName = 'customModel'
-              if (e.target.value !== '-1') {
-                const selectedApiMode = apiModes[Number(e.target.value)]
-                if (!selectedApiMode) return
-                apiMode = selectedApiMode
-                modelName = apiModeToModelName(apiMode)
-              }
-              const newSession = {
-                ...session,
-                modelName,
-                apiMode,
-                aiName: apiMode
-                  ? getApiModeDisplayLabel(apiMode, t, customOpenAIProviders)
-                  : modelNameToDesc(modelName, t, config.customModelName),
-              }
-              if (config.autoRegenAfterSwitchModel && conversationItemData.length > 0)
-                getRetryFn(newSession)()
-              else setSession(newSession)
-            }}
-          >
-            {selectedApiModeValue === UNMATCHED_API_MODE_VALUE && (
-              <option value={UNMATCHED_API_MODE_VALUE} disabled>
-                {currentAiName}
-              </option>
-            )}
-            {apiModes.map((apiMode, index) => {
-              const desc = getApiModeDisplayLabel(apiMode, t, customOpenAIProviders)
-              if (desc) {
-                return (
-                  <option value={index} key={index}>
-                    {desc}
-                  </option>
-                )
-              }
-            })}
-            <option value={-1}>{t(Models.customModel.desc)}</option>
-          </select>
+          {modelInComposer ? (
+            <span className="cgb-chat-header__session">{props.session.sessionName}</span>
+          ) : (
+            <img src={logo} alt="" width="20" height="20" className="cgb-chat-header__logo" />
+          )}
+          {!modelInComposer && modelSelect}
         </div>
         <div
           className="gpt-util-group cgb-chat-header__end"
@@ -631,6 +640,7 @@ function ConversationCard(props) {
       ) : (
         <InputBox
           initialValue={props.draft}
+          modelSelect={modelInComposer ? modelSelect : null}
           enabled={isReady}
           postMessage={postMessage}
           reverseResizeDir={props.pageMode}

@@ -178,6 +178,121 @@ test('reconnect re-subscribes to the same tab and dispose releases the port', as
   assert.equal(controller.sendAction('archive'), false)
 })
 
+test('an active tab reconnects after the previous video host closes its replacement port', async () => {
+  const ports = new Map()
+  const tabs = createTabs(ports)
+  const controller = createVideoSummaryPanelController({ tabs })
+  await controller.start()
+  const first = ports.get(7)
+  first.onMessage.trigger({
+    type: 'VIEW_STATE',
+    generation: 1,
+    view: { platform: 'bilibili', videoTitle: 'First' },
+  })
+
+  // tabs.onUpdated can reconnect before the content adapter replaces its host.
+  // The old host then disposes this new port instead of its original port.
+  controller.reconnect()
+  await flush()
+  const replacement = ports.get(7)
+  replacement.onDisconnect.trigger()
+  await flush()
+
+  const reconnected = ports.get(7)
+  assert.notEqual(reconnected, replacement)
+  assert.equal(tabs.connected.length, 3)
+  assert.deepEqual(reconnected.sent, [{ type: 'SUBSCRIBE' }])
+  assert.equal(controller.getSnapshot().connection, 'connecting')
+
+  reconnected.onMessage.trigger({
+    type: 'VIEW_STATE',
+    generation: 1,
+    view: { platform: 'bilibili', videoTitle: 'Next video' },
+  })
+  assert.equal(controller.getSnapshot().connection, 'connected')
+  assert.equal(controller.getSnapshot().view.videoTitle, 'Next video')
+  controller.dispose()
+})
+
+test('a silent subscription is retried after the new video host has mounted', async () => {
+  const ports = new Map()
+  const tabs = createTabs(ports)
+  const timers = []
+  let nextTimerId = 0
+  const controller = createVideoSummaryPanelController({
+    tabs,
+    setTimeoutFn: (callback, delay) => {
+      const timer = { id: ++nextTimerId, callback, delay, cleared: false }
+      timers.push(timer)
+      return timer.id
+    },
+    clearTimeoutFn: (id) => {
+      const timer = timers.find((candidate) => candidate.id === id)
+      if (timer) timer.cleared = true
+    },
+  })
+  await controller.start()
+  const first = ports.get(7)
+  first.onMessage.trigger({
+    type: 'VIEW_STATE',
+    generation: 1,
+    view: { platform: 'bilibili', videoTitle: 'First' },
+  })
+
+  controller.reconnect()
+  await flush()
+  const silentPort = ports.get(7)
+  const retryTimer = timers.at(-1)
+  assert.equal(retryTimer.delay, 1000)
+  assert.equal(retryTimer.cleared, false)
+
+  // The browser leaves this early SPA-navigation port open, but no host ever
+  // receives its SUBSCRIBE. A later retry must not reuse this silent port.
+  retryTimer.callback()
+  await flush()
+  const reconnected = ports.get(7)
+  assert.notEqual(reconnected, silentPort)
+  assert.equal(tabs.connected.length, 3)
+  assert.deepEqual(reconnected.sent, [{ type: 'SUBSCRIBE' }])
+
+  reconnected.onMessage.trigger({
+    type: 'VIEW_STATE',
+    generation: 1,
+    view: { platform: 'bilibili', videoTitle: 'Next video' },
+  })
+  assert.equal(controller.getSnapshot().connection, 'connected')
+  assert.equal(controller.getSnapshot().view.videoTitle, 'Next video')
+  assert.equal(timers.at(-1).cleared, true)
+  controller.dispose()
+})
+
+test('subscription retries stop at an unsupported page and while disposed', async () => {
+  const ports = new Map()
+  const tabs = createTabs(ports)
+  const timers = new Map()
+  let nextTimerId = 0
+  const controller = createVideoSummaryPanelController({
+    tabs,
+    setTimeoutFn: (callback) => {
+      timers.set(++nextTimerId, callback)
+      return nextTimerId
+    },
+    clearTimeoutFn: (id) => timers.delete(id),
+  })
+  await controller.start()
+  assert.equal(timers.size, 1)
+
+  ports.get(7).onMessage.trigger({ type: 'VIEW_STATE', generation: 1, view: null })
+  assert.equal(controller.getSnapshot().connection, 'connected')
+  assert.equal(timers.size, 0)
+
+  controller.reconnect()
+  await flush()
+  assert.equal(timers.size, 1)
+  controller.dispose()
+  assert.equal(timers.size, 0)
+})
+
 test('observeActiveTab wires activation, update and removal events', () => {
   const tabs = createTabs()
   const calls = []

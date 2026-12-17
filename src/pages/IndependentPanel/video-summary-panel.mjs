@@ -21,6 +21,8 @@ export function createVideoSummaryPanelController({
   tabs = Browser.tabs,
   connectTab,
   onStateChange = () => {},
+  setTimeoutFn = setTimeout,
+  clearTimeoutFn = clearTimeout,
 } = {}) {
   const connect =
     connectTab ||
@@ -31,6 +33,8 @@ export function createVideoSummaryPanelController({
   let tabId = null
   let port = null
   let portEpoch = 0
+  let subscriptionRetryTimer = null
+  let subscriptionRetryDelay = 1000
   let generation = 0
   let view = null
   let connection = 'idle' // idle | connecting | connected | disconnected
@@ -46,6 +50,7 @@ export function createVideoSummaryPanelController({
   }
 
   function releasePort() {
+    clearSubscriptionRetry()
     if (!port) return
     const stale = port
     port = null
@@ -58,9 +63,26 @@ export function createVideoSummaryPanelController({
     }
   }
 
+  function clearSubscriptionRetry() {
+    if (subscriptionRetryTimer !== null) clearTimeoutFn(subscriptionRetryTimer)
+    subscriptionRetryTimer = null
+  }
+
+  function scheduleSubscriptionRetry() {
+    clearSubscriptionRetry()
+    subscriptionRetryTimer = setTimeoutFn(() => {
+      subscriptionRetryTimer = null
+      if (disposed || !active || connection !== 'connecting') return
+      subscriptionRetryDelay = Math.min(subscriptionRetryDelay * 2, 4000)
+      reconnect()
+    }, subscriptionRetryDelay)
+  }
+
   function handleMessage(message) {
     if (disposed || !port) return
     if (message?.type !== VIDEO_SUMMARY_PANEL_VIEW_STATE_TYPE) return
+    clearSubscriptionRetry()
+    subscriptionRetryDelay = 1000
     if (!message.view) {
       // The page is not a supported video document (or stopped being one).
       view = null
@@ -77,6 +99,7 @@ export function createVideoSummaryPanelController({
 
   function handleDisconnect() {
     if (disposed || !port) return
+    const reconnectPendingSubscription = active && connection === 'connecting'
     // Only the current port may flip the connection state; a stale port's
     // disconnect event (fired after we already reconnected) is ignored.
     const stale = port
@@ -89,6 +112,10 @@ export function createVideoSummaryPanelController({
     }
     connection = 'disconnected'
     emit()
+    // During an in-place navigation, the previous video host can dispose after
+    // the panel has already opened its replacement port. Reconnect while this
+    // tab is still active so the new host receives a fresh SUBSCRIBE.
+    if (reconnectPendingSubscription && Number.isSafeInteger(tabId)) reconnect()
   }
 
   function sendAction(action, value) {
@@ -146,8 +173,11 @@ export function createVideoSummaryPanelController({
       emit()
       return
     }
-    // The content script answers with VIEW_STATE; until then we stay "connecting"
-    // so the UI shows a loading state instead of an empty page.
+    // During SPA navigation Chrome can keep a port open even though its early
+    // SUBSCRIBE was sent between the old host's disposal and the new host's
+    // listener registration. No VIEW_STATE or disconnect will arrive in that
+    // case, so a later subscription must use a fresh port.
+    scheduleSubscriptionRetry()
   }
 
   function reconnect() {

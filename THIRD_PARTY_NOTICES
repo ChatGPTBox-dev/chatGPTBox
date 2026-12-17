@@ -1,0 +1,15 @@
+# Third-Party Notices
+
+LumoPage is an independent product derived from ChatGPTBox. It retains the
+upstream copyright notices and MIT license in `LICENSE`.
+
+This file records selected source attributions supported by repository
+evidence. It is not an exhaustive third-party inventory or a statement of
+legal clearance.
+
+## KaTeX
+
+- `src/components/MarkdownRender/mykatex.min.css` contains KaTeX font and
+  rendering styles and references the KaTeX distribution fonts.
+- `package.json` declares the `katex` dependency. `package-lock.json` records
+  KaTeX 0.16.21 under the MIT license.

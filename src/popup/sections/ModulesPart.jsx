@@ -1,7 +1,6 @@
 import { useTranslation } from 'react-i18next'
 import PropTypes from 'prop-types'
 import { Tabs } from '../../components/ui/Tabs.jsx'
-import { ApiModes } from './ApiModes'
 import { SelectionTools } from './SelectionTools'
 import { SiteAdapters } from './SiteAdapters'
 
@@ -15,11 +14,6 @@ export function ModulesPart({ config, updateConfig }) {
 
   const items = [
     {
-      id: 'api-modes',
-      label: t('API Modes'),
-      content: <ApiModes config={config} updateConfig={updateConfig} />,
-    },
-    {
       id: 'selection-tools',
       label: t('Selection Tools'),
       content: <SelectionTools config={config} updateConfig={updateConfig} />,
@@ -31,5 +25,5 @@ export function ModulesPart({ config, updateConfig }) {
     },
   ]
 
-  return <Tabs ariaLabel={t('Modules')} items={items} variant="pills" />
+  return <Tabs ariaLabel={t('Web tools')} items={items} variant="pills" />
 }

@@ -1138,6 +1138,100 @@ test('opens, reads, and closes the consolidated transcript panel without a targe
   }
 })
 
+test('rejects expanded transcript segments whose watch endpoints belong to the previous video', async () => {
+  const originalDocument = globalThis.document
+  const originalLocation = globalThis.location
+  globalThis.location = { href: `https://www.youtube.com/watch?v=${videoId}` }
+  const timestamp = { textContent: '0:12', parentElement: null }
+  const text = { textContent: 'Stale previous-video transcript', parentElement: null }
+  const segment = {
+    querySelector(selector) {
+      if (selector === '.ytwTranscriptSegmentViewModelTimestamp') return timestamp
+      if (selector === 'span.ytAttributedStringHost[role="text"]') return text
+      return null
+    },
+    querySelectorAll: () => [timestamp, text],
+  }
+  const watchHost = {
+    tagName: 'YTD-WATCH-FLEXY',
+    __data: { videoId },
+    parentElement: null,
+  }
+  const panel = {
+    parentElement: watchHost,
+    data: {
+      content: {
+        macroMarkersPanelItemViewModel: {
+          onTap: { innertubeCommand: { watchEndpoint: { videoId: 'OLDVIDEO001' } } },
+        },
+      },
+    },
+    getAttribute: (name) => (name === 'visibility' ? 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED' : null),
+    hasAttribute: () => false,
+    querySelectorAll: (selector) => (selector.includes('segment') ? [segment] : []),
+    querySelector: () => null,
+  }
+  globalThis.document = {
+    querySelectorAll(selector) {
+      if (selector.includes('ytd-engagement-panel-section-list-renderer')) return [panel]
+      return []
+    },
+  }
+
+  try {
+    await assert.rejects(() => readYouTubeTranscriptPanel(videoId, 100), {
+      message: 'YOUTUBE_TRANSCRIPT_PANEL_TIMEOUT',
+    })
+  } finally {
+    globalThis.document = originalDocument
+    globalThis.location = originalLocation
+  }
+})
+
+test('reads an expanded transcript panel whose watch host owns the requested video', async () => {
+  const originalDocument = globalThis.document
+  const originalLocation = globalThis.location
+  globalThis.location = { href: `https://www.youtube.com/watch?v=${videoId}` }
+  const timestamp = { textContent: '0:12', parentElement: null }
+  const text = { textContent: 'Current-video transcript', parentElement: null }
+  const segment = {
+    querySelector(selector) {
+      if (selector === '.ytwTranscriptSegmentViewModelTimestamp') return timestamp
+      if (selector === 'span.ytAttributedStringHost[role="text"]') return text
+      return null
+    },
+    querySelectorAll: () => [timestamp, text],
+  }
+  const watchHost = {
+    tagName: 'YTD-WATCH-FLEXY',
+    __data: { videoId },
+    parentElement: null,
+  }
+  const panel = {
+    parentElement: watchHost,
+    getAttribute: (name) => (name === 'visibility' ? 'ENGAGEMENT_PANEL_VISIBILITY_EXPANDED' : null),
+    hasAttribute: () => false,
+    querySelectorAll: (selector) => (selector.includes('segment') ? [segment] : []),
+    querySelector: () => null,
+  }
+  globalThis.document = {
+    querySelectorAll(selector) {
+      if (selector.includes('ytd-engagement-panel-section-list-renderer')) return [panel]
+      return []
+    },
+  }
+
+  try {
+    const result = await readYouTubeTranscriptPanel(videoId, 100)
+    assert.deepEqual(result.segments, [
+      { startMs: 12000, endMs: 13000, text: 'Current-video transcript' },
+    ])
+  } finally {
+    globalThis.document = originalDocument
+    globalThis.location = originalLocation
+  }
+})
+
 test('executes native caption capture only for the authorized sender video', async () => {
   const calls = []
   const read = createYouTubePageDataReader({

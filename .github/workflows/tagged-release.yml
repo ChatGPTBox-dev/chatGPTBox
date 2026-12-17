@@ -3,7 +3,7 @@ on:
   workflow_dispatch:
     inputs:
       submit_stores:
-        description: "Run Chrome and Edge store submission preflight"
+        description: "Run Chrome and Edge store submission dry-run"
         required: false
         default: "false"
         type: choice
@@ -79,18 +79,14 @@ jobs:
           gh release upload ${{github.ref_name}} build/chromium.zip
           gh release upload ${{github.ref_name}} build/chromium-without-katex-and-tiktoken.zip
 
-      - name: Submit stores
-        if: github.event_name == 'push' || inputs.submit_stores == 'true'
+      - name: Submit stores (dry-run only)
+        if: github.event_name == 'workflow_dispatch' && inputs.submit_stores == 'true'
         run: |
-          args=()
-          if [ "${{ github.event_name }}" != "push" ]; then
-            if [ "${{ inputs.dry_run }}" != "true" ]; then
-              echo "::error::Manual store submission only supports dry_run=true. Push a v* tag for a real submission."
-              exit 1
-            fi
-            args+=(--dry-run)
+          if [ "${{ inputs.dry_run }}" != "true" ]; then
+            echo "::error::Real store submission is disabled until LumoPage store publishing is explicitly reconfigured. Set dry_run=true."
+            exit 1
           fi
-          npm run release:submit -- "${args[@]}"
+          npm run release:submit:dry-run
         env:
           CHROME_EXTENSION_ID: ${{ secrets.CHROME_EXTENSION_ID }}
           CHROME_CLIENT_ID: ${{ secrets.CHROME_CLIENT_ID }}

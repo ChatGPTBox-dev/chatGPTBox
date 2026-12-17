@@ -1,140 +1,56 @@
-<p align="center">
-    <img src="./src/logo.png">
-</p>
+# LumoPage
 
-<h1 align="center">ChatGPTBox</h1>
+LumoPage 是一款 Chromium 浏览器扩展，提供 AI 对话、页面与划词工具以及站点集成功能。
 
-<div align="center">
+[English](README.md) · [简体中文](README_ZH.md) · [日本語](README_JA.md) ·
+[Indonesia](README_IN.md) · [Türkçe](README_TR.md)
 
-将ChatGPT深度集成到浏览器中, 你所需要的一切均在于此
+LumoPage 是独立产品，不为旧版 ChatGPTBox 设置、对话、凭据或备份提供专门的迁移路径或兼容性保证。
 
-[![license][license-image]][license-url]
-[![release][release-image]][release-url]
-[![size](https://img.shields.io/badge/minified%20size-390%20kB-blue)][release-url]
-[![verify][verify-image]][verify-url]
-[![coverage][coverage-image]][coverage-url]
+## 功能
 
-[English](README.md) &nbsp;&nbsp;|&nbsp;&nbsp; [Indonesia](README_IN.md) &nbsp;&nbsp;|&nbsp;&nbsp; 简体中文 &nbsp;&nbsp;|&nbsp;&nbsp; [日本語](README_JA.md) &nbsp;&nbsp;|&nbsp;&nbsp; [Türkçe](README_TR.md)
+- 使用 <kbd>Ctrl</kbd>+<kbd>B</kbd> 或 <kbd>Cmd</kbd>+<kbd>B</kbd> 在页面中打开 AI 对话。
+- 通过划词工具和右键菜单执行翻译、总结、润色、代码解释及自定义提示词等任务。
+- 在独立面板和 Chromium 侧边栏中继续对话。
+- 配置受支持的 AI 提供商、网页账号模式以及 OpenAI 兼容的自定义接口。
+- 使用搜索引擎及 GitHub、GitLab、Reddit、StackOverflow、知乎、哔哩哔哩和 YouTube 等站点集成。
+- 总结受支持的哔哩哔哩和 YouTube 视频；每项音频转录任务均需单独确认。
+- 保存或复制对话内容，渲染代码和数学公式，并设置首选语言。
 
-### 安装链接
+## 环境要求
 
-[![Chrome][Chrome-image]][Chrome-url]
-[![Edge][Edge-image]][Edge-url]
-[![Android][Android-image]][Android-url]
-[![GitHub][Github-image]][Github-url]
+- Chrome 或 Edge 125 及以上版本。
+- 开发和构建需要 Node.js 22 及以上版本。
 
-[使用指南](https://github.com/ChatGPTBox-dev/chatGPTBox/wiki/Guide) &nbsp;&nbsp;|&nbsp;&nbsp; [效果预览](#preview) &nbsp;&nbsp;|&nbsp;&nbsp; [开发&贡献][dev-url] &nbsp;&nbsp;|&nbsp;&nbsp; [视频演示](https://www.bilibili.com/video/BV1524y1x7io) &nbsp;&nbsp;|&nbsp;&nbsp; [鸣谢](#credits)
+## 构建与安装
 
-[dev-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/wiki/Development&Contributing
+```bash
+npm ci
+npm run build
+```
 
-[license-image]: http://img.shields.io/badge/license-MIT-blue.svg
+在 `chrome://extensions` 或 `edge://extensions` 中将 `build/chromium/` 加载为已解压的扩展。
+生产构建还会在 `build/chromium-without-katex-and-tiktoken/` 生成精简版本。
 
-[license-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/blob/master/LICENSE
+提供商凭据通过扩展设置填写。调用 AI 功能时，相关提示词、页面或选区内容会发送至所配置的
+提供商。使用这些功能前，请查阅相应提供商的服务条款。
 
-[release-image]: https://img.shields.io/github/release/ChatGPTBox-dev/chatGPTBox.svg
+## 开发
 
-[release-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/releases/latest
+```bash
+npm run dev       # 监听模式的开发构建
+npm run pretty    # 格式化源文件
+npm run lint      # 运行 ESLint
+npm test          # 运行 Node 测试套件
+```
 
-[verify-image]: https://github.com/ChatGPTBox-dev/chatGPTBox/workflows/verify-configs/badge.svg
+架构、构建变体、测试、安全要求和扩展手动冒烟测试说明请参阅 [AGENTS.md](AGENTS.md)。
 
-[verify-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/actions/workflows/verify-configs.yml
+## 参与贡献
 
-[coverage-image]: https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/ChatGPTBox-dev/chatGPTBox/master/badges/coverage.json
+改动范围、验证方式和问题报告要求请参阅[贡献指南](.github/CONTRIBUTING.md)。
 
-[coverage-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/actions/workflows/pr-tests.yml
+## 许可与署名
 
-[Chrome-image]: https://img.shields.io/badge/-Chrome-brightgreen?logo=google-chrome&logoColor=white
-
-[Chrome-url]: https://chrome.google.com/webstore/detail/chatgptbox/eobbhoofkanlmddnplfhnmkfbnlhpbbo
-
-[Edge-image]: https://img.shields.io/badge/-Edge-blue?logo=microsoft-edge&logoColor=white
-
-[Edge-url]: https://microsoftedge.microsoft.com/addons/detail/fission-chatbox-best/enjmfilpkbbabhgeoadmdpjjpnahkogf
-
-[Android-image]: https://img.shields.io/badge/-Android-brightgreen?logo=android&logoColor=white
-
-[Android-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/wiki/Install#install-to-android
-
-[Github-image]: https://img.shields.io/badge/-Github-black?logo=github&logoColor=white
-
-[Github-url]: https://github.com/ChatGPTBox-dev/chatGPTBox/wiki/Install
-
-</div>
-
-## 新闻
-
-- 这个扩展程序不收集你的数据, 你可以通过对代码全局搜索 `fetch(` 和 `XMLHttpRequest(` 找到所有的网络请求调用. 代码量不多, 所以很容易验证.
-
-- 此工具不会向配置的 AI 服务传输提示词或页面内容，除非触发 AI 功能。默认情况下，扩展程序需要手动激活。（issue #407）
-
-- 你可以使用像 https://github.com/BerriAI/litellm / https://github.com/songquanpeng/one-api 这样的项目，将各种 大语言模型 API 转换为OpenAI格式，并与ChatGPTBox的`自定义模型`模式结合使用
-
-- 对于国内用户, 有GPT, Midjourney, Netflix等账号需求的, 可以考虑此站点购买合租, 此链接购买的订单也会给我带来一定收益, 作为对本项目的支持: https://nf.video/yinhe/web?sharedId=84599
-
-- 三方API服务兼容, 查看 https://api2d.com/r/193934 和 https://openrouter.ai/docs#models, 该服务并不是由我提供的, 但对于获取账号困难的用户可以考虑, 使用方法: [视频](https://www.bilibili.com/video/BV1bo4y1h7Hb/) [图文](https://github.com/ChatGPTBox-dev/chatGPTBox/issues/166#issuecomment-1504704489)
-
-- 离线/自托管模型 现已支持, 在`自定义模型`模式下使用, 具体查看 [Ollama](https://github.com/ChatGPTBox-dev/chatGPTBox/issues/616#issuecomment-1975186467) / [RWKV-Runner](https://github.com/josStorer/RWKV-Runner), 你还可以部署wenda (https://github.com/wenda-LLM/wenda), 配合自定义模型模式使用, 从而调用各类本地模型, 参考 [#397](https://github.com/ChatGPTBox-dev/chatGPTBox/issues/397) 修改API URL
-
-## ✨ Features
-
-- 🌈 在任何页面随时呼出聊天对话框 (<kbd>Ctrl</kbd>+<kbd>B</kbd>)
-- 📱 支持手机等移动设备
-- 📓 通过右键菜单总结任意页面 (<kbd>Alt</kbd>+<kbd>B</kbd>)
-- 📖 独立对话页面 (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>)
-- 🔗 多种API支持 (免费用户和Plus用户可用Web API, 此外还有GPT-3.5, GPT-4, Claude, NewBing, Moonshot, 自托管支持, Azure等)
-- 📦 对各种常用网站的集成适配 (Reddit, Quora, YouTube, GitHub, GitLab, StackOverflow, Zhihu, Bilibili) (受到[wimdenherder](https://github.com/wimdenherder)启发)
-- 🔍 对所有主流搜索引擎的适配, 并支持自定义查询以支持额外的站点
-- 🧰 框选工具与右键菜单, 执行各种你的需求, 如翻译, 总结, 润色, 情感分析, 段落划分, 代码解释, 问询
-- 🗂️ 静态卡片支持浮出聊天框, 进行多分支对话
-- 🖨️ 随意保存你的完整对话记录, 或进行局部复制
-- 🎨 强大的渲染支持, 不论是代码高亮, 还是复杂数学公式
-- 🌍 多语言偏好支持
-- 📝 自定义API地址支持
-- ⚙️ 所有站点适配与工具均可自由开关, 随时停用你不需要的模块
-- 💡 工具与站点适配开发易于扩展, 对于开发人员易于自定义, 请查看[开发&贡献][dev-url]部分
-- 😉 此外, 如果回答有任何不足, 直接聊天解决!
-
-## Preview
-
-<div align="center">
-
-**搜索引擎适配, 浮动窗口, 对话分支**
-
-![preview_google_floatingwindow_conversationbranch](screenshots/preview_google_floatingwindow_conversationbranch.jpg)
-
-**常用站点集成, 选择浮动工具**
-
-![preview_reddit_selectiontools](screenshots/preview_reddit_selectiontools.jpg)
-
-**独立对话页面**
-
-![preview_independentpanel](screenshots/preview_independentpanel.jpg)
-
-**Git分析, 右键菜单**
-
-![preview_github_rightclickmenu](screenshots/preview_github_rightclickmenu.jpg)
-
-**视频总结**
-
-![preview_youtube](screenshots/preview_youtube.jpg)
-
-**移动端效果**
-
-![image](https://user-images.githubusercontent.com/13366013/225529110-9221c8ce-ad41-423e-b6ec-097981e74b66.png)
-
-**设置界面**
-
-![preview_settings](screenshots/preview_settings.jpg)
-
-</div>
-
-## Credits
-
-该项目基于我的另一个项目 [josStorer/chatGPT-search-engine-extension](https://github.com/josStorer/chatGPT-search-engine-extension)
-
-[josStorer/chatGPT-search-engine-extension](https://github.com/josStorer/chatGPT-search-engine-extension)
-fork自 [wong2/chat-gpt-google-extension](https://github.com/wong2/chat-gpt-google-extension)(我从中学到很多)
-并在2022年12月14日与上游分离
-
-[wong2/chat-gpt-google-extension](https://github.com/wong2/chat-gpt-google-extension) 的想法源于
-[ZohaibAhmed/ChatGPT-Google](https://github.com/ZohaibAhmed/ChatGPT-Google) ([upstream-c54528b](https://github.com/wong2/chatgpt-google-extension/commit/c54528b0e13058ab78bfb433c92603db017d1b6b))
+LumoPage 采用 [MIT 许可证](LICENSE)。第三方署名记录于
+[THIRD_PARTY_NOTICES](THIRD_PARTY_NOTICES)。

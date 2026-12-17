@@ -1,12 +1,6 @@
-This is a small maintenance release with new model support, localization improvements, and security updates.
+# LumoPage Independence
 
-## Changes
-
-- Add support for OpenAI GPT-6 Astra, Anthropic Claude Fable 5 / 5.1, and Google Gemini 3.8 Flash.
-- Improve language and locale handling, including better Chinese script detection and standardized language tags.
-- Improve preferred-language instructions sent to AI models.
-- Update remaining repository references after the move to `ChatGPTBox-dev/chatGPTBox`.
-- Update dependencies to address security issues reported by `npm audit`.
-- Add related regression tests and minor maintenance updates.
-
-**Full Changelog**: [v2.7.0...v2.7.1](https://github.com/ChatGPTBox-dev/chatGPTBox/compare/v2.7.0...v2.7.1)
+- Rename the user-facing product identity to LumoPage.
+- Remove upstream release checks, repository links, and store-listing references.
+- Preserve upstream copyright and third-party attribution.
+- Disable real store submission until independent publishing is configured.

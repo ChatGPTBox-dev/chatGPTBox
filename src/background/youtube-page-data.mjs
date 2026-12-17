@@ -370,6 +370,19 @@ export async function readYouTubeTranscriptPanel(
       return 0
     }
   }
+  const panelMatchesVideo = (panel) => {
+    const pending = [panel.data, panel.__data]
+    const seen = new Set()
+    while (pending.length > 0) {
+      const value = pending.pop()
+      if (!value || typeof value !== 'object' || seen.has(value)) continue
+      seen.add(value)
+      const segmentVideoId = value.watchEndpoint?.videoId
+      if (typeof segmentVideoId === 'string' && segmentVideoId !== expectedVideoId) return false
+      pending.push(...Object.values(value))
+    }
+    return true
+  }
   const findOpeners = () => {
     const direct = findUsableAll(openerSelectors)
     const seen = new Set(direct)
@@ -388,6 +401,7 @@ export async function readYouTubeTranscriptPanel(
     for (const candidate of Array.from(document.querySelectorAll?.(selector) || [])) {
       if (
         panelIsExpanded(candidate) &&
+        panelMatchesVideo(candidate) &&
         (!requireSegments || candidate.querySelectorAll(segmentSelector).length > 0)
       ) {
         return candidate

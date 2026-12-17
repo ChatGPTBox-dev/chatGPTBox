@@ -40,10 +40,9 @@ jobs:
             ${{ runner.os }}-node${{ env.NODE_VERSION }}-webpack-
       - run: npm run build
 
-      - uses: josStorer/get-current-time@6826799222c9d913068c04cb99e67f34dbf3caae # v2
+      - name: Generate build timestamp
         id: current-time
-        with:
-          format: YYYY_MMDD_HHmm
+        run: echo "formattedTime=$(date -u +'%Y_%m%d_%H%M')" >> "$GITHUB_OUTPUT"
 
       - uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7
         with:

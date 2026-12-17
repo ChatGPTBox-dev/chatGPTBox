@@ -1,6 +1,6 @@
 {
-  "name": "ChatGPTBox",
-  "description": "Integrating ChatGPT into your browser deeply, everything you need is here",
+  "name": "LumoPage",
+  "description": "AI chat, page tools, and video summaries in your browser",
   "version": "2.7.1",
   "manifest_version": 3,
   "minimum_chrome_version": "125",

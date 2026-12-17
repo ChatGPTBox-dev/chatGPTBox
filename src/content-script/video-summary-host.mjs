@@ -5,6 +5,8 @@ import { createVideoSummarySettingsSnapshot } from '../video-summary/settings.mj
 import { selectPreferredSubtitleTrack } from '../video-summary/subtitle-tracks.mjs'
 import { pageIdentitiesEqual } from '../video-summary/protocol.mjs'
 import {
+  TOOLBAR_VIDEO_SUMMARY_AVAILABLE_TYPE,
+  isTrustedToolbarPopupSender,
   VIDEO_SUMMARY_PANEL_PORT_NAME,
   VIDEO_SUMMARY_PANEL_VIEW_STATE_TYPE,
   createVideoSummaryPanelView,
@@ -775,7 +777,17 @@ export function mountVideoSummaryHost({
     }
     port.onMessage.addListener(onPortMessage)
   }
+  function handleToolbarProbe(message, sender) {
+    if (
+      message?.type !== TOOLBAR_VIDEO_SUMMARY_AVAILABLE_TYPE ||
+      !isTrustedToolbarPopupSender(sender, runtime)
+    )
+      return undefined
+    return isCurrentPage() ? Promise.resolve(true) : undefined
+  }
+
   runtime.onConnect.addListener(handleConnect)
+  runtime.onMessage?.addListener(handleToolbarProbe)
 
   return {
     dispose() {
@@ -787,6 +799,7 @@ export function mountVideoSummaryHost({
         snapshotRetryTimer = null
       }
       runtime.onConnect.removeListener(handleConnect)
+      runtime.onMessage?.removeListener(handleToolbarProbe)
       panelPort?.disconnect?.()
       panelPort = null
       client?.dispose()

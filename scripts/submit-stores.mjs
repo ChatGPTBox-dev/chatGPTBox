@@ -52,6 +52,16 @@ export function buildPublishExtensionArgs({ dryRun }) {
   ]
 }
 
+export function assertStoreSubmissionAllowed({ dryRun, env = process.env }) {
+  if (dryRun || env.LUMOPAGE_STORE_SUBMISSION_ENABLED === 'true') {
+    return
+  }
+
+  throw new Error(
+    'Real store submission is disabled for LumoPage. Reconfigure the store credentials and set LUMOPAGE_STORE_SUBMISSION_ENABLED=true to opt in, or use --dry-run.',
+  )
+}
+
 function resolvePublishExtensionBin() {
   const command = process.platform === 'win32' ? 'publish-extension.cmd' : 'publish-extension'
   return path.join(process.cwd(), 'node_modules', '.bin', command)
@@ -80,6 +90,7 @@ async function runPublishExtension(args) {
 
 export async function submitStores({ argv = process.argv.slice(2), env = process.env } = {}) {
   const { dryRun } = parseArgs(argv)
+  assertStoreSubmissionAllowed({ dryRun, env })
   const missingArtifacts = await findMissingArtifacts()
   const missingEnv = findMissingEnv(env)
 
@@ -96,7 +107,7 @@ export async function submitStores({ argv = process.argv.slice(2), env = process
   const manifest = await fs.readJson('build/chromium/manifest.json')
   const args = buildPublishExtensionArgs({ dryRun })
 
-  console.log(`Submitting ChatGPTBox ${manifest.version} to Chrome and Edge`)
+  console.log(`Submitting LumoPage ${manifest.version} to Chrome and Edge`)
   console.log(`Mode: ${dryRun ? 'dry-run' : 'submit'}`)
   console.log(`Artifacts: ${REQUIRED_ARTIFACTS.join(', ')}`)
 

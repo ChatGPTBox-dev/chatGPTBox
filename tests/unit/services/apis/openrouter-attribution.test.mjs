@@ -33,8 +33,8 @@ async function captureRequest(t, config, session) {
 }
 
 function assertOpenRouterAttribution(headers) {
-  assert.equal(headers['HTTP-Referer'], 'https://github.com/ChatGPTBox-dev/chatGPTBox')
-  assert.equal(headers['X-OpenRouter-Title'], 'ChatGPTBox')
+  assert.equal(Object.hasOwn(headers, 'HTTP-Referer'), false)
+  assert.equal(headers['X-OpenRouter-Title'], 'LumoPage')
   assert.equal(headers['X-OpenRouter-Categories'], 'general-chat,writing-assistant')
 }
 

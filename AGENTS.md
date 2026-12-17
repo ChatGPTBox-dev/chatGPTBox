@@ -1,14 +1,17 @@
-# ChatGPTBox Architecture and Agent Guide
+# LumoPage Architecture and Agent Guide
 
 Use this file as the starting point for changes in this repository. It records the runtime
 boundaries and project-specific workflows that are easy to miss from a directory listing.
 
 ## 1. Project Overview
 
-ChatGPTBox is a client-only, cross-browser extension that injects AI chat, page/selection tools,
+LumoPage is a client-only, cross-browser extension that injects AI chat, page/selection tools,
 and site-specific integrations into web pages. There is no repository-owned application server.
 The extension talks directly to configured AI providers or their web applications and persists
 user settings and conversation history through extension storage.
+
+LumoPage is an independent product. It does not provide a dedicated legacy ChatGPTBox migration
+path or compatibility guarantee.
 
 The UI uses Preact with React compatibility, JSX, and SCSS. Browser APIs are normally accessed
 through `webextension-polyfill`. Webpack 5 builds Chromium Manifest V3 packages targeting Chrome and
@@ -200,6 +203,25 @@ Manual testing must load the extension, not serve the files over HTTP:
   content scripts are reinjected.
 - Debug content/UI code in page DevTools, the MV3 background in its service-worker inspector, the
   popup with Inspect Popup, and the Bilibili worker in the offscreen-document context.
+
+### Real Chrome automation
+
+- When the user requests testing in their normal Chrome, ask them to enable remote debugging at
+  `chrome://inspect/#remote-debugging` and connect to its local endpoint (normally `127.0.0.1:9222`)
+  with `chrome-devtools-mcp --autoConnect --channel=stable --experimentalIncludeAllPages`; invoke
+  tools through `mcporter` instead of launching a separate test browser.
+- Use `list_pages` to obtain the page ID, `take_snapshot` for current element UIDs, `click` for real
+  navigation, and `evaluate_script` for page-state probes. Recheck page IDs and snapshots after
+  navigation; temporary probes must not contain credentials, cookies, or other sensitive data.
+- This MCP setup has no dedicated extension-reload operation and may not expose side-panel targets.
+  After rebuilding, ask the user to reload the unpacked extension in `chrome://extensions/`, then
+  refresh the test page through MCP.
+- When side-panel targets are unavailable, use native Chrome UI automation to read the actual
+  `SidePanel.html` view; do not treat page DOM or native YouTube controls as proof of panel state.
+- For SPA subtitle regressions, compare the URL, player response, and subtitle-owned identity (such
+  as `watchEndpoint.videoId`) at navigation time and after settling. Host element IDs can update
+  before stale transcript content is removed; verify both directions of a real video switch before
+  declaring the fix complete.
 
 ## 5. Security and Data Protection
 

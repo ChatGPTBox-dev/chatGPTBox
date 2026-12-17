@@ -79,7 +79,7 @@ const runRefresh = async ({
 
   await createMenu({
     id: menuId,
-    title: 'ChatGPTBox',
+    title: 'LumoPage',
     contexts: ['all'],
   })
   for (const [key, entry] of Object.entries(menuConfig)) {

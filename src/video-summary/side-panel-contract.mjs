@@ -1,3 +1,16 @@
+export const TOOLBAR_POPUP_PATH = 'popup.html?popup=true'
+export const OPEN_TOOLBAR_WORKSPACE_TYPE = 'OPEN_TOOLBAR_WORKSPACE'
+export const TOOLBAR_VIDEO_SUMMARY_AVAILABLE_TYPE = 'TOOLBAR_VIDEO_SUMMARY_AVAILABLE'
+
+export function isTrustedToolbarPopupSender(sender, runtime) {
+  return (
+    Boolean(runtime?.id) &&
+    sender?.id === runtime.id &&
+    sender?.tab == null &&
+    sender?.url === runtime?.getURL?.(TOOLBAR_POPUP_PATH)
+  )
+}
+
 export const VIDEO_SUMMARY_SIDE_PANEL_PATH = 'SidePanel.html'
 export const OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE = 'OPEN_SIDE_PANEL_VIDEO_SUMMARY'
 export const SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE = 'SIDE_PANEL_VIDEO_SUMMARY_REQUEST'

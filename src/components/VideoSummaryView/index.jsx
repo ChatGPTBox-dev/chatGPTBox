@@ -231,7 +231,7 @@ function ResultActions({ hasResult, onArchive, onAskAboutVideo, onDownloadMarkdo
     <div className="video-summary-view__actions video-summary-view__actions--result">
       <button
         type="button"
-        className="cgb-btn cgb-btn--tonal cgb-btn--compact"
+        className="cgb-btn cgb-btn--primary cgb-btn--compact"
         data-action="ask-about-video"
         disabled={!hasResult}
         onClick={onAskAboutVideo}
@@ -399,12 +399,23 @@ export default function VideoSummaryView({
   const hasTranscript = transcriptSegments.length > 0
   const busy = isBusyPhase(taskState?.phase)
 
+  const sourceSelection = (
+    <SourceSelection
+      sourceChoice={sourceChoice}
+      subtitleTracks={subtitleTracks}
+      selectedSubtitleTrackId={selectedSubtitleTrackId}
+      subtitleDiscoveryStatus={subtitleDiscoveryStatus}
+      sourceActionsDisabled={sourceActionsDisabled}
+      onSelectSubtitleTrack={onSelectSubtitleTrack}
+      onChooseSource={(choice) => {
+        setShowAsrConfirmation(choice === 'asr')
+        onChooseSource(choice)
+      }}
+    />
+  )
+
   return (
-    <section
-      className="cgb-root video-summary-view"
-      data-platform={platform}
-      aria-labelledby={headingId}
-    >
+    <section className="video-summary-view" data-platform={platform} aria-labelledby={headingId}>
       <header className="video-summary-view__header">
         <h2 id={headingId}>{videoTitle || t('Video summary')}</h2>
         <p className="video-summary-view__meta">
@@ -414,18 +425,7 @@ export default function VideoSummaryView({
         </p>
       </header>
 
-      <SourceSelection
-        sourceChoice={sourceChoice}
-        subtitleTracks={subtitleTracks}
-        selectedSubtitleTrackId={selectedSubtitleTrackId}
-        subtitleDiscoveryStatus={subtitleDiscoveryStatus}
-        sourceActionsDisabled={sourceActionsDisabled}
-        onSelectSubtitleTrack={onSelectSubtitleTrack}
-        onChooseSource={(choice) => {
-          setShowAsrConfirmation(choice === 'asr')
-          onChooseSource(choice)
-        }}
-      />
+      {!result || busy ? sourceSelection : null}
 
       {showAsrConfirmation ? (
         <AsrConfirmation
@@ -473,7 +473,7 @@ export default function VideoSummaryView({
             </p>
           ) : null}
           {chapters.length > 0 ? (
-            <details className="cgb-disclosure" data-section="chapters">
+            <details className="cgb-disclosure" data-section="chapters" open>
               <summary>{t('Chapters')}</summary>
               <div className="cgb-disclosure__body">
                 <ol className="video-summary-view__chapters">
@@ -528,6 +528,13 @@ export default function VideoSummaryView({
             {t('Choose a subtitle track or transcribe the audio to get a summary.')}
           </p>
         )
+      )}
+
+      {result && !busy && (
+        <details className="cgb-disclosure" data-section="sources">
+          <summary>{t('Summary source')}</summary>
+          <div className="cgb-disclosure__body">{sourceSelection}</div>
+        </details>
       )}
 
       <details className="cgb-disclosure" data-section="transcript" open={hasTranscript && !result}>

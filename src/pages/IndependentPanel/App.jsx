@@ -16,6 +16,7 @@ import {
   CommentDiscussionIcon,
   DesktopDownloadIcon,
   GearIcon,
+  KebabHorizontalIcon,
   PlusIcon,
   SidebarCollapseIcon,
   SidebarExpandIcon,
@@ -191,9 +192,12 @@ function App() {
     setActiveTab(index)
     if (index === SIDE_PANEL_TABS.summary) setSummaryActivated(true)
   }, [])
-  const [sidebarOpen, setSidebarOpen] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 720 : false,
+  const panelRef = useRef(null)
+  const isCompactPanel = useCallback(
+    () => (panelRef.current?.clientWidth ?? window.innerWidth) < 720,
+    [],
   )
+  const [sidebarOpen, setSidebarOpen] = useState(() => !isSidePanel && !isCompactPanel())
   const config = useConfig(null, false)
   const [sessions, setSessions] = useState([])
   const [sessionId, setSessionId] = useState(null)
@@ -201,6 +205,8 @@ function App() {
   const [activeRequest, setActiveRequest] = useState(null)
   const [renderContent, setRenderContent] = useState(false)
   const currentPort = useRef(null)
+  const historyToggleRef = useRef(null)
+  const historyRef = useRef(null)
   const handledRequestIdsRef = useRef(new Set())
   const focusOnlyAppliedRef = useRef(false)
 
@@ -246,11 +252,11 @@ function App() {
         return
       }
       await setSessionIdSafe(request.sessionId, request.prompt || request.draft ? request : null)
-      if (window.innerWidth < 720) setSidebarOpen(false)
+      if (isCompactPanel()) setSidebarOpen(false)
       // Chat requests (including "Ask about this video") select the Chat tab.
       if (isSidePanel) selectTab(SIDE_PANEL_TABS.chat)
     },
-    [setSessionIdSafe, isSidePanel, selectTab],
+    [setSessionIdSafe, isSidePanel, selectTab, isCompactPanel],
   )
 
   const [summarySnapshot, summaryControllerRef] = useVideoSummaryPanel({
@@ -260,18 +266,12 @@ function App() {
     enabled: isSidePanel && summaryActivated,
   })
 
-  // Resolved once so chat requests from other browser windows are ignored.
   const windowIdRef = useRef(null)
-  useEffect(() => {
-    if (!isSidePanel) return
-    Browser.windows
-      .getCurrent()
-      .then((current) => {
-        windowIdRef.current = Number.isSafeInteger(current?.id) ? current.id : null
-      })
-      .catch(() => {
-        windowIdRef.current = null
-      })
+  const resolvePanelWindow = useCallback(async () => {
+    if (!isSidePanel || windowIdRef.current !== null) return windowIdRef.current
+    const current = await Browser.windows.getCurrent().catch(() => null)
+    windowIdRef.current = Number.isSafeInteger(current?.id) ? current.id : null
+    return windowIdRef.current
   }, [isSidePanel])
 
   // Tells the background that this window shows the side panel, so the page's
@@ -313,6 +313,10 @@ function App() {
     if (!isSidePanel) return undefined
     const handler = createVideoSummaryRequestHandler({
       onActivate: (request) => {
+        if (request.workspace === 'chat') {
+          selectTab(SIDE_PANEL_TABS.chat)
+          return
+        }
         const controller = summaryControllerRef.current
         if (controller && Number.isSafeInteger(request?.tabId)) {
           // An in-place navigation can replace the video host while keeping the same tab ID.
@@ -332,7 +336,7 @@ function App() {
     return () => {
       Browser.runtime.onMessage.removeListener(onMessage)
     }
-  }, [isSidePanel, summaryControllerRef])
+  }, [isSidePanel, selectTab, summaryControllerRef])
 
   useEffect(() => {
     document.documentElement.dataset.theme = config.themeMode || 'auto'
@@ -345,61 +349,70 @@ function App() {
   }, [i18n.language])
 
   useEffect(() => {
+    if (sidebarOpen && activeTab === SIDE_PANEL_TABS.chat && isCompactPanel()) {
+      historyRef.current?.querySelector('[aria-current="page"]')?.focus()
+    }
+  }, [activeTab, isCompactPanel, sidebarOpen])
+
+  useEffect(() => {
     const onKeyDown = (event) => {
-      if (event.key === 'Escape' && sidebarOpen && window.innerWidth < 720) {
+      if (
+        event.key === 'Escape' &&
+        sidebarOpen &&
+        activeTab === SIDE_PANEL_TABS.chat &&
+        isCompactPanel() &&
+        !panelRef.current?.querySelector('dialog[open]')
+      ) {
+        event.preventDefault()
         setSidebarOpen(false)
+        historyToggleRef.current?.focus()
       }
     }
-    document.addEventListener('keydown', onKeyDown)
-    return () => document.removeEventListener('keydown', onKeyDown)
-  }, [sidebarOpen])
+    document.addEventListener('keydown', onKeyDown, true)
+    return () => document.removeEventListener('keydown', onKeyDown, true)
+  }, [activeTab, isCompactPanel, sidebarOpen])
 
   useEffect(() => {
     const onMessage = (message) => {
       if (message?.type !== SIDE_PANEL_CHAT_REQUEST_TYPE || !message.data) return
       const request = message.data
-      // Scope to this window when both sides know it (the side panel is per window).
-      if (
-        isSidePanel &&
-        Number.isSafeInteger(windowIdRef.current) &&
-        Number.isSafeInteger(request.windowId) &&
-        request.windowId !== windowIdRef.current
-      ) {
-        return
-      }
-      Browser.runtime
-        .sendMessage({
-          type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
-          data: { id: request.id },
-        })
-        .catch(() => {})
-      void applySidePanelRequest(request)
+      void resolvePanelWindow().then((windowId) => {
+        if (isSidePanel && Number.isSafeInteger(request.windowId) && request.windowId !== windowId)
+          return
+        Browser.runtime
+          .sendMessage({
+            type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
+            data: { id: request.id },
+          })
+          .catch(() => {})
+        void applySidePanelRequest(request)
+      })
     }
     Browser.runtime.onMessage.addListener(onMessage)
     return () => {
       Browser.runtime.onMessage.removeListener(onMessage)
     }
-  }, [applySidePanelRequest, isSidePanel])
+  }, [applySidePanelRequest, isSidePanel, resolvePanelWindow])
 
   const createNewChat = useCallback(async () => {
     const { session, currentSessions } = await createSession()
     setSessions(currentSessions)
     await setSessionIdSafe(session.sessionId, null)
-    if (window.innerWidth < 720) setSidebarOpen(false)
-  }, [setSessionIdSafe])
+    if (isCompactPanel()) setSidebarOpen(false)
+  }, [isCompactPanel, setSessionIdSafe])
 
   useEffect(() => {
     // eslint-disable-next-line
     ;(async () => {
       let pendingRequest = null
       try {
-        pendingRequest = await Browser.runtime.sendMessage({
-          type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
-          // The side panel is per window: only consume a request queued for it.
-          ...(isSidePanel && Number.isSafeInteger(windowIdRef.current)
-            ? { data: { windowId: windowIdRef.current } }
-            : {}),
-        })
+        const windowId = await resolvePanelWindow()
+        if (!isSidePanel || windowId !== null) {
+          pendingRequest = await Browser.runtime.sendMessage({
+            type: CONSUME_SIDE_PANEL_REQUEST_TYPE,
+            ...(isSidePanel ? { data: { windowId } } : {}),
+          })
+        }
       } catch {
         pendingRequest = null
       }
@@ -427,7 +440,7 @@ function App() {
         await setSessionIdSafe(loadedSessions[0].sessionId, null)
       }
     })()
-  }, [applySidePanelRequest, createNewChat, setSessionIdSafe])
+  }, [applySidePanelRequest, createNewChat, isSidePanel, resolvePanelWindow, setSessionIdSafe])
 
   useEffect(() => {
     if ('sessions' in config && config['sessions']) setSessions(config['sessions'])
@@ -480,16 +493,20 @@ function App() {
         <div
           className="cgb-panel-backdrop"
           aria-hidden="true"
-          onClick={() => setSidebarOpen(false)}
+          onClick={() => {
+            setSidebarOpen(false)
+            historyToggleRef.current?.focus()
+          }}
         />
       )}
       <aside
         id="cgb-panel-sidebar"
+        ref={historyRef}
         className="chat-sidebar cgb-panel-sidebar"
-        aria-label="Conversations"
+        aria-label={t('History')}
         hidden={!sidebarOpen}
       >
-        <nav className="cgb-panel-nav" aria-label="Conversation history">
+        <nav className="cgb-panel-nav" aria-label={t('History')}>
           <ul className="chat-list cgb-session-list">
             {sessions.map((session) => {
               const isActive = sessionId === session.sessionId
@@ -504,7 +521,7 @@ function App() {
                     aria-current={isActive ? 'page' : undefined}
                     onClick={() => {
                       setSessionIdSafe(session.sessionId, null)
-                      if (window.innerWidth < 720) setSidebarOpen(false)
+                      if (isCompactPanel()) setSidebarOpen(false)
                     }}
                   >
                     <span className="cgb-session-item__name">{session.sessionName}</span>
@@ -559,6 +576,7 @@ function App() {
 
   return (
     <div
+      ref={panelRef}
       className="IndependentPanel cgb-root"
       data-theme={config.themeMode || 'auto'}
       data-active-tab={
@@ -568,11 +586,13 @@ function App() {
       <header className="cgb-panel-topbar">
         <div className="cgb-panel-topbar__start">
           <button
+            ref={historyToggleRef}
             type="button"
-            className="cgb-icon-btn"
-            aria-label={sidebarOpen ? t('Collapse') : t('Expand')}
+            className="cgb-btn cgb-btn--compact cgb-panel-topbar__chat-only"
+            aria-label={t('History')}
             aria-expanded={sidebarOpen}
             aria-controls="cgb-panel-sidebar"
+            title={t('History')}
             onClick={() => setSidebarOpen((open) => !open)}
           >
             {sidebarOpen ? (
@@ -580,16 +600,19 @@ function App() {
             ) : (
               <SidebarExpandIcon size={16} aria-hidden="true" />
             )}
+            <span>{t('History')}</span>
           </button>
           <div className="cgb-panel-brand">
             <img className="cgb-panel-brand__logo" src={logo} alt="" width="26" height="26" />
-            <h1 className="cgb-panel-topbar__title">ChatGPTBox</h1>
+            <h1 className="cgb-panel-topbar__title">LumoPage</h1>
           </div>
         </div>
         <div className="cgb-panel-topbar__actions">
           <button
             type="button"
             className="cgb-btn cgb-btn--primary cgb-btn--compact cgb-panel-topbar__new-chat cgb-panel-topbar__chat-only"
+            aria-label={t('New Chat')}
+            title={t('New Chat')}
             onClick={createNewChat}
           >
             <PlusIcon size={15} aria-hidden="true" />
@@ -597,24 +620,35 @@ function App() {
           </button>
           <button
             type="button"
-            className="cgb-icon-btn cgb-panel-topbar__export cgb-panel-topbar__chat-only"
-            title={t('Export')}
-            aria-label={t('Export')}
-            onClick={exportConversations}
-          >
-            <DesktopDownloadIcon size={16} aria-hidden="true" />
-          </button>
-          <button
-            type="button"
             className="cgb-icon-btn"
-            title={t('Settings')}
-            aria-label={t('Settings')}
-            onClick={() => {
-              openUrl(Browser.runtime.getURL('popup.html'))
-            }}
+            title={t('More actions')}
+            aria-label={t('More actions')}
+            popoverTarget="cgb-panel-actions"
           >
-            <GearIcon size={16} aria-hidden="true" />
+            <KebabHorizontalIcon size={17} aria-hidden="true" />
           </button>
+          <div id="cgb-panel-actions" className="cgb-panel-actions" popover="auto">
+            <button
+              type="button"
+              className="cgb-btn cgb-btn--compact"
+              popoverTarget="cgb-panel-actions"
+              popoverTargetAction="hide"
+              onClick={exportConversations}
+            >
+              <DesktopDownloadIcon size={16} aria-hidden="true" />
+              {t('Export')}
+            </button>
+            <button
+              type="button"
+              className="cgb-btn cgb-btn--compact"
+              popoverTarget="cgb-panel-actions"
+              popoverTargetAction="hide"
+              onClick={() => openUrl(Browser.runtime.getURL('popup.html'))}
+            >
+              <GearIcon size={16} aria-hidden="true" />
+              {t('Settings')}
+            </button>
+          </div>
         </div>
       </header>
 

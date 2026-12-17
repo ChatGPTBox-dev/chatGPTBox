@@ -43,15 +43,49 @@
     margin-inline: auto;
   }
 
-  .container-popup-mode {
-    inline-size: 30rem;
+  .cgb-toolbar-popup {
+    display: grid;
+    gap: 0.875rem;
+    inline-size: 21rem;
     max-inline-size: 100dvi;
-    min-block-size: 36rem;
-    max-block-size: 38rem;
-    overflow-y: auto;
-    overscroll-behavior: contain;
-    scrollbar-color: var(--cgb-scrollbar-thumb) var(--cgb-scrollbar-track);
-    scrollbar-gutter: stable;
+    padding: 1rem;
+    background-color: var(--cgb-bg-surface);
+  }
+
+  .cgb-toolbar-popup__brand {
+    display: flex;
+    align-items: center;
+    gap: 0.625rem;
+
+    h1 {
+      margin: 0;
+      font-size: 1rem;
+    }
+  }
+
+  .cgb-toolbar-popup__actions {
+    display: grid;
+    gap: 0.4375rem;
+
+    .cgb-btn {
+      justify-content: flex-start;
+      min-block-size: 2.75rem;
+    }
+
+    span {
+      flex: 1;
+      text-align: start;
+    }
+  }
+
+  .cgb-toolbar-popup__settings {
+    justify-self: start;
+  }
+
+  .cgb-toolbar-popup [role='alert'] {
+    margin: 0;
+    color: var(--cgb-danger);
+    font-size: 0.8125rem;
   }
 
   .cgb-popup-header {

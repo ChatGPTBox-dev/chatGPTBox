@@ -125,9 +125,11 @@ test('registerActionClick wires action.onClicked and storage.onChanged listeners
   const storageListeners = []
   const clickedTabs = []
   const panelUpdates = []
+  const popupUpdates = []
 
   registerActionClick({
     actionApi: {
+      setPopup: async ({ popup }) => popupUpdates.push(popup),
       onClicked: {
         addListener: (fn) => clickListeners.push(fn),
       },
@@ -157,6 +159,7 @@ test('registerActionClick wires action.onClicked and storage.onChanged listeners
   storageListeners[0]({ clickIconAction: { newValue: 'openSidePanel' } }, 'local')
   await new Promise((resolve) => setTimeout(resolve, 0))
 
+  assert.deepEqual(popupUpdates, ['popup.html?popup=true', ''])
   assert.deepEqual(clickedTabs, [{ id: 5 }])
   assert.deepEqual(panelUpdates, [
     { openPanelOnActionClick: false },

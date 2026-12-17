@@ -1,6 +1,6 @@
 ---
 name: Feature request / 新功能请求
-about: Suggest an idea for this project
+about: Suggest an improvement for LumoPage / 为 LumoPage 提出改进建议
 title: ''
 labels: ''
 assignees: ''

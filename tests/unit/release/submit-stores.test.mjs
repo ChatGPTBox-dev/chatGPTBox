@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import {
+  assertStoreSubmissionAllowed,
   buildPublishExtensionArgs,
   findMissingArtifacts,
   findMissingEnv,
   parseArgs,
+  submitStores,
 } from '../../../scripts/submit-stores.mjs'
 
 test('parseArgs detects dry run', () => {
@@ -73,4 +75,28 @@ test('buildPublishExtensionArgs includes Chrome and Edge stores and dry run', ()
     '--edge-zip',
     'build/chromium.zip',
   ])
+})
+
+test('store submission allows dry runs without an opt-in', () => {
+  assert.doesNotThrow(() => assertStoreSubmissionAllowed({ dryRun: true, env: {} }))
+})
+
+test('real store submission requires explicit LumoPage opt-in', () => {
+  assert.throws(
+    () => assertStoreSubmissionAllowed({ dryRun: false, env: {} }),
+    /Real store submission is disabled for LumoPage/,
+  )
+  assert.doesNotThrow(() =>
+    assertStoreSubmissionAllowed({
+      dryRun: false,
+      env: { LUMOPAGE_STORE_SUBMISSION_ENABLED: 'true' },
+    }),
+  )
+})
+
+test('submitStores blocks real submission before preflight', async () => {
+  await assert.rejects(
+    submitStores({ argv: [], env: {} }),
+    /Real store submission is disabled for LumoPage/,
+  )
 })

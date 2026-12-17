@@ -1,5 +1,4 @@
 import PropTypes from 'prop-types'
-import { VideoSummarySettings } from './VideoSummarySettings.jsx'
 import { Switch } from '../../components/ui/Switch.jsx'
 
 const siteDisplayNames = {
@@ -42,7 +41,6 @@ export function SiteAdapters({ config, updateConfig }) {
           ))}
         </div>
       </section>
-      <VideoSummarySettings config={config} updateConfig={updateConfig} />
     </div>
   )
 }

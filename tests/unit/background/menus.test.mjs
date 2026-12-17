@@ -128,6 +128,11 @@ test('installation rebuild waits for language and every menu creation callback',
   assert.equal(hooks.calls.removeAll, 1)
   assert.deepEqual(hooks.calls.language, ['fr'])
   assert.equal(hooks.pendingCreates.length, 1)
+  assert.deepEqual(hooks.pendingCreates[0].properties, {
+    id: 'ChatGPTBox-Menu',
+    title: 'LumoPage',
+    contexts: ['all'],
+  })
   assert.equal(settled, false)
 
   await finishCreates(hooks.pendingCreates)
