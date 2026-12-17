@@ -43,23 +43,20 @@ test('openSettingsPage falls back to opening popup.html tab if openOptionsPage f
   assert.equal(openedUrl, 'chrome-extension://test/popup.html')
 })
 
-test('handleActionClick opens settings page when clickIconAction is popup', async () => {
-  let openedOptions = 0
+test('handleActionClick opens chat side panel when clickIconAction is popup', async () => {
+  const launched = []
   await handleActionClick(
     { id: 12 },
     {
       getUserConfigImpl: async () => ({ clickIconAction: 'popup' }),
       menuConfigImpl: {},
-      runtime: {
-        openOptionsPage: async () => {
-          openedOptions += 1
-        },
-        getURL: (path) => `chrome-extension://test/${path}`,
+      launchSidePanelChat: (payload) => {
+        launched.push(payload)
       },
     },
   )
 
-  assert.equal(openedOptions, 1)
+  assert.deepEqual(launched, [{ tab: { id: 12 }, focusOnly: true }])
 })
 
 test('handleActionClick runs background menu action when configured', async () => {
@@ -116,14 +113,19 @@ test('syncActionPanelBehavior toggles openPanelOnActionClick based on clickIconA
 
   await syncActionPanelBehavior('openSidePanel', { sidePanel })
   await syncActionPanelBehavior('popup', { sidePanel })
+  await syncActionPanelBehavior('newChat', { sidePanel })
 
-  assert.deepEqual(updates, [{ openPanelOnActionClick: true }, { openPanelOnActionClick: false }])
+  assert.deepEqual(updates, [
+    { openPanelOnActionClick: true },
+    { openPanelOnActionClick: true },
+    { openPanelOnActionClick: false },
+  ])
 })
 
 test('registerActionClick wires action.onClicked and storage.onChanged listeners', async () => {
   const clickListeners = []
   const storageListeners = []
-  const clickedTabs = []
+  const launched = []
   const panelUpdates = []
   const popupUpdates = []
 
@@ -140,29 +142,27 @@ test('registerActionClick wires action.onClicked and storage.onChanged listeners
       },
     },
     getUserConfigImpl: async () => ({ clickIconAction: 'popup' }),
+    launchSidePanelChat: (payload) => launched.push(payload),
     sidePanel: {
       setPanelBehavior: async (behavior) => {
         panelUpdates.push(behavior)
       },
-    },
-    handleClickImpl: async (tab) => {
-      clickedTabs.push(tab)
     },
   })
 
   await new Promise((resolve) => setTimeout(resolve, 0))
   assert.equal(clickListeners.length, 1)
   assert.equal(storageListeners.length, 1)
-  assert.deepEqual(panelUpdates, [{ openPanelOnActionClick: false }])
+  assert.deepEqual(panelUpdates, [{ openPanelOnActionClick: true }])
 
   clickListeners[0]({ id: 5 })
   storageListeners[0]({ clickIconAction: { newValue: 'openSidePanel' } }, 'local')
   await new Promise((resolve) => setTimeout(resolve, 0))
 
-  assert.deepEqual(popupUpdates, ['popup.html?popup=true', ''])
-  assert.deepEqual(clickedTabs, [{ id: 5 }])
+  assert.deepEqual(popupUpdates, ['', ''])
+  assert.deepEqual(launched, [{ tab: { id: 5 }, focusOnly: true }])
   assert.deepEqual(panelUpdates, [
-    { openPanelOnActionClick: false },
+    { openPanelOnActionClick: true },
     { openPanelOnActionClick: true },
   ])
 })

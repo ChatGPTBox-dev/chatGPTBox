@@ -27,7 +27,7 @@ export const defaultConfig = {
   apiMode: null,
 
   preferredLanguage: getNavigatorLanguage(),
-  clickIconAction: 'popup',
+  clickIconAction: 'openSidePanel',
   insertAtTop: isMobile(),
   lockWhenAnswer: true,
   answerScrollMargin: 200,

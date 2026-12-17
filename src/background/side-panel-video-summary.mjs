@@ -3,7 +3,6 @@ import {
   OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE,
   SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE,
   isTrustedVideoSummaryPanelSender,
-  isTrustedToolbarPopupSender,
 } from '../video-summary/side-panel-contract.mjs'
 import { parsePageIdentity } from '../video-summary/protocol.mjs'
 import { openSidePanelForTab } from './side-panel-chat.mjs'
@@ -242,22 +241,6 @@ export function createVideoSummarySidePanelController({
     return openRequest(context)
   }
 
-  // This route only chooses the initial workspace. Video task commands still
-  // belong to the current authenticated video host.
-  function openToolbarWorkspace({ sender, tabId, windowId, workspace }) {
-    if (
-      !isTrustedToolbarPopupSender(sender, runtime) ||
-      !Number.isSafeInteger(tabId) ||
-      tabId < 0 ||
-      !isWindowId(windowId) ||
-      windowId < 0 ||
-      !['chat', 'summary'].includes(workspace)
-    )
-      return { openPromise: Promise.resolve({ ok: false }) }
-
-    return openRequest({ tabId, windowId, workspace })
-  }
-
   function openRequest(context) {
     const request = { ...context, id: generateId() }
 
@@ -317,5 +300,5 @@ export function createVideoSummarySidePanelController({
     return queue.take(windowId, id)
   }
 
-  return { open, openToolbarWorkspace, consume }
+  return { open, consume }
 }

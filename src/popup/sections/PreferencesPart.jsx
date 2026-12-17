@@ -106,7 +106,6 @@ export function PreferencesPart({ config, updateConfig }) {
               updateConfig({ clickIconAction: e.target.value })
             }}
           >
-            <option value="popup">{t('Open quick actions')}</option>
             {Object.entries(menuConfig).map(([k, v]) => (
               <option value={k} key={k}>
                 {t(v.label)}

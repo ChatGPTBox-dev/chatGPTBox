@@ -21,7 +21,6 @@ import { ModulesPart } from './sections/ModulesPart'
 import { ApiModes } from './sections/ApiModes'
 import { PreferencesPart } from './sections/PreferencesPart.jsx'
 import { VideoSummarySettings } from './sections/VideoSummarySettings.jsx'
-import ToolbarPopup from './ToolbarPopup.jsx'
 import { Tabs } from '../components/ui/Tabs.jsx'
 
 const logo = Browser.runtime.getURL('logo.png')
@@ -229,6 +228,5 @@ function SettingsPage() {
 }
 
 export default function Popup() {
-  const isToolbarPopup = new URLSearchParams(window.location.search).get('popup') === 'true'
-  return isToolbarPopup ? <ToolbarPopup /> : <SettingsPage />
+  return <SettingsPage />
 }

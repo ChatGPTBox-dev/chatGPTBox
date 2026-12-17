@@ -10,7 +10,6 @@ import {
   CONSUME_SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE,
   OPEN_SIDE_PANEL_VIDEO_SUMMARY_TYPE,
   SIDE_PANEL_VIDEO_SUMMARY_REQUEST_TYPE,
-  TOOLBAR_POPUP_PATH,
   VIDEO_SUMMARY_SIDE_PANEL_PATH,
 } from '../../../src/video-summary/side-panel-contract.mjs'
 
@@ -570,45 +569,4 @@ test('public message types match the shared side-panel contract', () => {
     'CONSUME_SIDE_PANEL_VIDEO_SUMMARY_REQUEST',
   )
   assert.equal(VIDEO_SUMMARY_SIDE_PANEL_PATH, 'SidePanel.html')
-})
-
-test('the toolbar popup can select either workspace without a video task identity', async () => {
-  const sender = { id: runtime.id, url: runtime.getURL(TOOLBAR_POPUP_PATH) }
-  for (const workspace of ['chat', 'summary']) {
-    const { controller, opened } = createHarness()
-    const { openPromise } = controller.openToolbarWorkspace({
-      sender,
-      tabId: 7,
-      windowId: 3,
-      workspace,
-    })
-    assert.deepEqual(opened, [{ tabId: 7, windowId: 3 }])
-    assert.deepEqual(await openPromise, { ok: true })
-    assert.equal(controller.consume({ sender: panelSender(), windowId: 4 }), null)
-    const request = controller.consume({ sender: panelSender(), windowId: 3 })
-    assert.equal(request.workspace, workspace)
-    assert.equal(request.tabId, 7)
-    assert.equal(request.pageIdentity, undefined)
-  }
-})
-
-test('workspace launch rejects messages from content scripts and ordinary settings tabs', async () => {
-  const { controller, opened } = createHarness()
-  const popupUrl = runtime.getURL(TOOLBAR_POPUP_PATH)
-  for (const sender of [
-    contentSender(),
-    panelSender(),
-    { id: runtime.id, url: runtime.getURL('popup.html') },
-    { id: runtime.id, url: popupUrl, tab: { id: 27 } },
-    { id: 'different-extension', url: popupUrl },
-  ]) {
-    const { openPromise } = controller.openToolbarWorkspace({
-      sender,
-      tabId: 7,
-      windowId: 3,
-      workspace: 'chat',
-    })
-    assert.deepEqual(await openPromise, { ok: false })
-  }
-  assert.deepEqual(opened, [])
 })
