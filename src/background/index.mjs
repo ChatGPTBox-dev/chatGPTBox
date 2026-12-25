@@ -40,6 +40,7 @@ import { openUrl } from '../utils/open-url'
 import {
   getBingAccessToken,
   getChatGptAccessToken,
+  getChatGptAccessTokenEntry,
   getClaudeSessionKey,
   registerPortListener,
 } from '../services/wrappers.mjs'
@@ -558,12 +559,18 @@ async function executeApi(
         }
       } else {
         console.debug('[background] No valid ChatGPT Tab ID found. Using direct API call.')
-        const accessToken = await getChatGptAccessToken()
+        const { token: accessToken, tokenSavedOn } = await getChatGptAccessTokenEntry()
         if (!isLatestSessionRequest()) {
           console.debug('[background] Skipping a superseded direct ChatGPT Web session request.')
           return
         }
-        await generateAnswersWithChatgptWebApi(port, session.question, session, accessToken)
+        await generateAnswersWithChatgptWebApi(
+          port,
+          session.question,
+          session,
+          accessToken,
+          tokenSavedOn,
+        )
       }
     } else if (isUsingClaudeWebModel(session)) {
       console.debug('[background] Using Claude Web Model')
