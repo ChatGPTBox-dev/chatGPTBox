@@ -3,7 +3,6 @@ import { useLayoutEffect, useRef, useState } from 'react'
 import FileSaver from 'file-saver'
 import { getApiModesFromConfig, modelNameToDesc } from '../../utils/index.mjs'
 import {
-  getExportableStorageData,
   isUsingAzureOpenAiApiModel,
   isUsingClaudeApiModel,
   isUsingCustomModel,
@@ -910,7 +909,7 @@ export function GeneralPart({
           className="secondary"
           onClick={async (e) => {
             e.preventDefault()
-            const data = prepareExportData(await getExportableStorageData())
+            const data = prepareExportData(await Browser.storage.local.get(null))
             const blob = new Blob([JSON.stringify(data, null, 2)], {
               type: 'text/json;charset=utf-8',
             })
