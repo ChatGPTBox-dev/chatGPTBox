@@ -95,6 +95,7 @@ export const azureOpenAiApiModelKeys = ['azureOpenAi']
 export const claudeApiModelKeys = [
   'claudeFable5Api',
   'claudeFable51Api',
+  'claudeFable52Api',
   'claudeOpus41Api',
   'claudeOpus45Api',
   'claudeOpus46Api',
@@ -102,10 +103,12 @@ export const claudeApiModelKeys = [
   'claudeOpus48Api',
   'claudeOpus5Api',
   'claudeOpus55Api',
+  'claudeOpus56Api',
   'claudeSonnet45Api',
   'claudeSonnet46Api',
   'claudeSonnet5Api',
   'claudeSonnet55Api',
+  'claudeSonnet56Api',
   'claudeHaiku45Api',
   'claudeHaiku55Api',
 ]
@@ -360,6 +363,10 @@ export const Models = {
     value: 'claude-fable-5-1',
     desc: 'Anthropic (Claude Fable 5.1)',
   },
+  claudeFable52Api: {
+    value: 'claude-fable-5-2',
+    desc: 'Anthropic (Claude Fable 5.2)',
+  },
   claudeOpus41Api: {
     value: 'claude-opus-4-1-20250805',
     desc: 'Anthropic (Claude Opus 4.1)',
@@ -388,6 +395,10 @@ export const Models = {
     value: 'claude-opus-5-5',
     desc: 'Anthropic (Claude Opus 5.5)',
   },
+  claudeOpus56Api: {
+    value: 'claude-opus-5-6',
+    desc: 'Anthropic (Claude Opus 5.6)',
+  },
   claudeSonnet45Api: {
     value: 'claude-sonnet-4-5-20250929',
     desc: 'Anthropic (Claude Sonnet 4.5)',
@@ -403,6 +414,10 @@ export const Models = {
   claudeSonnet55Api: {
     value: 'claude-sonnet-5-5',
     desc: 'Anthropic (Claude Sonnet 5.5)',
+  },
+  claudeSonnet56Api: {
+    value: 'claude-sonnet-5-6',
+    desc: 'Anthropic (Claude Sonnet 5.6)',
   },
   claudeHaiku45Api: {
     value: 'claude-haiku-4-5-20251001',
