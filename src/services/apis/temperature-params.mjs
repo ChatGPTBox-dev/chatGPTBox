@@ -1,4 +1,5 @@
 const MODELS_WITHOUT_CUSTOM_TEMPERATURE = new Set([
+  'gemini-helium',
   'claude-opus-4-7',
   'claude-opus-4-8',
   'claude-sonnet-5',

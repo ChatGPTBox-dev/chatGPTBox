@@ -71,6 +71,8 @@ test('temperature overrides omit Gemini models with deprecated sampling paramete
     'google/gemini-3-6-flash',
     'gemini-3.7-flash',
     'gemini-4-flash',
+    'gemini-helium',
+    'google/gemini-helium',
     'gemini-4:free',
   ]) {
     assert.equal(canApplyTemperatureOverride(model), false, model)

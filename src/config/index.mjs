@@ -205,6 +205,10 @@ export const googleApiModelKeys = [
   'googleGemini3_6Flash',
   'googleGemini3_7Flash',
   'googleGemini3_8Flash',
+  'googleGemini4Hydrogen',
+  'googleGemini4Neon',
+  'googleGemini4Carbon',
+  'googleGeminiHelium',
   'googleGemini3Flash',
   'googleGemini2_5Pro',
   'googleGemini2_5Flash',
@@ -737,6 +741,22 @@ export const Models = {
   googleGemini3_8Flash: {
     value: 'gemini-3.8-flash',
     desc: 'Google (Gemini 3.8 Flash)',
+  },
+  googleGemini4Hydrogen: {
+    value: 'gemini-4-hydrogen',
+    desc: 'Google (Gemini 4 Hydrogen)',
+  },
+  googleGemini4Neon: {
+    value: 'gemini-4-neon',
+    desc: 'Google (Gemini 4 Neon)',
+  },
+  googleGemini4Carbon: {
+    value: 'gemini-4-carbon',
+    desc: 'Google (Gemini 4 Carbon)',
+  },
+  googleGeminiHelium: {
+    value: 'gemini-helium',
+    desc: 'Google (Gemini Helium)',
   },
   googleGemini3Flash: {
     value: 'gemini-3-flash-preview',
