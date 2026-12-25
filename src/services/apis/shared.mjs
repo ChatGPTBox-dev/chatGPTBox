@@ -20,6 +20,10 @@ export function acknowledgePortStop(port, message) {
   try {
     port.postMessage({
       done: true,
+      // An ordinary Stop can arrive after another request has taken over the card.
+      ...(message.requestGenerationId === undefined
+        ? {}
+        : { requestGenerationId: message.requestGenerationId }),
       ...(message.stopGenerationId === undefined
         ? {}
         : { stoppedGenerationId: message.stopGenerationId }),
