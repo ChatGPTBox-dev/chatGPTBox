@@ -792,6 +792,10 @@ test('generateAnswersWithOpenAiApi uses max_completion_tokens for GPT-6 and omit
     ['chatgptApi6Sol', 'gpt-6-sol'],
     ['chatgptApi6Luna', 'gpt-6-luna'],
     ['chatgptApi6_1Sol', 'gpt-6.1-sol'],
+    ['chatgptApi6_1Terra', 'gpt-6.1-terra'],
+    ['chatgptApi6_2Astra', 'gpt-6.2-astra'],
+    ['chatgptApi6_2Sol', 'gpt-6.2-sol'],
+    ['chatgptApi6_3Astra', 'gpt-6.3-astra'],
   ]) {
     const newSession = {
       modelName,
@@ -2538,4 +2542,43 @@ test('generateAnswersWithOpenAICompatibleApi throws a contextual provider resolu
       return true
     },
   )
+})
+
+test('Google Gemini presets use the Google chat endpoint without custom sampling', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  const config = {
+    providerSecrets: { google: 'test-key' },
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 512,
+    temperatureOverrideEnabled: true,
+    temperature: 0.3,
+  }
+  for (const [modelName, model] of [
+    ['googleGemini4Hydrogen', 'gemini-4-hydrogen'],
+    ['googleGemini4Neon', 'gemini-4-neon'],
+    ['googleGemini4Carbon', 'gemini-4-carbon'],
+    ['googleGeminiHelium', 'gemini-helium'],
+  ]) {
+    await t.test(modelName, async (t) => {
+      const session = { modelName, conversationRecords: [], isRetry: false }
+      let request
+      t.mock.method(globalThis, 'fetch', async (url, init) => {
+        request = { url, body: JSON.parse(init.body) }
+        return createMockSseResponse([
+          'data: {"choices":[{"delta":{"content":"OK"},"finish_reason":"stop"}]}\n\n',
+        ])
+      })
+
+      await generateAnswersWithOpenAICompatibleApi(createFakePort(), 'Q', session, config)
+
+      assert.equal(
+        request.url,
+        'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions',
+      )
+      assert.equal(request.body.model, model)
+      assert.equal(request.body.max_tokens, 512)
+      assert.equal(Object.hasOwn(request.body, 'temperature'), false)
+      assert.equal(session.conversationRecords.at(-1).answer, 'OK')
+    })
+  }
 })

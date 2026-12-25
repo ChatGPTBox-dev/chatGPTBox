@@ -1,7 +1,11 @@
+import { isInternalStorageKey } from '../services/storage-keys.mjs'
+
 export function createConfigStorageListener(setConfig, ignoreSession = true) {
   return (changes) => {
-    const changedKeys = Object.keys(changes)
-    if (ignoreSession && changedKeys.length === 1 && changedKeys[0] === 'sessions') return
+    const changedKeys = Object.keys(changes).filter(
+      (key) => !isInternalStorageKey(key) && (!ignoreSession || key !== 'sessions'),
+    )
+    if (changedKeys.length === 0) return
 
     const configUpdate = Object.create(null)
     for (const key of changedKeys) {

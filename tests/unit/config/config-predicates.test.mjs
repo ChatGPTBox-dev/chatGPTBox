@@ -57,6 +57,9 @@ const representativeChatgptApiModelNames = [
   'chatgptApi6Luna',
   'chatgptApi6_1Sol',
   'chatgptApi6_1Terra',
+  'chatgptApi6_2Astra',
+  'chatgptApi6_2Sol',
+  'chatgptApi6_3Astra',
 ]
 const representativeGptCompletionApiModelNames = ['gptApiInstruct']
 const representativeClaudeApiModelNames = [
@@ -104,6 +107,13 @@ test('Claude defaults use Haiku 5.5 and keep Haiku 4.5 selectable', () => {
   assert.equal(defaultApiModeIds.includes('claudeHaiku55Api'), true)
   assert.equal(defaultApiModeIds.includes('claudeHaiku45Api'), false)
   assert.ok(claudeApiModelKeys.includes('claudeHaiku45Api'))
+})
+
+test('AI/ML defaults expose one current AI/ML preset', () => {
+  const aimlDefaults = defaultApiModeIds.filter((modelName) => aimlApiModelKeys.includes(modelName))
+  assert.deepEqual(aimlDefaults, ['aiml_openai_gpt_6_1_sol'])
+  assert.equal(isUsingAimlApiModel({ modelName: aimlDefaults[0] }), true)
+  assert.equal(Models[aimlDefaults[0]].value, 'openai/gpt-6.1-sol')
 })
 
 test('getNavigatorLanguage returns zh-Hant for zh-TW style locales', () => {
