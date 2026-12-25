@@ -792,6 +792,10 @@ test('generateAnswersWithOpenAiApi uses max_completion_tokens for GPT-6 and omit
     ['chatgptApi6Sol', 'gpt-6-sol'],
     ['chatgptApi6Luna', 'gpt-6-luna'],
     ['chatgptApi6_1Sol', 'gpt-6.1-sol'],
+    ['chatgptApi6_1Terra', 'gpt-6.1-terra'],
+    ['chatgptApi6_2Astra', 'gpt-6.2-astra'],
+    ['chatgptApi6_2Sol', 'gpt-6.2-sol'],
+    ['chatgptApi6_3Astra', 'gpt-6.3-astra'],
   ]) {
     const newSession = {
       modelName,

@@ -57,6 +57,9 @@ const representativeChatgptApiModelNames = [
   'chatgptApi6Luna',
   'chatgptApi6_1Sol',
   'chatgptApi6_1Terra',
+  'chatgptApi6_2Astra',
+  'chatgptApi6_2Sol',
+  'chatgptApi6_3Astra',
 ]
 const representativeGptCompletionApiModelNames = ['gptApiInstruct']
 const representativeClaudeApiModelNames = [
