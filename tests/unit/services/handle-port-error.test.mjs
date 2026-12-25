@@ -12,6 +12,10 @@ import {
   INVALID_API_ENDPOINT,
 } from '../../../src/utils/fetch-sse.mjs'
 import { formatErrorMessage, formatErrorText } from '../../../src/utils/error-text.mjs'
+import {
+  createMaxResponseTokenLengthError,
+  MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY,
+} from '../../../src/services/apis/shared.mjs'
 import { createFakePort } from '../helpers/port.mjs'
 
 test('claimLatestPortSessionRequest supersedes pending requests on the same port', () => {
@@ -136,6 +140,24 @@ test('handlePortError distinguishes an interrupted API response stream', (t) => 
       formatDetail('Browser message: %s', message),
     ].join('\n\n'),
   )
+})
+
+test('handlePortError translates token-limit errors with interpolation', (t) => {
+  t.mock.method(console, 'error', () => {})
+  const port = createFakePort()
+  const translateTokenLimitError = (key, params) => {
+    assert.equal(key, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+    return `Translated token limit ${params.maxTokens}`
+  }
+
+  handlePortError(
+    { modelName: 'chatgptApi4oMini' },
+    port,
+    createMaxResponseTokenLengthError(256),
+    translateTokenLimitError,
+  )
+
+  assert.deepEqual(port.postedMessages, [{ error: 'Translated token limit 256' }])
 })
 
 test('handlePortError formats HTML as fenced code in fetch failure details', (t) => {
