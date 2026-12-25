@@ -81,7 +81,7 @@
     "@babel/preset-env": "^7.24.7",
     "@types/archiver": "^5.3.4",
     "@types/fs-extra": "^11.0.4",
-    "@types/jsdom": "^21.1.7",
+    "@types/jsdom": "^28.0.3",
     "@types/webextension-polyfill": "^0.10.7",
     "archiver": "^5.3.2",
     "babel-loader": "^9.2.1",
