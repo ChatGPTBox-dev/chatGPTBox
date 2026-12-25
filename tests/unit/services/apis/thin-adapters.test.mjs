@@ -3,6 +3,7 @@ import { beforeEach, test } from 'node:test'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
 
+import { openRouterApiModelKeys } from '../../../../src/config/index.mjs'
 import { generateAnswersWithOpenAICompatibleApi } from '../../../../src/services/apis/openai-api.mjs'
 
 const setStorage = (values) => {
@@ -167,4 +168,66 @@ test('chatglm-api: reads chatglmApiKey from config', async (t) => {
   await generateAnswersWithOpenAICompatibleApi(port, 'Q', session, config)
 
   assert.equal(capturedInit.headers.Authorization, 'Bearer glm-secret')
+})
+
+test('OpenRouter chat presets use their published IDs and token limits', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  const config = {
+    ...commonStorage,
+    temperatureOverrideEnabled: true,
+    providerSecrets: { openrouter: 'or-key' },
+  }
+
+  for (const [itemName, model] of [
+    ['openRouter_openai_gpt_6_3_astra', 'openai/gpt-6.3-astra'],
+    ['openRouter_openai_gpt_6_2_astra', 'openai/gpt-6.2-astra'],
+    ['openRouter_openai_gpt_6_2_astra_pro', 'openai/gpt-6.2-astra-pro'],
+    ['openRouter_openai_gpt_6_2_sol', 'openai/gpt-6.2-sol'],
+    ['openRouter_openai_gpt_6_2_sol_pro', 'openai/gpt-6.2-sol-pro'],
+    ['openRouter_openai_gpt_6_1_sol', 'openai/gpt-6.1-sol'],
+    ['openRouter_openai_gpt_6_1_sol_pro', 'openai/gpt-6.1-sol-pro'],
+    ['openRouter_openai_gpt_6_1_terra', 'openai/gpt-6.1-terra'],
+    ['openRouter_openai_gpt_6_1_terra_pro', 'openai/gpt-6.1-terra-pro'],
+    ['openRouter_openai_gpt_6_astra', 'openai/gpt-6-astra'],
+    ['openRouter_openai_gpt_6_astra_pro', 'openai/gpt-6-astra-pro'],
+    ['openRouter_openai_gpt_6_sol', 'openai/gpt-6-sol'],
+    ['openRouter_openai_gpt_6_sol_pro', 'openai/gpt-6-sol-pro'],
+    ['openRouter_openai_gpt_6_luna', 'openai/gpt-6-luna'],
+    ['openRouter_openai_gpt_6_luna_pro', 'openai/gpt-6-luna-pro'],
+    ['openRouter_anthropic_claude_fable5_2', 'anthropic/claude-fable-5.2'],
+    ['openRouter_anthropic_claude_fable5_1', 'anthropic/claude-fable-5.1'],
+    ['openRouter_anthropic_claude_fable5', 'anthropic/claude-fable-5'],
+    ['openRouter_anthropic_claude_opus5_6', 'anthropic/claude-opus-5.6'],
+    ['openRouter_anthropic_claude_opus5_5', 'anthropic/claude-opus-5.5'],
+    ['openRouter_anthropic_claude_opus5', 'anthropic/claude-opus-5'],
+    ['openRouter_anthropic_claude_sonnet5_6', 'anthropic/claude-sonnet-5.6'],
+    ['openRouter_anthropic_claude_sonnet5_5', 'anthropic/claude-sonnet-5.5'],
+    ['openRouter_anthropic_claude_sonnet5', 'anthropic/claude-sonnet-5'],
+    ['openRouter_anthropic_claude_haiku5_5', 'anthropic/claude-haiku-5.5'],
+    ['openRouter_google_gemini_4_carbon', 'google/gemini-4-carbon'],
+    ['openRouter_google_gemini_4_neon', 'google/gemini-4-neon'],
+    ['openRouter_google_gemini_helium', 'google/gemini-helium'],
+    ['openRouter_google_gemini_4_hydrogen', 'google/gemini-4-hydrogen'],
+    ['openRouter_google_gemini_3_8_flash', 'google/gemini-3.8-flash'],
+    ['openRouter_google_gemini_3_5_flash_lite', 'google/gemini-3.5-flash-lite'],
+  ]) {
+    await t.test(model, async (t) => {
+      assert.ok(openRouterApiModelKeys.includes(itemName))
+      const session = makeSession({ groupName: 'openRouterApiModelKeys', itemName })
+      let body
+      t.mock.method(globalThis, 'fetch', async (url, init) => {
+        assert.equal(url, 'https://openrouter.ai/api/v1/chat/completions')
+        body = JSON.parse(init.body)
+        return createMockSseResponse(sseChunks)
+      })
+
+      await generateAnswersWithOpenAICompatibleApi(createFakePort(), 'Q', session, config)
+
+      assert.equal(body.model, model)
+      assert.equal(body.max_tokens, commonStorage.maxResponseTokenLength)
+      assert.equal(Object.hasOwn(body, 'max_completion_tokens'), false)
+      assert.equal(Object.hasOwn(body, 'temperature'), false)
+      assert.equal(session.conversationRecords.at(-1).answer, 'OK')
+    })
+  }
 })
