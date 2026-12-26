@@ -30,6 +30,10 @@
     "lint"
   ],
   "overrides": {
+    "svgo": {
+      "css-select": "7.0.0",
+      "css-what": "8.1.0"
+    },
     "pre-commit": {
       "cross-spawn": "7.1.2"
     },
