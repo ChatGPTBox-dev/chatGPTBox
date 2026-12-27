@@ -132,6 +132,15 @@ const ThinkComponent = ({ node, children, ...props }) => {
   )
 }
 
+// rehype-katex 7 replaces language-math blocks, bypassing Pre and its code controls.
+function keepMathFencesAsCode() {
+  return function walk(node) {
+    // Match the first language token, including spaces or tabs decoded from entities.
+    if (node.type === 'code' && /^math(?:[ \t]|$)/.test(node.lang ?? '')) node.lang = 'plaintext'
+    node.children?.forEach(walk)
+  }
+}
+
 /** Render Markdown with on-demand KaTeX fonts. */
 export function MarkdownRender(props) {
   return (
@@ -200,7 +209,7 @@ export function MarkdownRender(props) {
           'think',
         ]}
         unwrapDisallowed={true}
-        remarkPlugins={[remarkMath, remarkGfm, remarkBreaks]}
+        remarkPlugins={[remarkMath, remarkGfm, remarkBreaks, keepMathFencesAsCode]}
         rehypePlugins={[
           rehypeKatex,
           rehypeRaw,
