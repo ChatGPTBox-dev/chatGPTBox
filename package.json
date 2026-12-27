@@ -1,7 +1,7 @@
 {
   "name": "chatgptbox",
   "engines": {
-    "node": ">=22"
+    "node": ">=22.12.0"
   },
   "scripts": {
     "build": "node build.mjs --production",
@@ -40,6 +40,12 @@
     "test-exclude": {
       "glob": "14.0.6",
       "minimatch": "11.0.24"
+    },
+    "micromark-extension-math": {
+      "katex": "$katex"
+    },
+    "rehype-katex": {
+      "katex": "$katex"
     }
   },
   "dependencies": {
@@ -56,7 +62,7 @@
     "gpt-3-encoder": "^1.1.4",
     "i18next": "^27.2.17",
     "js-sha3": "^0.9.3",
-    "katex": "^0.16.11",
+    "katex": "^0.19.2",
     "lodash-es": "^4.17.21",
     "parse5": "^6.0.1",
     "preact": "^10.22.1",
