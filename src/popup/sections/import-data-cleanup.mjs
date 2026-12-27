@@ -145,10 +145,6 @@ export function prepareImportData(data) {
   ) {
     normalizedData[RECOVERED_TOKEN_KEY] = null
   }
-  // Without its own save time the token would take the old entry's, which may be past the age limit.
-  if (Object.hasOwn(data, 'accessToken') && !Object.hasOwn(data, 'tokenSavedOn')) {
-    normalizedData.tokenSavedOn = Date.now()
-  }
 
   if (Object.hasOwn(normalizedData, 'modelName')) {
     normalizedData.modelName = canonicalizeModelKey(normalizedData.modelName)

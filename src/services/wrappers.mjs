@@ -1,4 +1,5 @@
 import {
+  CLEARED_TOKEN_SAVED_ON_KEY,
   clearOldAccessToken,
   getUserConfig,
   isUsingBingWebModel,
@@ -59,14 +60,21 @@ const SESSION_REFRESH_TIMEOUT = 10 * 1000
 // The cached `accessToken` entry, recovery's replacement for that entry (same save time, and the
 // same token unless the age-based clear emptied it), if any, and the token to send: the
 // replacement until it expires, else the cached token. A replacement ages from its own recovery,
-// not from the entry it replaced.
+// not from the entry it replaced. An emptied entry keeps the save time it had before the clear.
 // One storage read, so the entry and the replacement come from the same storage state.
 async function readCachedChatGptAccessToken() {
   const {
     accessToken,
-    tokenSavedOn,
+    tokenSavedOn: storedSavedOn,
+    [CLEARED_TOKEN_SAVED_ON_KEY]: clearedSavedOn = storedSavedOn,
     [RECOVERED_TOKEN_KEY]: recovered,
-  } = await Browser.storage.local.get(['accessToken', 'tokenSavedOn', RECOVERED_TOKEN_KEY])
+  } = await Browser.storage.local.get([
+    'accessToken',
+    'tokenSavedOn',
+    CLEARED_TOKEN_SAVED_ON_KEY,
+    RECOVERED_TOKEN_KEY,
+  ])
+  const tokenSavedOn = accessToken ? storedSavedOn : clearedSavedOn
   const replacement =
     recovered?.rejectedSavedOn === tokenSavedOn &&
     (!accessToken || recovered?.rejected === accessToken)
@@ -150,7 +158,7 @@ export async function refreshRejectedChatGptAccessToken(rejectedToken, rejectedT
   }
   if (token === rejectedToken) return
   const after = await readCachedChatGptAccessToken()
-  // The age-based clear empties the token but leaves the entry's save time, so it is no new save.
+  // The age-based clear empties the token but the entry's save time still matches: no new save.
   if (
     (after.accessToken && after.accessToken !== before.accessToken) ||
     after.tokenSavedOn !== before.tokenSavedOn ||

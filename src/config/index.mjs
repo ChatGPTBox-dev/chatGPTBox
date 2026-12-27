@@ -2351,11 +2351,23 @@ export async function setAccessToken(accessToken) {
 
 export const TOKEN_DURATION = 30 * 24 * 3600 * 1000
 
+// The save time of the entry that clearOldAccessToken emptied, which a recovery record may still
+// refer to. Only meaningful while `accessToken` is empty.
+export const CLEARED_TOKEN_SAVED_ON_KEY = 'chatgptClearedTokenSavedOn'
+
 export async function clearOldAccessToken() {
-  const duration = Date.now() - (await getUserConfig()).tokenSavedOn
+  const {
+    accessToken,
+    tokenSavedOn = 0,
+    [CLEARED_TOKEN_SAVED_ON_KEY]: clearedSavedOn = tokenSavedOn,
+  } = await Browser.storage.local.get(['accessToken', 'tokenSavedOn', CLEARED_TOKEN_SAVED_ON_KEY])
+  const duration = Date.now() - tokenSavedOn
   if (duration > TOKEN_DURATION) {
-    // Only the token: recovery may store a replacement for this entry at any moment, and the
-    // save time still ties it to the entry.
-    await setUserConfig({ accessToken: '' })
+    // Leaves the recovery record alone: recovery may store a replacement at any moment.
+    await setUserConfig({
+      accessToken: '',
+      tokenSavedOn: Date.now(),
+      [CLEARED_TOKEN_SAVED_ON_KEY]: accessToken ? tokenSavedOn : clearedSavedOn,
+    })
   }
 }
