@@ -2354,6 +2354,8 @@ export const TOKEN_DURATION = 30 * 24 * 3600 * 1000
 export async function clearOldAccessToken() {
   const duration = Date.now() - (await getUserConfig()).tokenSavedOn
   if (duration > TOKEN_DURATION) {
-    await setAccessToken('')
+    // Only the token: recovery may store a replacement for this entry at any moment, and the
+    // save time still ties it to the entry.
+    await setUserConfig({ accessToken: '' })
   }
 }

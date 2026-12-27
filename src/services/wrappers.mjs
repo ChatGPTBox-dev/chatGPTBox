@@ -56,10 +56,10 @@ async function fetchChatGptSessionAccessToken(signal) {
 // tries again.
 const SESSION_REFRESH_TIMEOUT = 10 * 1000
 
-// The cached `accessToken` entry, and the token to send: recovery's replacement while the
-// cached entry (token and save time) is the one it replaced and the replacement has not
-// expired, else the cached token. A replacement ages from its own recovery, not from the
-// entry it replaced.
+// The cached `accessToken` entry, recovery's replacement for that entry (same save time, and the
+// same token unless the age-based clear emptied it), if any, and the token to send: the
+// replacement until it expires, else the cached token. A replacement ages from its own recovery,
+// not from the entry it replaced.
 // One storage read, so the entry and the replacement come from the same storage state.
 async function readCachedChatGptAccessToken() {
   const {
@@ -67,14 +67,19 @@ async function readCachedChatGptAccessToken() {
     tokenSavedOn,
     [RECOVERED_TOKEN_KEY]: recovered,
   } = await Browser.storage.local.get(['accessToken', 'tokenSavedOn', RECOVERED_TOKEN_KEY])
-  const isReplaced =
-    !!accessToken &&
-    recovered?.rejected === accessToken &&
-    recovered.rejectedSavedOn === tokenSavedOn &&
-    Date.now() - recovered.savedOn <= TOKEN_DURATION
-  return isReplaced
-    ? { accessToken, tokenSavedOn, token: recovered.token, isReplaced }
-    : { accessToken, tokenSavedOn, token: accessToken, isReplaced }
+  const replacement =
+    recovered?.rejectedSavedOn === tokenSavedOn &&
+    (!accessToken || recovered?.rejected === accessToken)
+      ? recovered?.token
+      : undefined
+  const isReplaced = !!replacement && Date.now() - recovered.savedOn <= TOKEN_DURATION
+  return {
+    accessToken,
+    tokenSavedOn,
+    replacement,
+    isReplaced,
+    token: isReplaced ? replacement : accessToken,
+  }
 }
 
 /**
@@ -115,7 +120,8 @@ export async function getChatGptAccessToken() {
  */
 export async function refreshRejectedChatGptAccessToken(rejectedToken, rejectedTokenSavedOn) {
   const before = await readCachedChatGptAccessToken()
-  if (before.token !== rejectedToken) return
+  // A replacement that expired after it was sent is still the token that was rejected.
+  if (rejectedToken !== before.token && rejectedToken !== before.replacement) return
   if (rejectedTokenSavedOn !== undefined && before.tokenSavedOn !== rejectedTokenSavedOn) return
   const controller = new AbortController()
   let timer
@@ -136,10 +142,11 @@ export async function refreshRejectedChatGptAccessToken(rejectedToken, rejectedT
   }
   if (token === rejectedToken) return
   const after = await readCachedChatGptAccessToken()
+  // The age-based clear empties the token but leaves the entry's save time, so it is no new save.
   if (
-    after.accessToken !== before.accessToken ||
+    (after.accessToken && after.accessToken !== before.accessToken) ||
     after.tokenSavedOn !== before.tokenSavedOn ||
-    after.token !== before.token
+    after.replacement !== before.replacement
   )
     return
   await Browser.storage.local.set({
