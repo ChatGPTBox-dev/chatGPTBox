@@ -68,7 +68,7 @@ const sources = {
   'test:browser': `
     const event = { addListener() {}, removeListener() {} }
     export default {
-      runtime: { onMessage: event, sendMessage: async () => {} },
+      runtime: { onMessage: globalThis.__SELECTION_TOOLBAR_TEST__.onMessage, sendMessage: async () => {} },
       storage: { onChanged: event },
     }
   `,
