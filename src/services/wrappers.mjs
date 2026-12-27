@@ -95,7 +95,15 @@ export async function getChatGptAccessTokenEntry() {
   if (token) {
     return { token, tokenSavedOn }
   } else {
-    const accessToken = await fetchChatGptSessionAccessToken()
+    let accessToken
+    try {
+      accessToken = await fetchChatGptSessionAccessToken()
+    } catch (error) {
+      // Recovery may have stored a replacement since the read above.
+      const latest = await readCachedChatGptAccessToken()
+      if (latest.isReplaced) return { token: latest.token, tokenSavedOn: latest.tokenSavedOn }
+      throw error
+    }
     return { token: accessToken, tokenSavedOn: await setAccessToken(accessToken) }
   }
 }
