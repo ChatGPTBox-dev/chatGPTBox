@@ -372,6 +372,26 @@ test('a same-token save while the conversation request is pending takes preceden
   assert.deepEqual(fetchMock.conversationBearers(), ['expired-token', 'expired-token'])
 })
 
+test('a backup restoring the same token with an older save time is not replaced', async (t) => {
+  const { tokenSavedOn } = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  const fetchMock = mockChatgptFetch(t, {
+    conversation: async () => {
+      // The backup is imported before the 401 arrives.
+      await importDataIntoStorage(Browser.storage.local, {
+        accessToken: 'expired-token',
+        tokenSavedOn: tokenSavedOn - 1000,
+      })
+      return jsonResponse(tokenExpiredBody, 401)
+    },
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+
+  assert.equal(fetchMock.sessionRequests(), 0)
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'expired-token')
+})
+
 test('a lookup after a same-token save does not let recovery replace it', async (t) => {
   let conversations = 0
   const fetchMock = mockChatgptFetch(t, {
@@ -480,6 +500,30 @@ test('the replacement ages from its recovery, not from the token it replaced', a
   assert.equal(fetchMock.sessionRequests(), 2)
 })
 
+test('an expired replacement is not used when the replaced entry is saved in the future', async (t) => {
+  const TOKEN_DURATION = 30 * 24 * 3600 * 1000
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  // The entry's save time is ahead of the clock, so its age-based clear runs after the
+  // replacement has expired.
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: now + 60 * 1000 })
+  let sessionToken = 'session-token'
+  const fetchMock = mockChatgptFetch(t, {
+    session: () => jsonResponse({ accessToken: sessionToken }),
+  })
+
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  now += TOKEN_DURATION
+  assert.equal(await getChatGptAccessToken(), 'session-token')
+  now += 1
+  assert.equal(await getChatGptAccessToken(), 'expired-token')
+
+  sessionToken = 'new-session-token'
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(fetchMock.sessionRequests(), 2)
+  assert.equal(await getChatGptAccessToken(), 'new-session-token')
+})
+
 test('a rejected replacement token is replaced again', async (t) => {
   let sessionToken = 'session-token'
   const fetchMock = mockChatgptFetch(t, {
@@ -496,11 +540,16 @@ test('a rejected replacement token is replaced again', async (t) => {
 })
 
 test('session recovery does not run the age-based clear', async (t) => {
-  // The cached token is older than the 30-day limit: an age-based clear would erase it,
-  // and with it a token another context saves between that check and the write.
+  // The cached token passes the 30-day limit after the lookup: an age-based clear would erase
+  // it, and with it a token another context saves between that check and the write.
+  const TOKEN_DURATION = 30 * 24 * 3600 * 1000
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const tokenSavedOn = now - TOKEN_DURATION + 1000
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn })
   const fetchMock = mockChatgptFetch(t, { session: () => jsonResponse({}) })
   const entry = await getChatGptAccessTokenEntry()
-  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: 0 })
+  now += 2000
 
   await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
 
@@ -510,7 +559,7 @@ test('session recovery does not run the age-based clear', async (t) => {
       accessToken: globalThis.__TEST_BROWSER_SHIM__.getStorage().accessToken,
       tokenSavedOn: globalThis.__TEST_BROWSER_SHIM__.getStorage().tokenSavedOn,
     },
-    { accessToken: 'expired-token', tokenSavedOn: 0 },
+    { accessToken: 'expired-token', tokenSavedOn },
   )
 })
 
@@ -518,17 +567,17 @@ test('a session response repeating the rejected token does not renew its cache a
   const fetchMock = mockChatgptFetch(t, {
     session: () => jsonResponse({ accessToken: 'expired-token' }),
   })
-  const entry = await getChatGptAccessTokenEntry()
-  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: 1000 })
+  const savedOn = Date.now() - 1000
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: savedOn })
 
-  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
 
   assert.equal(fetchMock.sessionRequests(), 1)
   const { accessToken, tokenSavedOn, chatgptRecoveredAccessToken } =
     globalThis.__TEST_BROWSER_SHIM__.getStorage()
   assert.deepEqual(
     { accessToken, tokenSavedOn, chatgptRecoveredAccessToken },
-    { accessToken: 'expired-token', tokenSavedOn: 1000, chatgptRecoveredAccessToken: undefined },
+    { accessToken: 'expired-token', tokenSavedOn: savedOn, chatgptRecoveredAccessToken: undefined },
   )
 })
 
