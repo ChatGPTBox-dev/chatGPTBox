@@ -486,8 +486,11 @@ async function prepareForRightClickMenu() {
     console.debug(`[content] Context menu opened at X: ${menuX}, Y: ${menuY}`)
   })
 
-  Browser.runtime.onMessage.addListener(async (message) => {
-    if (message.type === 'CREATE_CHAT') {
+  // IndependentPanel also loads this script. A Promise for an unrelated message
+  // can win the race with the background's reply to another panel.
+  Browser.runtime.onMessage.addListener((message) => {
+    if (message.type !== 'CREATE_CHAT') return
+    return (async () => {
       console.log('[content] Received CREATE_CHAT message:', message)
       try {
         const data = message.data
@@ -541,7 +544,7 @@ async function prepareForRightClickMenu() {
       } catch (error) {
         console.error('[content] Error processing CREATE_CHAT message:', error, message)
       }
-    }
+    })()
   })
 }
 
@@ -961,7 +964,7 @@ async function run() {
       })
       .catch((err) => console.error('[content] Error setting preferred language:', err))
 
-    Browser.runtime.onMessage.addListener(async (message) => {
+    Browser.runtime.onMessage.addListener((message) => {
       console.debug('[content] Received runtime message:', message)
       try {
         if (message.type === 'CHANGE_LANG') {
