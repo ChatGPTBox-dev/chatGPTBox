@@ -891,6 +891,35 @@ test('isApiModeSelected matches via apiMode JSON comparison', () => {
   assert.equal(isApiModeSelected(different, configOrSession), false)
 })
 
+test('a hidden custom name does not change the selected built-in preset', () => {
+  const preset = modelNameToApiMode('chatgptApi5_5')
+  const edited = { ...preset, customName: 'draft' }
+  const selected = { apiMode: preset }
+  const pick = (rows, apiMode = preset) =>
+    getUniquelySelectedApiModeIndex(rows, { apiMode }, { sessionCompat: true })
+  assert.equal(isApiModeSelected(edited, selected), false)
+  assert.equal(getUniquelySelectedApiModeIndex([edited], selected), 0)
+  assert.equal(pick([preset, edited], { ...edited, active: false }), 1)
+  assert.equal(pick([edited, edited]), -1)
+
+  const saved = { ...preset, customUrl: 'https://a.example' }
+  const rows = [
+    { ...saved, customName: 'draft' },
+    { ...preset, customUrl: 'https://b.example' },
+  ]
+  assert.equal(pick([edited, preset], saved), 1)
+  const renamed = { ...preset, providerId: 'new', legacyProviderIds: ['old'] }
+  assert.equal(
+    pick([renamed, { ...renamed, customName: 'draft' }], { ...edited, providerId: 'old' }),
+    1,
+  )
+  assert.equal(pick(rows, saved), 0)
+  assert.equal(pick([...rows, saved], saved), 2)
+
+  const custom = { ...edited, isCustom: true, itemName: 'custom' }
+  assert.equal(pick([custom], { ...custom, customName: 'other' }), -1)
+})
+
 test('isApiModeSelected falls back to modelName when apiMode is absent', () => {
   const apiMode = {
     groupName: 'bingWebModelKeys',

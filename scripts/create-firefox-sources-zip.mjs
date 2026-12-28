@@ -47,7 +47,7 @@ export function shouldExcludeSourcePath(relativePath) {
   const normalized = relativePath.replaceAll('\\', '/')
   const [firstPart] = normalized.split('/')
   if (EXCLUDED_ROOTS.has(firstPart)) return true
-  return normalized.endsWith('.zip')
+  return normalized === 'safari/dmg-layout.DS_Store' || normalized.endsWith('.zip')
 }
 
 async function collectFiles(rootDir, relativePath) {

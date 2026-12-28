@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
-import { test } from 'node:test'
-import { t as translate } from 'i18next'
+import { before, test } from 'node:test'
+import i18n, { t as translate } from 'i18next'
 import {
   claimLatestPortSessionRequest,
   handlePortError,
@@ -13,6 +13,10 @@ import {
 } from '../../../src/utils/fetch-sse.mjs'
 import { formatErrorMessage, formatErrorText } from '../../../src/utils/error-text.mjs'
 import { createFakePort } from '../helpers/port.mjs'
+
+before(async () => {
+  await i18n.init({ lng: 'en', resources: { en: { translation: {} } } })
+})
 
 test('claimLatestPortSessionRequest supersedes pending requests on the same port', () => {
   const port = {}
@@ -39,7 +43,7 @@ function translateOrFallback(key) {
 }
 
 function formatDetail(key, value) {
-  return translateOrFallback(key).replace('%s', `\n\n${formatErrorText(value)}`)
+  return key.replace('%s', `\n\n${formatErrorText(value)}`)
 }
 
 test('handlePortError adds a neutral summary to Chromium fetch failures', (t) => {
@@ -58,8 +62,8 @@ test('handlePortError adds a neutral summary to Chromium fetch failures', (t) =>
   assert.deepEqual(port.postedMessages, [
     {
       error: [
-        translate('The browser could not complete the request to the API endpoint.'),
-        translate('Check the API endpoint URL and service availability, then try again.'),
+        'The browser could not complete the request to the API endpoint.',
+        'Check the API endpoint URL and service availability, then try again.',
         formatDetail('API endpoint: %s', 'https://api.example.com:8443'),
         formatDetail('Browser message: %s', 'Failed to fetch'),
       ].join('\n\n'),
@@ -84,8 +88,8 @@ test('handlePortError uses the same summary for Firefox fetch failures', (t) => 
   assert.equal(
     port.postedMessages[0].error,
     [
-      translate('The browser could not complete the request to the API endpoint.'),
-      translate('Check the API endpoint URL and service availability, then try again.'),
+      'The browser could not complete the request to the API endpoint.',
+      'Check the API endpoint URL and service availability, then try again.',
       formatDetail('API endpoint: %s', 'https://api.example.com'),
       formatDetail('Browser message: %s', message),
     ].join('\n\n'),
@@ -107,8 +111,8 @@ test('handlePortError reports an invalid API endpoint without exposing the malfo
   assert.equal(
     port.postedMessages[0].error,
     [
-      translate('The configured API endpoint URL is invalid.'),
-      translate('Check the API endpoint URL and service availability, then try again.'),
+      'The configured API endpoint URL is invalid.',
+      'Check the API endpoint URL and service availability, then try again.',
     ].join('\n\n'),
   )
 })
@@ -130,8 +134,8 @@ test('handlePortError distinguishes an interrupted API response stream', (t) => 
   assert.equal(
     port.postedMessages[0].error,
     [
-      translate('The response stream from the API endpoint was interrupted.'),
-      translate('Check the API endpoint URL and service availability, then try again.'),
+      'The response stream from the API endpoint was interrupted.',
+      'Check the API endpoint URL and service availability, then try again.',
       formatDetail('API endpoint: %s', 'https://api.example.com'),
       formatDetail('Browser message: %s', message),
     ].join('\n\n'),

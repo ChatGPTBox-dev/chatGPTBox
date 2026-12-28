@@ -523,15 +523,35 @@ export function getUniquelySelectedApiModeIndex(
 ) {
   if (!Array.isArray(apiModes) || apiModes.length === 0) return -1
 
+  // Ignore hidden drafts only in the picker. Editing or disabling a row
+  // still needs the exact saved identity.
+  const selectedMode = normalizeApiMode(configOrSession?.apiMode)
+  const preset =
+    selectedMode &&
+    !selectedMode.isCustom &&
+    !AlwaysCustomGroups.includes(selectedMode.groupName) &&
+    selectedMode.groupName !== 'bardWebModelKeys'
   const selectedIndexes = []
   for (const [index, apiMode] of apiModes.entries()) {
-    if (!isApiModeSelected(apiMode, configOrSession, { sessionCompat, geminiWebFallbackConfig }))
+    const candidate =
+      preset && apiMode ? { ...apiMode, customName: selectedMode.customName } : apiMode
+    if (!isApiModeSelected(candidate, configOrSession, { sessionCompat, geminiWebFallbackConfig }))
       continue
     selectedIndexes.push(index)
   }
 
+  if (preset && selectedIndexes.length > 1) {
+    const url = normalizeProviderEndpointUrl(selectedMode.customUrl)
+    const matches = selectedIndexes.filter(
+      (index) => url && normalizeProviderEndpointUrl(apiModes[index].customUrl) === url,
+    )
+    if (matches.length === 1) return matches[0]
+    const exact = (matches.length ? matches : selectedIndexes).filter((index) =>
+      isApiModeSelected(apiModes[index], configOrSession, { sessionCompat }),
+    )
+    return exact.length === 1 ? exact[0] : -1
+  }
   if (selectedIndexes.length === 1) return selectedIndexes[0]
-  const selectedMode = normalizeApiMode(configOrSession?.apiMode)
   if (selectedIndexes.length > 1 && selectedMode?.groupName === 'bardWebModelKeys') {
     const matchingRows = selectedIndexes.filter((index) => {
       const candidate = normalizeApiMode(apiModes[index])
