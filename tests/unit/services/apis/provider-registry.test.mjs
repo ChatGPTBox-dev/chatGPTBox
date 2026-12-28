@@ -96,6 +96,14 @@ test('resolveProviderIdForSession resolves legacy NVIDIA NIM preset keys', () =>
   )
 })
 
+test('resolveProviderIdForSession resolves legacy TrustedRouter preset keys', () => {
+  assert.equal(resolveProviderIdForSession({ modelName: 'trustedRouter_auto' }), 'trustedrouter')
+  assert.equal(
+    resolveProviderIdForSession({ modelName: 'trustedRouterApiModelKeys-custom' }),
+    'trustedrouter',
+  )
+})
+
 test('resolveProviderIdForSession does not treat raw Gemini model IDs as legacy presets', () => {
   assert.equal(resolveProviderIdForSession({ modelName: 'gemini-2.5-flash' }), null)
 })

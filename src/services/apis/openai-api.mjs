@@ -44,6 +44,12 @@ const OPENROUTER_ATTRIBUTION_HEADERS = {
   'X-OpenRouter-Categories': 'general-chat,writing-assistant',
 }
 
+const TRUSTEDROUTER_API_ORIGIN = 'https://api.trustedrouter.com'
+const TRUSTEDROUTER_ATTRIBUTION_HEADERS = {
+  'HTTP-Referer': 'https://github.com/ChatGPTBox-dev/chatGPTBox',
+  'X-Title': 'ChatGPTBox',
+}
+
 function hasOpenAICompatibleRuntimeConfig(config) {
   if (!config || typeof config !== 'object') return false
   return OPENAI_COMPATIBLE_RUNTIME_CONFIG_KEYS.every((key) => Object.hasOwn(config, key))
@@ -106,13 +112,16 @@ function resolveProviderRequestShapingId(request) {
   return request?.providerId
 }
 
-function getOpenRouterAttributionHeaders(requestUrl) {
+function getAttributionHeaders(requestUrl) {
+  let origin
   try {
-    if (new URL(requestUrl).origin !== OPENROUTER_API_ORIGIN) return {}
+    origin = new URL(requestUrl).origin
   } catch {
     return {}
   }
-  return OPENROUTER_ATTRIBUTION_HEADERS
+  if (origin === OPENROUTER_API_ORIGIN) return OPENROUTER_ATTRIBUTION_HEADERS
+  if (origin === TRUSTEDROUTER_API_ORIGIN) return TRUSTEDROUTER_ATTRIBUTION_HEADERS
+  return {}
 }
 
 function resolveOllamaKeepAliveBaseUrl(request) {
@@ -329,7 +338,7 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
     apiKey: request.apiKey,
     config: runtimeConfig,
     provider: providerRequestShapingId,
-    extraHeaders: getOpenRouterAttributionHeaders(request.requestUrl),
+    extraHeaders: getAttributionHeaders(request.requestUrl),
     allowLegacyResponseField: request.provider.allowLegacyResponseField,
   })
 

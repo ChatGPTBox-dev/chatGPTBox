@@ -146,3 +146,21 @@ test('omits OpenRouter attribution headers for third-party proxy endpoints', asy
   assert.equal(capturedInit.headers.Authorization, 'Bearer proxy-key')
   assertNoOpenRouterAttribution(capturedInit.headers)
 })
+
+test('adds only its own app attribution headers for built-in TrustedRouter requests', async (t) => {
+  const config = createConfig({ providerSecrets: { trustedrouter: 'tr-test' } })
+  const session = {
+    modelName: 'trustedRouter_auto',
+    conversationRecords: [],
+    isRetry: false,
+  }
+
+  const { capturedInput, capturedInit } = await captureRequest(t, config, session)
+
+  assert.equal(capturedInput, 'https://api.trustedrouter.com/v1/chat/completions')
+  assert.equal(capturedInit.headers.Authorization, 'Bearer tr-test')
+  assert.equal(capturedInit.headers['HTTP-Referer'], 'https://github.com/ChatGPTBox-dev/chatGPTBox')
+  assert.equal(capturedInit.headers['X-Title'], 'ChatGPTBox')
+  assert.equal(Object.hasOwn(capturedInit.headers, 'X-OpenRouter-Title'), false)
+  assert.equal(Object.hasOwn(capturedInit.headers, 'X-OpenRouter-Categories'), false)
+})

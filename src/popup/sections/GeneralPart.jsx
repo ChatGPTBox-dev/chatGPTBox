@@ -65,6 +65,8 @@ function getProviderApiKeySetupUrl(providerId) {
       return 'https://platform.moonshot.cn/console/api-keys'
     case 'mistral':
       return 'https://console.mistral.ai/api-keys'
+    case 'trustedrouter':
+      return 'https://trustedrouter.com/console/api-keys?utm_source=chatgptbox'
     default:
       return ''
   }
