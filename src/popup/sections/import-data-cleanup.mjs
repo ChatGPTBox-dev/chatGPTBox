@@ -144,6 +144,7 @@ export function prepareImportData(data) {
     ['accessToken', 'tokenSavedOn', RECOVERED_TOKEN_KEY].some((key) => Object.hasOwn(data, key))
   ) {
     normalizedData[RECOVERED_TOKEN_KEY] = null
+    normalizedData[CLEARED_TOKEN_SAVED_ON_KEY] = null
   }
 
   if (Object.hasOwn(normalizedData, 'modelName')) {
