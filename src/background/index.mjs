@@ -38,6 +38,7 @@ import {
 import '../_locales/i18n'
 import { openUrl } from '../utils/open-url'
 import {
+  handleChatGptTokenMessage,
   getBingAccessToken,
   getChatGptAccessToken,
   getChatGptAccessTokenEntry,
@@ -559,7 +560,7 @@ async function executeApi(
         }
       } else {
         console.debug('[background] No valid ChatGPT Tab ID found. Using direct API call.')
-        const { token: accessToken, tokenSavedOn } = await getChatGptAccessTokenEntry()
+        const { token: accessToken, ...tokenEntry } = await getChatGptAccessTokenEntry()
         if (!isLatestSessionRequest()) {
           console.debug('[background] Skipping a superseded direct ChatGPT Web session request.')
           return
@@ -569,7 +570,7 @@ async function executeApi(
           session.question,
           session,
           accessToken,
-          tokenSavedOn,
+          tokenEntry,
         )
       }
     } else if (isUsingClaudeWebModel(session)) {
@@ -628,6 +629,8 @@ Browser.runtime.onMessage.addListener(async (message, sender) => {
   console.debug('[background] Received message type:', message?.type, 'from sender:', sender?.id)
   try {
     switch (message.type) {
+      case 'CHATGPT_TOKEN_WRITE':
+        return handleChatGptTokenMessage(message.data, sender)
       case 'LOCAL_SESSION':
         return handleLocalSessionMessage(message.data, sender)
       case 'FEEDBACK': {

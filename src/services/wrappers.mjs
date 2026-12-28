@@ -4,9 +4,11 @@ import {
   getUserConfig,
   isUsingBingWebModel,
   isUsingClaudeWebModel,
+  queueTokenWrite,
   RECOVERED_TOKEN_KEY,
   setAccessToken,
   TOKEN_DURATION,
+  TOKEN_ENTRY_ID_KEY,
 } from '../config/index.mjs'
 import Browser from 'webextension-polyfill'
 import { getFixedT, t } from 'i18next'
@@ -66,79 +68,138 @@ async function readCachedChatGptAccessToken() {
   const {
     accessToken,
     tokenSavedOn: storedSavedOn,
-    [CLEARED_TOKEN_SAVED_ON_KEY]: clearedSavedOn = storedSavedOn,
+    [CLEARED_TOKEN_SAVED_ON_KEY]: clearedSavedOn,
+    [TOKEN_ENTRY_ID_KEY]: entryId,
     [RECOVERED_TOKEN_KEY]: recovered,
   } = await Browser.storage.local.get([
     'accessToken',
     'tokenSavedOn',
     CLEARED_TOKEN_SAVED_ON_KEY,
+    TOKEN_ENTRY_ID_KEY,
     RECOVERED_TOKEN_KEY,
   ])
-  const tokenSavedOn = accessToken ? storedSavedOn : clearedSavedOn
+  const cleared = accessToken === '' && clearedSavedOn != null
+  const tokenSavedOn = cleared ? clearedSavedOn : storedSavedOn
   const replacement =
+    recovered?.entryId === entryId &&
     recovered?.rejectedSavedOn === tokenSavedOn &&
-    (!accessToken || recovered?.rejected === accessToken)
+    (cleared || (!!accessToken && recovered?.rejected === accessToken))
       ? recovered?.token
       : undefined
-  const isReplaced = !!replacement && Date.now() - recovered.savedOn <= TOKEN_DURATION
+  // A backup can replace the primary while a cache miss is fetching a session.
+  // Check both ages on every read, including the reads after that fetch settles.
+  const now = Date.now()
+  const primaryExpired = now - (storedSavedOn ?? 0) > TOKEN_DURATION
+  const isReplaced = !!replacement && now - recovered.savedOn <= TOKEN_DURATION
   return {
     accessToken,
     tokenSavedOn,
+    entryId,
+    cleared,
     replacement,
     isReplaced,
-    token: isReplaced ? replacement : accessToken,
+    primaryExpired,
+    token: isReplaced ? replacement : primaryExpired ? undefined : accessToken,
   }
 }
 
-/**
- * The token to send, and the save time of the cache entry it came from. A conversation passes
- * that save time to refreshRejectedChatGptAccessToken if the token is rejected.
- * @returns {Promise<{ token: string, tokenSavedOn: number }>}
- */
+function sameEntry(a, b) {
+  return a.entryId === b.entryId && a.tokenSavedOn === b.tokenSavedOn
+}
+
+// Called in the background. The final comparison and write share the same queue as saves,
+// age-based cleanup and imports, including writes requested by other ChatGPT tabs.
+function commitChatGptToken({ action, token, before }) {
+  return queueTokenWrite(async () => {
+    if (action === 'clear') return clearOldAccessToken()
+    if (typeof token !== 'string' || !token) throw new Error('UNAUTHORIZED')
+    if (action === 'save') return setAccessToken(token)
+    if (!before || (action !== 'fill' && action !== 'recover')) throw new Error('UNAUTHORIZED')
+    const current = await readCachedChatGptAccessToken()
+    if (!sameEntry(current, before)) return
+    if (action === 'fill') {
+      if (!current.token) await setAccessToken(token)
+      return
+    }
+    if (
+      (!current.cleared && current.accessToken !== before.accessToken) ||
+      current.replacement !== before.replacement
+    )
+      return
+    await Browser.storage.local.set({
+      [RECOVERED_TOKEN_KEY]: {
+        entryId: current.entryId,
+        rejected: before.accessToken,
+        rejectedSavedOn: current.tokenSavedOn,
+        token,
+        savedOn: Date.now(),
+      },
+    })
+  })
+}
+
+export async function handleChatGptTokenMessage(data, sender) {
+  if (
+    !sender?.id ||
+    sender.id !== Browser.runtime.id ||
+    !sender.url?.startsWith('https://chatgpt.com/')
+  )
+    return false
+  try {
+    await commitChatGptToken(data)
+    return true
+  } catch {
+    // Never log or echo a token-bearing message on failure.
+    return false
+  }
+}
+
+export async function updateChatGptToken(data) {
+  if (globalThis.location?.hostname !== 'chatgpt.com') return commitChatGptToken(data)
+  // The tab still performs its own session fetch. Only the storage mutation runs in the background.
+  const ok = await Browser.runtime.sendMessage({ type: 'CHATGPT_TOKEN_WRITE', data })
+  if (ok !== true) throw new Error('UNAUTHORIZED')
+}
+
+function tokenEntry({ token, tokenSavedOn, entryId }) {
+  return { token, tokenSavedOn, entryId }
+}
+
 export async function getChatGptAccessTokenEntry() {
   const cached = await readCachedChatGptAccessToken()
-  if (cached.isReplaced) return { token: cached.token, tokenSavedOn: cached.tokenSavedOn }
-  await clearOldAccessToken()
-  const { token, tokenSavedOn } = await readCachedChatGptAccessToken()
-  if (token) {
-    return { token, tokenSavedOn }
-  } else {
-    let accessToken
-    try {
-      accessToken = await fetchChatGptSessionAccessToken()
-    } catch (error) {
-      // Recovery may have stored a replacement since the read above.
-      const latest = await readCachedChatGptAccessToken()
-      if (latest.isReplaced) return { token: latest.token, tokenSavedOn: latest.tokenSavedOn }
-      throw error
-    }
-    return { token: accessToken, tokenSavedOn: await setAccessToken(accessToken) }
+  if (cached.isReplaced) return tokenEntry(cached)
+  if (cached.primaryExpired) {
+    await updateChatGptToken({ action: 'clear' })
   }
+  const before = await readCachedChatGptAccessToken()
+  if (before.token) return tokenEntry(before)
+  let token
+  try {
+    token = await fetchChatGptSessionAccessToken()
+  } catch (error) {
+    const latest = await readCachedChatGptAccessToken()
+    if (latest.token) return tokenEntry(latest)
+    throw error
+  }
+  await updateChatGptToken({ action: 'fill', before, token })
+  const latest = await readCachedChatGptAccessToken()
+  if (!latest.token) throw new Error('UNAUTHORIZED')
+  return tokenEntry(latest)
 }
 
 export async function getChatGptAccessToken() {
   return (await getChatGptAccessTokenEntry()).token
 }
 
-/**
- * Replace a token that ChatGPT rejected with a fresh one from /api/auth/session.
- * The replacement is used only while the cached `accessToken` entry is the one it replaced,
- * so any save by the chatgpt.com content script, even of the same token, takes precedence.
- * Nothing is refreshed if the cache entry's save time, newer or older, is not the one read with
- * the rejected token (rejectedTokenSavedOn, from getChatGptAccessTokenEntry), and the result is
- * dropped if the cache changed while the session request was pending. It expires TOKEN_DURATION
- * after the recovery, like a saved token, and any later token save clears it.
- * A session request answered with HTTP 403 rejects with CLOUDFLARE, and one that fails before
- * its response arrives rejects with that network error; one that gives no readable token or
- * takes longer than SESSION_REFRESH_TIMEOUT rejects with UNAUTHORIZED.
- * @param {string} rejectedToken
- * @param {number} [rejectedTokenSavedOn]
- */
-export async function refreshRejectedChatGptAccessToken(rejectedToken, rejectedTokenSavedOn) {
+// The rejected request carries the identity read with its token. Legacy entries have no ID
+// until their first save or import, so also compare the original save time and token.
+export async function refreshRejectedChatGptAccessToken(rejectedToken, entry) {
   const before = await readCachedChatGptAccessToken()
-  // A replacement that expired after it was sent is still the token that was rejected.
-  if (rejectedToken !== before.token && rejectedToken !== before.replacement) return
-  if (rejectedTokenSavedOn !== undefined && before.tokenSavedOn !== rejectedTokenSavedOn) return
+  if (entry && !sameEntry(before, entry)) return
+  const clearedEntry = before.cleared && !before.replacement && entry?.tokenSavedOn != null
+  // The token may have aged out since it was sent.
+  const rejectedPrimary = !before.isReplaced && rejectedToken === before.accessToken
+  if (!clearedEntry && !rejectedPrimary && rejectedToken !== before.replacement) return
   const controller = new AbortController()
   let timer
   // The deadline covers the whole wait (cookies, request, body), not only the fetch.
@@ -157,22 +218,7 @@ export async function refreshRejectedChatGptAccessToken(rejectedToken, rejectedT
     clearTimeout(timer)
   }
   if (token === rejectedToken) return
-  const after = await readCachedChatGptAccessToken()
-  // The age-based clear empties the token but the entry's save time still matches: no new save.
-  if (
-    (after.accessToken && after.accessToken !== before.accessToken) ||
-    after.tokenSavedOn !== before.tokenSavedOn ||
-    after.replacement !== before.replacement
-  )
-    return
-  await Browser.storage.local.set({
-    [RECOVERED_TOKEN_KEY]: {
-      rejected: before.accessToken,
-      rejectedSavedOn: before.tokenSavedOn,
-      token,
-      savedOn: Date.now(),
-    },
-  })
+  await updateChatGptToken({ action: 'recover', before, token })
 }
 
 export async function getBingAccessToken() {

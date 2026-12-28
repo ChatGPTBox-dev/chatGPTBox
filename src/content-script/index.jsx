@@ -11,7 +11,6 @@ import {
   getUserConfig,
   isUsingChatgptWebModel,
   RECOVERED_TOKEN_KEY,
-  setAccessToken,
   setUserConfig,
 } from '../config/index.mjs'
 import {
@@ -28,7 +27,11 @@ import { getPreferredLanguage } from '../config/language.mjs'
 import '../_locales/i18n-react'
 import { changeLanguage } from 'i18next'
 import { initSession } from '../services/init-session.mjs'
-import { getChatGptAccessTokenEntry, registerPortListener } from '../services/wrappers.mjs'
+import {
+  getChatGptAccessTokenEntry,
+  registerPortListener,
+  updateChatGptToken,
+} from '../services/wrappers.mjs'
 import { generateAnswersWithChatgptWebApi } from '../services/apis/chatgpt-web.mjs'
 import WebJumpBackNotification from '../components/WebJumpBackNotification'
 import { getPortErrorMessage, shouldDelegatePortError } from './port-error.mjs'
@@ -677,7 +680,7 @@ async function overwriteAccessToken() {
     }
 
     if (data?.accessToken) {
-      await setAccessToken(data.accessToken)
+      await updateChatGptToken({ action: 'save', token: data.accessToken })
       console.log('[content] ChatGPT Access token has been set successfully from page data.')
     } else {
       console.warn('[content] No access token found in page data or fetch response.')
@@ -913,7 +916,7 @@ function ensureChatGptPortListenerRegistered() {
             '[content] Session is for ChatGPT Web Model, processing request for question:',
             session.question,
           )
-          const { token: accessToken, tokenSavedOn } = await getChatGptAccessTokenEntry()
+          const { token: accessToken, ...tokenEntry } = await getChatGptAccessTokenEntry()
           if (!isLatestSessionRequest()) {
             console.debug('[content] Skipping a superseded ChatGPT Web session request.')
             return
@@ -928,7 +931,7 @@ function ensureChatGptPortListenerRegistered() {
             session.question,
             session,
             accessToken,
-            tokenSavedOn,
+            tokenEntry,
           )
           console.log('[content] generateAnswersWithChatgptWebApi call completed.')
         } else {

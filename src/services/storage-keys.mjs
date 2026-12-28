@@ -1,4 +1,8 @@
-import { CLEARED_TOKEN_SAVED_ON_KEY, RECOVERED_TOKEN_KEY } from '../config/index.mjs'
+import {
+  CLEARED_TOKEN_SAVED_ON_KEY,
+  RECOVERED_TOKEN_KEY,
+  TOKEN_ENTRY_ID_KEY,
+} from '../config/index.mjs'
 
 export const GEMINI_CONTINUATION_STORAGE_PREFIX = 'geminiWebContinuation:'
 export const LOCAL_SESSION_IMPORT_STORAGE_PREFIX = 'localSessionImport:'
@@ -17,6 +21,7 @@ export function getStagedImportTimestamp(key) {
 export function isInternalStorageKey(key) {
   return (
     key === RECOVERED_TOKEN_KEY ||
+    key === TOKEN_ENTRY_ID_KEY ||
     key === CLEARED_TOKEN_SAVED_ON_KEY ||
     key.startsWith(GEMINI_CONTINUATION_STORAGE_PREFIX) ||
     key.startsWith(LOCAL_SESSION_IMPORT_STORAGE_PREFIX)

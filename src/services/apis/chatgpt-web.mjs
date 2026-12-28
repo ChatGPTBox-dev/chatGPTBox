@@ -170,7 +170,7 @@ function isOfficialChatGptWebUrl(apiUrl) {
 // readBody is only called for a custom endpoint: a chatgpt.com 401 is decided by its status, so
 // recovery starts even if the error body never finishes, and the unread body is cancelled
 // without waiting for the cancellation.
-async function throwIfSessionRejected(resp, readBody, apiUrl, accessToken, accessTokenSavedOn) {
+async function throwIfSessionRejected(resp, readBody, apiUrl, accessToken, tokenEntry) {
   if (resp.status !== 401) return
   if (isOfficialChatGptWebUrl(apiUrl)) {
     resp.body?.cancel().catch(() => {})
@@ -178,11 +178,11 @@ async function throwIfSessionRejected(resp, readBody, apiUrl, accessToken, acces
     const body = await readBody()
     if (body?.detail?.code !== 'token_expired' && body?.error?.code !== 'token_expired') return
   }
-  await refreshRejectedChatGptAccessToken(accessToken, accessTokenSavedOn)
+  await refreshRejectedChatGptAccessToken(accessToken, tokenEntry)
   throw new Error('UNAUTHORIZED')
 }
 
-export async function sendWebsocketConversation(accessToken, options, accessTokenSavedOn) {
+export async function sendWebsocketConversation(accessToken, options, tokenEntry) {
   const apiUrl = (await getUserConfig()).customChatGptWebApiUrl
   const resp = await fetch(`${apiUrl}/backend-api/conversation`, options)
   let parseError
@@ -192,7 +192,7 @@ export async function sendWebsocketConversation(accessToken, options, accessToke
       parseError = error
       return {}
     }))
-  await throwIfSessionRejected(resp, readBody, apiUrl, accessToken, accessTokenSavedOn)
+  await throwIfSessionRejected(resp, readBody, apiUrl, accessToken, tokenEntry)
   const response = await readBody()
   if (parseError) throw parseError
   console.debug(`request: ws /conversation`, response)
@@ -247,14 +247,14 @@ export async function registerWebsocket(accessToken) {
  * @param {string} question
  * @param {Session} session
  * @param {string} accessToken
- * @param {number} [accessTokenSavedOn] save time of the cache entry accessToken came from
+ * @param {{tokenSavedOn?: number, entryId?: string}} [tokenEntry] identity of the cached token
  */
 export async function generateAnswersWithChatgptWebApi(
   port,
   question,
   session,
   accessToken,
-  accessTokenSavedOn,
+  tokenEntry,
 ) {
   let wsCallback
   let cleanController = () => {}
@@ -425,7 +425,7 @@ export async function generateAnswersWithChatgptWebApi(
       const { conversationId, wsRequestId } = await sendWebsocketConversation(
         accessToken,
         options,
-        accessTokenSavedOn,
+        tokenEntry,
       )
       if (controller.signal.aborted) {
         removeWebsocketCallback()
@@ -486,7 +486,7 @@ export async function generateAnswersWithChatgptWebApi(
             readBody,
             config.customChatGptWebApiUrl,
             accessToken,
-            accessTokenSavedOn,
+            tokenEntry,
           )
           const error = await readBody()
           throw new Error(

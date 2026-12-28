@@ -10,6 +10,10 @@ register('./tests/setup/chatgpt-web-loader-hooks.mjs', pathToFileURL(cwd() + '/'
 let generateAnswersWithChatgptWebApi
 let getChatGptAccessToken
 let getChatGptAccessTokenEntry
+let handleChatGptTokenMessage
+let updateChatGptToken
+let clearOldAccessToken
+let TOKEN_DURATION
 let setAccessToken
 let importDataIntoStorage
 let prepareExportData
@@ -18,10 +22,14 @@ let Browser
 before(async () => {
   const chatgptWeb = await import('../../../../src/services/apis/chatgpt-web.mjs')
   generateAnswersWithChatgptWebApi = chatgptWeb.generateAnswersWithChatgptWebApi
-  ;({ setAccessToken } = await import('../../../../src/config/index.mjs'))
+  ;({ clearOldAccessToken, setAccessToken, TOKEN_DURATION } = await import(
+    '../../../../src/config/index.mjs'
+  ))
   const wrappers = await import('../../../../src/services/wrappers.mjs')
   getChatGptAccessToken = wrappers.getChatGptAccessToken
   getChatGptAccessTokenEntry = wrappers.getChatGptAccessTokenEntry
+  handleChatGptTokenMessage = wrappers.handleChatGptTokenMessage
+  updateChatGptToken = wrappers.updateChatGptToken
   ;({ importDataIntoStorage, prepareExportData } = await import(
     '../../../../src/popup/sections/import-data-cleanup.mjs'
   ))
@@ -87,13 +95,13 @@ function mockChatgptFetch(
 
 // Sends with the token getChatGptAccessToken hands out, as the background and the tab do.
 const generate = async (entry) => {
-  const { token, tokenSavedOn } = entry ?? (await getChatGptAccessTokenEntry())
+  const { token, ...tokenEntry } = entry ?? (await getChatGptAccessTokenEntry())
   return generateAnswersWithChatgptWebApi(
     createFakePort(),
     'Question',
     { conversationRecords: [] },
     token,
-    tokenSavedOn,
+    tokenEntry,
   )
 }
 
@@ -479,7 +487,6 @@ test('a lookup never pairs an older cache entry with a later recovery result', a
 })
 
 test('the replacement ages from its recovery, not from the token it replaced', async (t) => {
-  const TOKEN_DURATION = 30 * 24 * 3600 * 1000
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   // The rejected token is one second short of the age-based clear.
@@ -501,7 +508,6 @@ test('the replacement ages from its recovery, not from the token it replaced', a
 })
 
 test('an expired replacement is not used when the replaced entry is saved in the future', async (t) => {
-  const TOKEN_DURATION = 30 * 24 * 3600 * 1000
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   // The entry's save time is ahead of the clock, so its age-based clear runs after the
@@ -542,7 +548,6 @@ test('a rejected replacement token is replaced again', async (t) => {
 test('session recovery does not run the age-based clear', async (t) => {
   // The cached token passes the 30-day limit after the lookup: an age-based clear would erase
   // it, and with it a token another context saves between that check and the write.
-  const TOKEN_DURATION = 30 * 24 * 3600 * 1000
   let now = Date.now()
   t.mock.method(Date, 'now', () => now)
   const tokenSavedOn = now - TOKEN_DURATION + 1000
@@ -687,6 +692,116 @@ const retainRecoveryRecord = (rejectedSavedOn, current) =>
     },
   })
 
+for (const first of ['cleanup', 'recovery']) {
+  test(`a page save supersedes delayed writes with ${first} first`, async (t) => {
+    let now = Date.now()
+    t.mock.method(Date, 'now', () => now)
+    const entry = await getChatGptAccessTokenEntry()
+    now += TOKEN_DURATION + 1
+    let sessionToken = 'old-recovery'
+    mockChatgptFetch(t, { session: () => jsonResponse({ accessToken: sessionToken }) })
+
+    // Pause both writes after their final reads, then save a different account's token.
+    const cleanup = Promise.withResolvers()
+    const recovery = Promise.withResolvers()
+    const local = globalThis.chrome.storage.local
+    const set = local.set
+    t.mock.method(local, 'set', (items, callback) => {
+      const write = () => set.call(local, items, callback)
+      if (items.accessToken === '') cleanup.resolve(write)
+      else if (items.chatgptRecoveredAccessToken) recovery.resolve(write)
+      else write()
+    })
+    const clear = clearOldAccessToken()
+    const rejected = assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+    const commitClear = await cleanup.promise
+    const commitRecovery = await recovery.promise
+    await setAccessToken('current-page')
+    sessionToken = 'current-page'
+    if (first === 'cleanup') commitClear()
+    commitRecovery()
+    if (first === 'recovery') commitClear()
+    await Promise.all([clear, rejected])
+    assert.equal(await storedToken(), 'current-page')
+  })
+}
+
+test('a 401 after cleanup can still refresh the same entry', async (t) => {
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  const tokenSavedOn = Date.now() - TOKEN_DURATION - 1
+  shim.setStorage({ tokenSavedOn })
+  const fetchMock = mockChatgptFetch(t)
+  await clearOldAccessToken()
+  const entry = { token: 'expired-token', tokenSavedOn }
+  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+  assert.equal(fetchMock.sessionRequests(), 1)
+  assert.equal(await storedToken(), 'session-token')
+  assert.equal(fetchMock.sessionRequests(), 1)
+})
+
+test('a replacement survives two age-based clears of the same entry', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  const tokenSavedOn = now - TOKEN_DURATION - 1
+  const fetchMock = mockChatgptFetch(t)
+  retainRecoveryRecord(tokenSavedOn, { tokenSavedOn })
+  const record = recoveryRecord()
+  await clearOldAccessToken()
+  assert.equal(shim.getStorage().accessToken, '')
+  assert.deepEqual(recoveryRecord(), record)
+  assert.deepEqual(await getChatGptAccessTokenEntry(), {
+    token: 'session-token',
+    tokenSavedOn,
+    entryId: undefined,
+  })
+
+  // Renew the replacement before the second clear so it still has time left.
+  now += TOKEN_DURATION
+  retainRecoveryRecord(tokenSavedOn, {})
+  now += 1
+  await clearOldAccessToken()
+  assert.deepEqual(await getChatGptAccessTokenEntry(), {
+    token: 'session-token',
+    tokenSavedOn,
+    entryId: undefined,
+  })
+  assert.equal(fetchMock.sessionRequests(), 0)
+})
+
+test('an empty import invalidates recovery even after an age-based clear', async (t) => {
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  const tokenSavedOn = Date.now() - TOKEN_DURATION - 1
+  shim.setStorage({ tokenSavedOn })
+  mockChatgptFetch(t, {
+    session: async () => {
+      await clearOldAccessToken()
+      await importDataIntoStorage(Browser.storage.local, { accessToken: '', tokenSavedOn })
+      return jsonResponse({ accessToken: 'stale-recovery' })
+    },
+  })
+  const entry = { token: 'expired-token', tokenSavedOn }
+  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+  assert.equal(recoveryRecord(), null)
+})
+
+test('an undated backup inherits the clear time, not the time of import', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ tokenSavedOn: now - TOKEN_DURATION - 1 })
+  await clearOldAccessToken()
+  const clearedOn = now
+  const exported = prepareExportData(await Browser.storage.local.get(null))
+  assert.equal('chatgptClearedTokenSavedOn' in exported, false)
+  now += 1000
+  await importDataIntoStorage(Browser.storage.local, { accessToken: 'imported' })
+  assert.deepEqual(await getChatGptAccessTokenEntry(), {
+    token: 'imported',
+    tokenSavedOn: clearedOn,
+    entryId: globalThis.__TEST_BROWSER_SHIM__.getStorage().chatgptTokenEntryId,
+  })
+})
+
 test('restoring a backup of the replaced entry does not reactivate the recovery record', async () => {
   const rejectedSavedOn = Date.now() - 1000
   retainRecoveryRecord(rejectedSavedOn, { accessToken: 'page-token', tokenSavedOn: Date.now() })
@@ -713,8 +828,9 @@ test('restoring only the save time of the replaced entry does not reactivate the
   assert.equal(await storedToken(), 'expired-token')
 })
 
-test('a recovery record in a backup file is not restored', async () => {
+test('an internal recovery key in a backup cannot replace a live recovery', async () => {
   const { tokenSavedOn } = await getChatGptAccessTokenEntry()
+  retainRecoveryRecord(tokenSavedOn, {})
 
   await importDataIntoStorage(Browser.storage.local, {
     chatgptRecoveredAccessToken: {
@@ -725,8 +841,7 @@ test('a recovery record in a backup file is not restored', async () => {
     },
   })
 
-  assert.equal(recoveryRecord(), null)
-  assert.equal(await storedToken(), 'expired-token')
+  assert.equal(await storedToken(), 'session-token')
 })
 
 test('a page save removes the recovery record', async (t) => {
@@ -796,3 +911,141 @@ test('other conversation errors keep the cached token', async (t) => {
   assert.equal(fetchMock.sessionRequests(), 0)
   assert.equal(await storedToken(), 'expired-token')
 })
+
+test('a token-only import waits for the pending write and cannot revive it after cleanup', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  shim.setStorage({ tokenSavedOn: now - TOKEN_DURATION + 1000 })
+  let sessionToken = 'old-recovery'
+  mockChatgptFetch(t, { session: () => jsonResponse({ accessToken: sessionToken }) })
+  const pending = Promise.withResolvers()
+  const local = globalThis.chrome.storage.local
+  const set = local.set
+  t.mock.method(local, 'set', (items, callback) => {
+    const write = () => set.call(local, items, callback)
+    if (items.chatgptRecoveredAccessToken) pending.resolve(write)
+    else write()
+  })
+  const rejected = assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  const commit = await pending.promise
+  const restore = importDataIntoStorage(Browser.storage.local, { accessToken: 'new-page' })
+  await new Promise((resolve) => globalThis.setImmediate(resolve))
+  assert.equal(shim.getStorage().accessToken, 'expired-token')
+  commit()
+  await Promise.all([rejected, restore])
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), 'new-page')
+  now += 2000
+  sessionToken = 'new-session'
+  assert.equal(await storedToken(), 'new-session')
+})
+
+test('an identical backup invalidates a pending session request', async (t) => {
+  const { accessToken, tokenSavedOn } = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  mockChatgptFetch(t, {
+    session: async () => {
+      await importDataIntoStorage(Browser.storage.local, { accessToken, tokenSavedOn })
+      return jsonResponse({ accessToken: 'old-recovery' })
+    },
+  })
+  await assert.rejects(generate(), { message: 'UNAUTHORIZED' })
+  assert.equal(recoveryRecord(), null)
+  assert.equal(await storedToken(), accessToken)
+})
+
+test('a same-millisecond save supersedes a rejected request', async (t) => {
+  const now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  await setAccessToken('same')
+  const entry = await getChatGptAccessTokenEntry()
+  const fetchMock = mockChatgptFetch(t)
+  await setAccessToken('same')
+  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+  assert.equal(fetchMock.sessionRequests(), 0)
+})
+
+test('a late cache miss cannot replace a successful recovery', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const entry = await getChatGptAccessTokenEntry()
+  now += TOKEN_DURATION + 1
+  const pending = Promise.withResolvers()
+  const answer = Promise.withResolvers()
+  let first = true
+  mockChatgptFetch(t, {
+    session: () => {
+      if (!first) return jsonResponse({ accessToken: 'recovered' })
+      first = false
+      pending.resolve()
+      return answer.promise
+    },
+  })
+  const lookup = storedToken()
+  await pending.promise
+  await assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+  answer.resolve(jsonResponse({ accessToken: entry.token }))
+  assert.equal(await lookup, 'recovered')
+  assert.equal(await storedToken(), 'recovered')
+})
+
+test('a cleared backup preserves the age of a subsequent undated import', async (t) => {
+  let now = Date.now()
+  t.mock.method(Date, 'now', () => now)
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  shim.setStorage({ tokenSavedOn: now - TOKEN_DURATION - 1 })
+  await clearOldAccessToken()
+  const clearedOn = now
+  const backup = prepareExportData(shim.getStorage())
+  shim.clearStorage()
+  now += 1000
+  await importDataIntoStorage(Browser.storage.local, backup)
+  await importDataIntoStorage(Browser.storage.local, { accessToken: 'new-page' })
+  assert.equal(shim.getStorage().tokenSavedOn, clearedOn)
+})
+
+test('a ChatGPT tab and the background serialize competing replacements', async () => {
+  const sender = { id: Browser.runtime.id, url: 'https://chatgpt.com/' }
+  const before = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  const data = { action: 'recover', token: 'first', before }
+  assert.equal(await handleChatGptTokenMessage(data, { ...sender, id: 'other' }), false)
+  assert.equal(
+    await handleChatGptTokenMessage(data, { ...sender, url: 'https://example.org/' }),
+    false,
+  )
+  assert.equal(recoveryRecord(), undefined)
+  const first = handleChatGptTokenMessage(data, sender)
+  const second = updateChatGptToken({ ...data, token: 'second' })
+  assert.equal(await first, true)
+  await second
+  assert.equal(await storedToken(), 'first')
+  assert.equal(await handleChatGptTokenMessage({ action: 'save', token: '' }, sender), false)
+  await updateChatGptToken({ action: 'save', token: 'next' })
+  assert.equal(await storedToken(), 'next')
+  assert.equal(
+    'chatgptTokenEntryId' in prepareExportData(globalThis.__TEST_BROWSER_SHIM__.getStorage()),
+    false,
+  )
+})
+
+for (const outcome of ['success', 'failure']) {
+  test(`an expired import cannot satisfy a pending cache miss on session ${outcome}`, async (t) => {
+    globalThis.__TEST_BROWSER_SHIM__.clearStorage()
+    const tokenSavedOn = Date.now() - TOKEN_DURATION - 1
+    const fetchMock = mockChatgptFetch(t, {
+      session: async () => {
+        await importDataIntoStorage(Browser.storage.local, {
+          accessToken: 'old-backup',
+          tokenSavedOn,
+        })
+        if (outcome === 'failure') throw new Error('offline')
+        return jsonResponse({ accessToken: 'previous-session' })
+      },
+    })
+    await assert.rejects(storedToken(), {
+      message: outcome === 'failure' ? 'offline' : 'UNAUTHORIZED',
+    })
+    assert.equal(fetchMock.sessionRequests(), 1)
+    assert.equal(globalThis.__TEST_BROWSER_SHIM__.getStorage().accessToken, 'old-backup')
+  })
+}
