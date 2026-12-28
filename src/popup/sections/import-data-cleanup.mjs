@@ -5,7 +5,7 @@ import {
   canonicalizeSessionModelFields,
 } from '../../config/model-key-migrations.mjs'
 import { LEGACY_API_KEY_FIELD_BY_PROVIDER_ID } from '../../config/openai-provider-mappings.mjs'
-import { RECOVERED_TOKEN_KEY } from '../../config/index.mjs'
+import { CLEARED_TOKEN_SAVED_ON_KEY, RECOVERED_TOKEN_KEY } from '../../config/index.mjs'
 import { isInternalStorageKey } from '../../services/storage-keys.mjs'
 
 const conflictingKeyPairs = [
