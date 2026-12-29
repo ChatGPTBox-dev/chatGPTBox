@@ -43,7 +43,11 @@ const OPENROUTER_ATTRIBUTION_HEADERS = {
   'X-OpenRouter-Title': 'ChatGPTBox',
   'X-OpenRouter-Categories': 'general-chat,writing-assistant',
 }
-
+const AIML_API_ORIGIN = 'https://api.aimlapi.com'
+const AIML_ATTRIBUTION_HEADERS = {
+  'X-AIMLAPI-Source': 'agent/chatgptbox',
+  'X-AIMLAPI-Partner-ID': 'part_suAsqzeIpC2a5yS8K1leCNtf',
+}
 const TRUSTEDROUTER_API_ORIGIN = 'https://api.trustedrouter.com'
 const TRUSTEDROUTER_ATTRIBUTION_HEADERS = {
   'HTTP-Referer': 'https://github.com/ChatGPTBox-dev/chatGPTBox',
@@ -122,6 +126,14 @@ function getAttributionHeaders(requestUrl) {
   if (origin === OPENROUTER_API_ORIGIN) return OPENROUTER_ATTRIBUTION_HEADERS
   if (origin === TRUSTEDROUTER_API_ORIGIN) return TRUSTEDROUTER_ATTRIBUTION_HEADERS
   return {}
+}
+
+function isAimlRequest(requestUrl) {
+  try {
+    return new URL(requestUrl).origin === AIML_API_ORIGIN
+  } catch {
+    return false
+  }
 }
 
 function resolveOllamaKeepAliveBaseUrl(request) {
@@ -328,6 +340,7 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
 
   const model = resolveModelName(session, runtimeConfig)
   const providerRequestShapingId = resolveProviderRequestShapingId(request)
+  const isAiml = isAimlRequest(request.requestUrl)
   await generateAnswersWithOpenAICompatible({
     port,
     question,
@@ -338,7 +351,9 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
     apiKey: request.apiKey,
     config: runtimeConfig,
     provider: providerRequestShapingId,
-    extraHeaders: getAttributionHeaders(request.requestUrl),
+    extraHeaders: isAiml ? AIML_ATTRIBUTION_HEADERS : getAttributionHeaders(request.requestUrl),
+    // Never resend attribution headers to a redirect destination.
+    redirect: isAiml ? 'error' : undefined,
     allowLegacyResponseField: request.provider.allowLegacyResponseField,
   })
 
