@@ -167,7 +167,7 @@ function tokenEntry({ token, tokenSavedOn, entryId }) {
 
 export async function getChatGptAccessTokenEntry() {
   const cached = await readCachedChatGptAccessToken()
-  if (cached.isReplaced) return tokenEntry(cached)
+  if (cached.isReplaced && !cached.primaryExpired) return tokenEntry(cached)
   if (cached.primaryExpired) {
     await updateChatGptToken({ action: 'clear' })
   }

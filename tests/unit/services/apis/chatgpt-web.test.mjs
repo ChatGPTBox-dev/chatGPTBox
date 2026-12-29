@@ -500,6 +500,9 @@ test('the replacement ages from its recovery, not from the token it replaced', a
   now += 2000
   assert.equal(await getChatGptAccessToken(), 'session-token')
   assert.equal(fetchMock.sessionRequests(), 1)
+  const stored = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  assert.equal(stored.accessToken, '')
+  assert.equal(prepareExportData(stored).accessToken, '')
 
   now += TOKEN_DURATION
   sessionToken = 'new-session-token'
@@ -698,33 +701,56 @@ for (const first of ['cleanup', 'recovery']) {
     t.mock.method(Date, 'now', () => now)
     const entry = await getChatGptAccessTokenEntry()
     now += TOKEN_DURATION + 1
-    let sessionToken = 'old-recovery'
-    mockChatgptFetch(t, { session: () => jsonResponse({ accessToken: sessionToken }) })
-
-    // Pause both writes after their final reads, then save a different account's token.
-    const cleanup = Promise.withResolvers()
-    const recovery = Promise.withResolvers()
+    const fetchMock = mockChatgptFetch(t)
+    const pending = Promise.withResolvers()
     const local = globalThis.chrome.storage.local
     const set = local.set
     t.mock.method(local, 'set', (items, callback) => {
-      const write = () => set.call(local, items, callback)
-      if (items.accessToken === '') cleanup.resolve(write)
-      else if (items.chatgptRecoveredAccessToken) recovery.resolve(write)
-      else write()
+      const pause =
+        first === 'cleanup' ? items.accessToken === '' : items.chatgptRecoveredAccessToken
+      if (pause) pending.resolve(() => set.call(local, items, callback))
+      else set.call(local, items, callback)
     })
-    const clear = clearOldAccessToken()
-    const rejected = assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
-    const commitClear = await cleanup.promise
-    const commitRecovery = await recovery.promise
-    await setAccessToken('current-page')
-    sessionToken = 'current-page'
-    if (first === 'cleanup') commitClear()
-    commitRecovery()
-    if (first === 'recovery') commitClear()
-    await Promise.all([clear, rejected])
+
+    // Only one write can be in flight. Queue the other operation and the page save behind it.
+    const clear = () => updateChatGptToken({ action: 'clear' })
+    const recover = () => assert.rejects(generate(entry), { message: 'UNAUTHORIZED' })
+    const active = first === 'cleanup' ? clear() : recover()
+    const release = await pending.promise
+    const other = first === 'cleanup' ? recover() : clear()
+    await new Promise((resolve) => globalThis.setImmediate(resolve))
+    const save = updateChatGptToken({ action: 'save', token: 'current-page' })
+    await new Promise((resolve) => globalThis.setImmediate(resolve))
+    release()
+    await Promise.all([active, other, save])
+
+    assert.equal(globalThis.__TEST_BROWSER_SHIM__.getStorage().accessToken, 'current-page')
+    assert.equal(recoveryRecord(), null)
     assert.equal(await storedToken(), 'current-page')
+    assert.equal(fetchMock.sessionRequests(), 1)
   })
 }
+
+test('a page save takes precedence over an import waiting for provider settings', async () => {
+  const read = Promise.withResolvers()
+  const started = Promise.withResolvers()
+  const storage = {
+    get: () => {
+      started.resolve()
+      return read.promise
+    },
+    set: (data) => Browser.storage.local.set(data),
+  }
+  const restore = importDataIntoStorage(storage, {
+    accessToken: 'backup',
+    customOpenAIProviders: [{ id: 'openai' }],
+  })
+  await started.promise
+  const save = updateChatGptToken({ action: 'save', token: 'current-page' })
+  read.resolve({})
+  await Promise.all([restore, save])
+  assert.equal(globalThis.__TEST_BROWSER_SHIM__.getStorage().accessToken, 'current-page')
+})
 
 test('a 401 after cleanup can still refresh the same entry', async (t) => {
   const shim = globalThis.__TEST_BROWSER_SHIM__

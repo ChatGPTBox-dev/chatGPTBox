@@ -184,9 +184,10 @@ export function prepareImportData(data) {
 export async function importDataIntoStorage(storageArea, data) {
   const { normalizedData, keysToRemove } = prepareImportData(data)
 
-  await preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
-
-  const write = () => storageArea.set(normalizedData)
+  const write = async () => {
+    await preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
+    await storageArea.set(normalizedData)
+  }
   if (Object.hasOwn(normalizedData, TOKEN_ENTRY_ID_KEY)) await queueTokenWrite(write)
   else await write()
 

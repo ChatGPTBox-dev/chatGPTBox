@@ -975,7 +975,6 @@ async function run() {
       .catch((err) => console.error('[content] Error setting preferred language:', err))
 
     Browser.runtime.onMessage.addListener((message) => {
-      console.debug('[content] Received runtime message:', message)
       try {
         if (message.type === 'CHANGE_LANG') {
           console.log('[content] Processing CHANGE_LANG message:', message.data)
