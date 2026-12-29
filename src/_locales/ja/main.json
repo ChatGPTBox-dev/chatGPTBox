@@ -33,6 +33,7 @@
   "Expand": "展開",
   "Stop": "停止",
   "Continue on official website": "公式サイトで続ける",
+  "The API returned an error in the response stream.": "API のストリーミング応答でエラーが発生しました。",
   "Error": "エラー",
   "Copy": "コピー",
   "Question": "質問",

@@ -142,6 +142,11 @@ export async function generateAnswersWithOpenAICompatible({
         return
       }
 
+      if (data?.error) {
+        controller.abort()
+        throw new Error('The API returned an error in the response stream.')
+      }
+
       answer = buildMessageAnswer(answer, data, allowLegacyResponseField)
       port.postMessage({ answer: answer, done: false, session: null })
 

@@ -33,6 +33,7 @@
   "Expand": "확장",
   "Stop": "중지",
   "Continue on official website": "공식 웹사이트에서 계속하기",
+  "The API returned an error in the response stream.": "API가 응답 스트림에서 오류를 반환했습니다.",
   "Error": "오류",
   "Copy": "복사",
   "Question": "질문",

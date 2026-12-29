@@ -33,6 +33,7 @@
   "Expand": "Agrandir",
   "Stop": "Arrêter",
   "Continue on official website": "Continuer sur le site officiel",
+  "The API returned an error in the response stream.": "L’API a renvoyé une erreur dans le flux de réponse.",
   "Error": "Erreur",
   "Copy": "Copier",
   "Question": "Question",

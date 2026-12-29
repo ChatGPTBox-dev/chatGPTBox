@@ -33,6 +33,7 @@
   "Expand": "Развернуть",
   "Stop": "Остановить",
   "Continue on official website": "Продолжить на официальном сайте",
+  "The API returned an error in the response stream.": "API вернул ошибку в потоке ответа.",
   "Error": "Ошибка",
   "Copy": "Копировать",
   "Question": "Вопрос",
