@@ -1645,10 +1645,17 @@ function migrateUserConfig(options) {
       // Two accounts can share the builtin endpoint. Keep an existing builtin reference there.
       const builtin =
         normalizedSource && completedBuiltinProviderIdMigrations.has(id) && getProviderById({}, id)
-      renamed =
-        builtin && endpoint === getProviderChatCompletionsUrlForCompare(builtin)
-          ? id
-          : uniqueProviderIdAtUrl(sources, endpoint)
+      const rawOwner = exact.length === 1 ? exact[0].provider.id : undefined
+      const rawKey = normalizeText(providerSecretSnapshot[rawId])
+      const builtinKey = normalizeText(options[LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[id]])
+      if (builtin && endpoint === getProviderChatCompletionsUrlForCompare(builtin)) {
+        renamed = id
+      } else if (rawOwner && rawKey && rawKey !== builtinKey) {
+        // A parent can change its URL after a mode copied the old one.
+        renamed = rawOwner
+      } else {
+        renamed = uniqueProviderIdAtUrl(sources, endpoint) || rawOwner
+      }
       if (!renamed && exact.length && sources.length > 1) {
         // Ambiguous overrides keep their own key without inheriting a sibling's credentials.
         delete target.sourceProviderId

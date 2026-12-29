@@ -473,6 +473,48 @@ test('ambiguous renamed parents leave a key override independent', async () => {
   }
 })
 
+test('an exact custom source survives a shared URL or an edited parent endpoint', async () => {
+  const originalUrl = 'https://original.example.com/v1/chat/completions'
+  const changedUrl = 'https://changed.example.com/v1/chat/completions'
+  const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId: 'xindu' })
+  for (const url of [originalUrl, changedUrl]) {
+    const lower = { id: 'xindu', name: 'Lower', chatCompletionsUrl: url }
+    const upper = { id: 'Xindu', name: 'Upper', chatCompletionsUrl: originalUrl }
+    for (const parents of [[upper, lower], [lower, upper], [lower]]) {
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        customOpenAIProviders: [
+          ...parents,
+          { id: 'solo', sourceProviderId: 'xindu', chatCompletionsUrl: originalUrl },
+        ],
+        providerSecrets: { xindu: 'lower', Xindu: 'upper', solo: 'override' },
+        xinduApiKey: 'builtin',
+        customApiModes: [mode],
+        apiMode: mode,
+      })
+      const config = await getUserConfig()
+      const parent = config.customOpenAIProviders.find((p) => p.name === 'Lower')
+      const child = config.customOpenAIProviders.find((p) => p.id === 'solo')
+      assert.equal(child.sourceProviderId, parent.id)
+      assert.equal(config.apiMode.sourceProviderId, parent.id)
+      assert.equal(
+        config.customApiModes.find((m) => m.providerId === 'solo').sourceProviderId,
+        parent.id,
+      )
+      const { configUpdate } = buildSelectedModeProviderSecretOverrideUpdate(
+        config,
+        child.id,
+        '',
+        child,
+        config.customOpenAIProviders,
+      )
+      const restored = resolveOpenAICompatibleRequest(config, { apiMode: configUpdate.apiMode })
+      assert.equal(restored.requestUrl, url)
+      assert.equal(restored.apiKey, 'lower')
+    }
+  }
+})
+
 test('a normalized source follows the matching custom endpoint after a rename', async () => {
   const url = 'https://shared.example.com/v1/chat/completions'
   const parent = { id: 'Xindu', name: 'Shared', chatCompletionsUrl: url }

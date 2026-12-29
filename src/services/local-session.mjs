@@ -15,7 +15,11 @@ import {
   hashSessionContentRevision,
 } from '../components/ConversationCard/session.mjs'
 import { getGeminiContinuationRevision } from './apis/gemini-web-continuation.mjs'
-import { getAllOpenAIProviders, getProviderById } from './apis/provider-registry.mjs'
+import {
+  getAllOpenAIProviders,
+  getProviderById,
+  resolveOpenAICompatibleRequest,
+} from './apis/provider-registry.mjs'
 import { canonicalizeSessionModelFields } from '../config/model-key-migrations.mjs'
 import {
   buildProviderOverrideFinalConfigUpdate,
@@ -289,6 +293,15 @@ async function commitProviderOverride(intent) {
       intent.selectionSignature
   )
     throw new Error('Provider selection changed before commit')
+  // Resolve legacy history before another connection makes the same URL ambiguous.
+  const currentIds = new Set(config.customOpenAIProviders.map((provider) => provider.id))
+  const boundSessions = sessions.map((session) => {
+    const mode = session?.apiMode
+    if (mode?.groupName !== 'customApiModelKeys' || currentIds.has(mode.providerId)) return session
+    if (resolveOpenAICompatibleRequest(config, session)?.providerId !== intent.providerId)
+      return session
+    return { ...session, apiMode: { ...mode, providerId: intent.providerId } }
+  })
   const { configUpdate, sessionMigration, cleanupCandidateProviderId } =
     buildSelectedModeProviderSecretOverrideUpdate(
       config,
@@ -296,9 +309,11 @@ async function commitProviderOverride(intent) {
       intent.apiKey,
       overrideSourceProvider,
       config.customOpenAIProviders,
+      boundSessions,
     )
+  const sessionsToMigrate = configUpdate.customOpenAIProviders ? boundSessions : sessions
   const result = await resolveCommittedMigratedSessions(
-    async () => ({ ok: true, sessions }),
+    async () => ({ ok: true, sessions: sessionsToMigrate }),
     sessionMigration,
   )
   if (!result?.ok || !Array.isArray(result.migratedSessions)) {
@@ -312,10 +327,13 @@ async function commitProviderOverride(intent) {
   )
   if (Object.keys(finalConfigUpdate).length === 0)
     throw new Error('Provider override produced no config update')
+  const sessionsChanged = result.migratedSessions.some(
+    (session, index) => session !== sessions[index],
+  )
   // A provider binding and the configuration it references must be written together.
   await Browser.storage.local.set({
     ...finalConfigUpdate,
-    ...(result.migratedSessions !== result.sessions ? { sessions: result.migratedSessions } : {}),
+    ...(sessionsChanged ? { sessions: result.migratedSessions } : {}),
   })
   return finalConfigUpdate
 }

@@ -22,6 +22,7 @@ import {
   updateSession as updateSessionClient,
 } from '../../../src/services/local-session-client.mjs'
 import { getUserConfig } from '../../../src/config/index.mjs'
+import { resolveOpenAICompatibleRequest } from '../../../src/services/apis/provider-registry.mjs'
 import {
   getApiModesFromConfig,
   modelNameToApiMode,
@@ -269,6 +270,93 @@ async function providerOverrideFixture() {
   }
   return { original, config, sourceId, overrideId, intent, provider }
 }
+
+test('a mode key edit preserves a shared provider used by another mode or saved conversation', async () => {
+  for (const usage of ['mode', 'session', 'url']) {
+    const { original, overrideId, intent, provider } = await providerOverrideFixture()
+    const current = { ...original.apiMode, sourceProviderId: 'xindu' }
+    const other = { ...current, customName: 'Other' }
+    delete other.sourceProviderId
+    if (usage === 'url') {
+      delete other.providerId
+      other.customUrl = intent.requestUrl
+    }
+    const archive = { ...original, sessionId: 'other', apiMode: other }
+    const activeSession = { ...original, apiMode: current }
+    const alias = {
+      ...provider('previous'),
+      legacyProviderIds: ['xindu'],
+      chatCompletionsUrl: 'https://other.example.com/v1/chat/completions',
+    }
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 2,
+      completedBuiltinProviderIdMigrations: ['xindu'],
+      apiMode: current,
+      customApiModes: usage === 'mode' ? [current, other] : [current],
+      customOpenAIProviders: [alias, { ...provider(overrideId), sourceProviderId: 'xindu' }],
+      providerSecrets: { [overrideId]: 'shared', previous: 'other' },
+      sessions: usage === 'mode' ? [activeSession] : [activeSession, archive],
+    })
+    if (usage === 'url') {
+      const prior = resolveOpenAICompatibleRequest(await getUserConfig(), archive)
+      assert.equal(prior?.apiKey, 'shared')
+    }
+    let selectedId
+    for (const key of ['', 'replacement']) {
+      const before = await getUserConfig()
+      const id = before.apiMode.providerId
+      await runLocalSessionOperation('commitProviderOverride', [
+        {
+          ...intent,
+          providerId: id,
+          apiKey: key,
+          selectionSignature: createProviderSecretOverrideCommitSelectionSignature(
+            id,
+            before.apiMode,
+          ),
+        },
+      ])
+      const config = await getUserConfig()
+      const sessions = await getSessions()
+      selectedId ??= config.apiMode.providerId
+      assert.notEqual(selectedId, overrideId)
+      assert.equal(config.apiMode.providerId, selectedId)
+      assert.equal(sessions[0].apiMode.providerId, selectedId)
+      assert.equal(config.providerSecrets[selectedId], key)
+      assert.equal(config.providerSecrets[overrideId], 'shared')
+      const otherMode =
+        usage === 'mode'
+          ? config.customApiModes.find((m) => m.customName === 'Other')
+          : sessions[1].apiMode
+      const request = resolveOpenAICompatibleRequest(config, { apiMode: otherMode })
+      assert.equal(request?.apiKey, 'shared', usage)
+      assert.equal(request.requestUrl, intent.requestUrl)
+    }
+  }
+})
+
+test('a saved key can distinguish two accounts using the same chat URL', async () => {
+  const { original, overrideId, sourceId, intent } = await providerOverrideFixture()
+  const archive = {
+    ...original,
+    sessionId: 'archived',
+    apiMode: {
+      groupName: 'customApiModelKeys',
+      customName: 'Previous account',
+      customUrl: intent.requestUrl,
+      apiKey: 'shared-key',
+    },
+  }
+  await Browser.storage.local.set({ sessions: [original, archive] })
+  const before = await getUserConfig()
+  assert.equal(resolveOpenAICompatibleRequest(before, archive).providerId, sourceId)
+  await runLocalSessionOperation('commitProviderOverride', [{ ...intent, apiKey: 'new-key' }])
+  const after = await getUserConfig()
+  assert.equal(after.apiMode.providerId, overrideId)
+  assert.equal(after.providerSecrets[overrideId], 'new-key')
+  assert.equal(after.providerSecrets[sourceId], 'shared-key')
+  assert.equal(after.customOpenAIProviders.length, before.customOpenAIProviders.length)
+})
 
 test('provider override recomputes from latest configuration and commits migrated sessions together', async (t) => {
   const { original, config, sourceId, overrideId, intent, provider } =
