@@ -7,6 +7,7 @@ import {
   modelNameToApiMode,
 } from '../../../src/utils/model-name-convert.mjs'
 import { resolveOpenAICompatibleRequest } from '../../../src/services/apis/provider-registry.mjs'
+import { buildSelectedModeProviderSecretOverrideUpdate } from '../../../src/popup/sections/provider-secret-utils.mjs'
 
 const newlyReservedBuiltinProviders = [
   { id: 'xai', legacyKey: 'xaiApiKey' },
@@ -352,8 +353,60 @@ test('getUserConfig keeps an explicit ID, source reference and key ahead of a ge
   assert.equal(config.providerSecrets[generated.id], undefined)
 })
 
-test('getUserConfig preserves builtin sourceProviderId when unrelated custom provider collides', async () => {
+test('a mode can revert to its parent key after a custom provider is renamed', async () => {
+  const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId: 'xindu' })
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    providerSecrets: { xindu: 'shared', solo: 'override' },
+    customOpenAIProviders: [
+      { id: 'xindu', name: 'Shared proxy', baseUrl: 'https://proxy.example.com' },
+      {
+        id: 'solo',
+        name: 'Mode override',
+        baseUrl: 'https://proxy.example.com',
+        sourceProviderId: 'xindu',
+      },
+    ],
+    apiMode: mode,
+    customApiModes: [mode],
+  })
+
+  const savedMode = (settings) =>
+    settings.customApiModes.find((m) => m.customName === mode.customName)
+  for (let read = 0; read < 2; read++) {
+    const config = await getUserConfig()
+    const override = config.customOpenAIProviders.find((p) => p.id === 'solo')
+    assert.equal(override.sourceProviderId, 'xindu-2')
+    assert.equal(config.apiMode.sourceProviderId, 'xindu-2')
+    assert.equal(savedMode(config).sourceProviderId, 'xindu-2')
+    assert.equal(config.providerSecrets['xindu-2'], 'shared')
+    for (const key of ['shared', '']) {
+      const { configUpdate, sessionMigration, cleanupCandidateProviderId } =
+        buildSelectedModeProviderSecretOverrideUpdate(
+          config,
+          override.id,
+          key,
+          override,
+          config.customOpenAIProviders,
+        )
+      assert.equal(configUpdate.apiMode.providerId, 'xindu-2')
+      assert.equal(savedMode(configUpdate).providerId, 'xindu-2')
+      assert.equal(configUpdate.apiMode.sourceProviderId, undefined)
+      assert.equal(configUpdate.providerSecrets, undefined)
+      assert.equal(sessionMigration.toProviderId, 'xindu-2')
+      assert.equal(cleanupCandidateProviderId, override.id)
+    }
+  }
+})
+
+test('getUserConfig preserves builtin sourceProviderId when unrelated custom provider collides', async () => {
+  const mode = createCustomApiMode({
+    providerId: 'selected-mode-openai',
+    sourceProviderId: 'openai',
+  })
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    apiMode: mode,
+    customApiModes: [mode],
     configSchemaVersion: 0,
     customOpenAIProviders: [
       {
@@ -380,6 +433,11 @@ test('getUserConfig preserves builtin sourceProviderId when unrelated custom pro
 
   assert.equal(migratedCollidingProvider.id, 'openai-2')
   assert.equal(migratedMaterializedProvider.sourceProviderId, 'openai')
+  assert.equal(config.apiMode.sourceProviderId, 'openai')
+  assert.equal(
+    config.customApiModes.find((m) => m.providerId === mode.providerId).sourceProviderId,
+    'openai',
+  )
 })
 
 test('getUserConfig remaps colliding custom sourceProviderId instead of treating it as builtin', async () => {

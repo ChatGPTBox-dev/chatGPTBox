@@ -1431,7 +1431,6 @@ function normalizeCustomProviderForStorage(provider, index, providerIdSet, reser
   return {
     originalId,
     originalRawId,
-    sourceProviderOriginalId: sourceProviderId,
     sourceProviderOriginalRawId,
     storageShapeChanged,
     provider: {
@@ -1621,31 +1620,20 @@ function migrateUserConfig(options) {
     return legacyProviderIdMatches[0].id
   }
 
-  for (const {
-    sourceProviderOriginalId,
-    sourceProviderOriginalRawId,
-    provider,
-  } of normalizedProviderResults) {
-    const currentSourceProviderId = normalizeProviderId(provider?.sourceProviderId)
-    if (!currentSourceProviderId) {
-      continue
-    }
-    const renamedSourceProviderByRawId = providerIdRenames.find(
-      ({ oldRawId }) =>
-        normalizeText(oldRawId) &&
-        normalizeText(oldRawId) === normalizeText(sourceProviderOriginalRawId),
-    )
-    const renamedSourceProviderId =
-      (renamedSourceProviderByRawId && !unchangedProviderIds.has(sourceProviderOriginalId)
-        ? renamedSourceProviderByRawId.newId
-        : '') ||
-      (!builtinProviderIds.has(sourceProviderOriginalId)
-        ? providerIdRenameLookup.get(sourceProviderOriginalId)
-        : '')
-    if (renamedSourceProviderId && currentSourceProviderId !== renamedSourceProviderId) {
-      provider.sourceProviderId = renamedSourceProviderId
-      dirty = true
-    }
+  // Providers and modes both store the parent used when clearing a key override.
+  const remapSourceProvider = (target, original = target.sourceProviderId) => {
+    const rawId = normalizeText(original)
+    const id = normalizeProviderId(rawId)
+    if (!id || unchangedProviderIds.has(id)) return false
+    const exact = providerIdRenames.find(({ oldRawId }) => oldRawId === rawId)
+    const renamed = exact?.newId || (!builtinProviderIds.has(id) && providerIdRenameLookup.get(id))
+    if (!renamed || target.sourceProviderId === renamed) return false
+    target.sourceProviderId = renamed
+    return true
+  }
+
+  for (const { provider, sourceProviderOriginalRawId } of normalizedProviderResults) {
+    if (remapSourceProvider(provider, sourceProviderOriginalRawId)) dirty = true
   }
 
   const rawProviderSecretIdsToDelete = new Set()
@@ -1992,6 +1980,7 @@ function migrateUserConfig(options) {
       continue
     }
 
+    if (remapSourceProvider(apiMode)) customApiModesDirty = true
     const originalCustomModeSignature = getCustomModeMigrationSignature(apiMode)
     const originalCanonicalCustomModeSignature = getCustomModeMigrationSignature(apiMode, false)
     const existingProviderIdRaw = typeof apiMode.providerId === 'string' ? apiMode.providerId : ''
@@ -2118,6 +2107,7 @@ function migrateUserConfig(options) {
       selectedIsCustom && hasCanonicalProviderIdCollision(originalSelectedCanonicalProviderId)
 
     if (selectedIsCustom) {
+      if (remapSourceProvider(selectedApiMode)) selectedApiModeDirty = true
       const existingSelectedProviderIdRaw =
         typeof selectedApiMode.providerId === 'string' ? selectedApiMode.providerId : ''
       const existingSelectedProviderId = normalizeProviderId(existingSelectedProviderIdRaw)
