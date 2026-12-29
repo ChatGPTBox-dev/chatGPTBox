@@ -1581,6 +1581,14 @@ function migrateUserConfig(options) {
   if (!Array.isArray(migrated.customOpenAIProviders)) dirty = true
   const hasCanonicalProviderIdCollision = (providerId) =>
     normalizedProviderResults.filter(({ originalId }) => originalId === providerId).length > 1
+  const uniqueProviderIdAtUrl = (candidates, url) => {
+    const endpoint = normalizeEndpointUrlForCompare(url)
+    if (!endpoint) return undefined
+    const matches = candidates.filter(
+      ({ provider }) => getProviderChatCompletionsUrlForCompare(provider) === endpoint,
+    )
+    return matches.length === 1 ? matches[0].provider.id : undefined
+  }
   const resolveRenamedProviderId = (providerId, providerIdRaw, customUrl) => {
     const providerIdCandidates = normalizedProviderResults.filter(
       ({ originalId }) => originalId === providerId,
@@ -1593,19 +1601,7 @@ function migrateUserConfig(options) {
       if (rawIdMatches.length === 1) {
         return rawIdMatches[0].provider.id
       }
-      const normalizedCustomUrl = normalizeEndpointUrlForCompare(customUrl)
-      if (normalizedCustomUrl) {
-        const matchingProviderIds = providerIdCandidates
-          .filter(
-            ({ provider }) =>
-              getProviderChatCompletionsUrlForCompare(provider) === normalizedCustomUrl,
-          )
-          .map(({ provider }) => provider.id)
-        if (matchingProviderIds.length === 1) {
-          return matchingProviderIds[0]
-        }
-      }
-      return undefined
+      return uniqueProviderIdAtUrl(providerIdCandidates, customUrl)
     }
     const renamedProviderId = providerIdRenameLookup.get(providerId)
     if (renamedProviderId) return renamedProviderId
@@ -1625,8 +1621,23 @@ function migrateUserConfig(options) {
     const rawId = normalizeText(original)
     const id = normalizeProviderId(rawId)
     if (!id || unchangedProviderIds.has(id)) return false
-    const exact = providerIdRenames.find(({ oldRawId }) => oldRawId === rawId)
-    const renamed = exact?.newId || (!builtinProviderIds.has(id) && providerIdRenameLookup.get(id))
+    const sources = normalizedProviderResults.filter(({ originalRawId }) => originalRawId === rawId)
+    let renamed
+    if (sources.length > 1) {
+      const child = target.providerId
+        ? customOpenAIProviders.find((provider) => provider.id === target.providerId)
+        : target
+      const endpoint = getProviderChatCompletionsUrlForCompare(child) || target.customUrl
+      renamed = uniqueProviderIdAtUrl(sources, endpoint)
+      if (!renamed) {
+        // Ambiguous overrides keep their own key without inheriting a sibling's credentials.
+        delete target.sourceProviderId
+        return true
+      }
+    } else {
+      renamed =
+        sources[0]?.provider.id || (!builtinProviderIds.has(id) && providerIdRenameLookup.get(id))
+    }
     if (!renamed || target.sourceProviderId === renamed) return false
     target.sourceProviderId = renamed
     return true
@@ -1980,7 +1991,6 @@ function migrateUserConfig(options) {
       continue
     }
 
-    if (remapSourceProvider(apiMode)) customApiModesDirty = true
     const originalCustomModeSignature = getCustomModeMigrationSignature(apiMode)
     const originalCanonicalCustomModeSignature = getCustomModeMigrationSignature(apiMode, false)
     const existingProviderIdRaw = typeof apiMode.providerId === 'string' ? apiMode.providerId : ''
@@ -2064,6 +2074,7 @@ function migrateUserConfig(options) {
       queueLegacyCustomUrlProviderSecretBackfill(apiMode.providerId)
     }
 
+    if (remapSourceProvider(apiMode)) customApiModesDirty = true
     migratedCustomModeProviderIds.set(
       originalCustomModeSignature,
       normalizeText(apiMode.providerId),
@@ -2107,7 +2118,6 @@ function migrateUserConfig(options) {
       selectedIsCustom && hasCanonicalProviderIdCollision(originalSelectedCanonicalProviderId)
 
     if (selectedIsCustom) {
-      if (remapSourceProvider(selectedApiMode)) selectedApiModeDirty = true
       const existingSelectedProviderIdRaw =
         typeof selectedApiMode.providerId === 'string' ? selectedApiMode.providerId : ''
       const existingSelectedProviderId = normalizeProviderId(existingSelectedProviderIdRaw)
@@ -2245,6 +2255,7 @@ function migrateUserConfig(options) {
     }
     backfillPendingLegacyCustomUrlProviderSecrets()
 
+    if (selectedIsCustom && remapSourceProvider(selectedApiMode)) selectedApiModeDirty = true
     if (!selectedIsCustom && normalizeText(selectedApiMode.providerId)) {
       selectedApiMode.providerId = ''
       selectedApiModeDirty = true
