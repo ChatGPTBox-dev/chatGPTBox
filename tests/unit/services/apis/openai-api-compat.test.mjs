@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import {
   generateAnswersWithOpenAiApi,
   generateAnswersWithOpenAiApiCompat,
@@ -1298,10 +1299,13 @@ test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive on token ex
 
   let transportFailure = false
   const requestedUrls = []
+  const keepAlive = Promise.withResolvers()
+  const keepAliveStarted = Promise.withResolvers()
   t.mock.method(globalThis, 'fetch', async (input) => {
     requestedUrls.push(String(input))
     if (String(input).endsWith('/api/generate')) {
-      return { ok: true }
+      keepAliveStarted.resolve()
+      return keepAlive.promise
     }
     if (transportFailure) throw new TypeError('network failure')
     return createMockSseResponse([
@@ -1309,9 +1313,28 @@ test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive on token ex
     ])
   })
 
-  await assert.rejects(generateAnswersWithOpenAICompatibleApi(port, 'CurrentQ', session, config), {
-    message: MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY,
-  })
+  let settled = false
+  const answer = generateAnswersWithOpenAICompatibleApi(port, 'CurrentQ', session, config).catch(
+    (error) => {
+      settled = true
+      return error
+    },
+  )
+  await keepAliveStarted.promise
+  try {
+    // The terminal error must be observable even if the auxiliary request is still pending.
+    await setImmediate()
+    assert.equal(settled, true)
+    const error = await answer
+    assert.equal(error.message, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+    assert.equal(
+      port.postedMessages.some((message) => message.done === true),
+      false,
+    )
+  } finally {
+    keepAlive.resolve({ ok: true })
+    await answer
+  }
 
   assert.equal(requestedUrls.includes('http://127.0.0.1:11434/v1/chat/completions'), true)
   assert.equal(requestedUrls.includes('http://127.0.0.1:11434/api/generate'), true)
