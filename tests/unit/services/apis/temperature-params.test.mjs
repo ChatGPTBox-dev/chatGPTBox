@@ -35,9 +35,11 @@ test('temperature overrides omit known Anthropic models across provider ID forma
     'claude-opus-4-8-20260801',
     'claude-sonnet-5',
     'claude-sonnet-5-5',
+    'claude-sonnet-5-6',
     'anthropic/claude-sonnet-5.5',
     'claude-opus-5',
     'claude-opus-5-5',
+    'claude-opus-5-6',
     'anthropic/claude-opus-5.5',
     'claude-haiku-5-5',
     'anthropic/claude-haiku-5.5',
@@ -45,6 +47,7 @@ test('temperature overrides omit known Anthropic models across provider ID forma
     'anthropic/claude-haiku-5.5:free',
     'claude-fable-5',
     'claude-fable-5-1',
+    'claude-fable-5-2',
     'anthropic/claude-fable-5.1',
   ]) {
     assert.equal(canApplyTemperatureOverride(model), false, model)
@@ -71,6 +74,8 @@ test('temperature overrides omit Gemini models with deprecated sampling paramete
     'google/gemini-3-6-flash',
     'gemini-3.7-flash',
     'gemini-4-flash',
+    'gemini-helium',
+    'google/gemini-helium',
     'gemini-4:free',
   ]) {
     assert.equal(canApplyTemperatureOverride(model), false, model)
@@ -122,6 +127,10 @@ test('temperature overrides omit GPT-6 models across provider ID formats', () =>
     'gpt-6-luna',
     'openai/gpt-6-luna',
     'gpt-6.1-sol',
+    'gpt-6.1-terra',
+    'gpt-6.2-astra',
+    'gpt-6.2-sol',
+    'gpt-6.3-astra',
     'openai/gpt-6.1-sol',
     'GPT-6.1-SOL',
     'gpt-6.1-sol-20260929',
@@ -138,6 +147,8 @@ test('temperature overrides omit GPT-6 models across provider ID formats', () =>
     'gpt-6-solar',
     'gpt-6.1-solar',
     'gpt-6.10-sol',
+    'gpt-6.2-luna',
+    'gpt-6.3-sol',
     'my-gpt-6-astra',
     'my-gpt-6.1-sol',
     'gpt-4.1',

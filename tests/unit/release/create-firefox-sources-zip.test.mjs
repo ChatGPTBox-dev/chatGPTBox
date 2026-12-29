@@ -30,6 +30,7 @@ test('shouldExcludeSourcePath excludes generated and local-only paths', () => {
     '.cache/webpack/a',
     'coverage/lcov.info',
     '.tmp-audit/report.json',
+    'safari/dmg-layout.DS_Store',
     'chatGPTBox.zip',
     'build/chromium.zip',
   ]

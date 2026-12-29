@@ -84,6 +84,9 @@ export const chatgptApiModelKeys = [
   'chatgptApi6Luna',
   'chatgptApi6_1Sol',
   'chatgptApi6_1Terra',
+  'chatgptApi6_2Astra',
+  'chatgptApi6_2Sol',
+  'chatgptApi6_3Astra',
   'chatgptApi4oMini',
   'chatgptApi4_1',
   'chatgptApi4_1_mini',
@@ -95,6 +98,7 @@ export const azureOpenAiApiModelKeys = ['azureOpenAi']
 export const claudeApiModelKeys = [
   'claudeFable5Api',
   'claudeFable51Api',
+  'claudeFable52Api',
   'claudeOpus41Api',
   'claudeOpus45Api',
   'claudeOpus46Api',
@@ -102,10 +106,12 @@ export const claudeApiModelKeys = [
   'claudeOpus48Api',
   'claudeOpus5Api',
   'claudeOpus55Api',
+  'claudeOpus56Api',
   'claudeSonnet45Api',
   'claudeSonnet46Api',
   'claudeSonnet5Api',
   'claudeSonnet55Api',
+  'claudeSonnet56Api',
   'claudeHaiku45Api',
   'claudeHaiku55Api',
 ]
@@ -150,6 +156,37 @@ export const nvidiaNimApiModelKeys = [
 export const openRouterApiModelKeys = [
   'openRouter_auto',
   'openRouter_free',
+  'openRouter_openai_gpt_6_3_astra',
+  'openRouter_openai_gpt_6_2_astra',
+  'openRouter_openai_gpt_6_2_astra_pro',
+  'openRouter_openai_gpt_6_2_sol',
+  'openRouter_openai_gpt_6_2_sol_pro',
+  'openRouter_openai_gpt_6_1_sol',
+  'openRouter_openai_gpt_6_1_sol_pro',
+  'openRouter_openai_gpt_6_1_terra',
+  'openRouter_openai_gpt_6_1_terra_pro',
+  'openRouter_openai_gpt_6_astra',
+  'openRouter_openai_gpt_6_astra_pro',
+  'openRouter_openai_gpt_6_sol',
+  'openRouter_openai_gpt_6_sol_pro',
+  'openRouter_openai_gpt_6_luna',
+  'openRouter_openai_gpt_6_luna_pro',
+  'openRouter_anthropic_claude_fable5_2',
+  'openRouter_anthropic_claude_fable5_1',
+  'openRouter_anthropic_claude_fable5',
+  'openRouter_anthropic_claude_opus5_6',
+  'openRouter_anthropic_claude_opus5_5',
+  'openRouter_anthropic_claude_opus5',
+  'openRouter_anthropic_claude_sonnet5_6',
+  'openRouter_anthropic_claude_sonnet5_5',
+  'openRouter_anthropic_claude_sonnet5',
+  'openRouter_anthropic_claude_haiku5_5',
+  'openRouter_google_gemini_4_carbon',
+  'openRouter_google_gemini_4_neon',
+  'openRouter_google_gemini_helium',
+  'openRouter_google_gemini_4_hydrogen',
+  'openRouter_google_gemini_3_8_flash',
+  'openRouter_google_gemini_3_5_flash_lite',
   'openRouter_google_gemini_3_flash',
   'openRouter_google_gemini_3_1_pro',
   'openRouter_anthropic_claude_opus4_8',
@@ -196,6 +233,7 @@ export const aimlApiModelKeys = [
   'aiml_google_gemini_2_5_flash',
   'aiml_deepseek_v4_pro',
   'aiml_deepseek_v4_flash',
+  'aiml_openai_gpt_6_1_sol',
 ]
 export const googleApiModelKeys = [
   'googleGemini3_1Pro',
@@ -204,6 +242,10 @@ export const googleApiModelKeys = [
   'googleGemini3_6Flash',
   'googleGemini3_7Flash',
   'googleGemini3_8Flash',
+  'googleGemini4Hydrogen',
+  'googleGemini4Neon',
+  'googleGemini4Carbon',
+  'googleGeminiHelium',
   'googleGemini3Flash',
   'googleGemini2_5Pro',
   'googleGemini2_5Flash',
@@ -345,6 +387,9 @@ export const Models = {
   chatgptApi6Luna: { value: 'gpt-6-luna', desc: 'OpenAI (GPT-6 Luna)' },
   chatgptApi6_1Sol: { value: 'gpt-6.1-sol', desc: 'OpenAI (GPT-6.1 Sol)' },
   chatgptApi6_1Terra: { value: 'gpt-6.1-terra', desc: 'OpenAI (GPT-6.1 Terra)' },
+  chatgptApi6_2Astra: { value: 'gpt-6.2-astra', desc: 'OpenAI (GPT-6.2 Astra)' },
+  chatgptApi6_2Sol: { value: 'gpt-6.2-sol', desc: 'OpenAI (GPT-6.2 Sol)' },
+  chatgptApi6_3Astra: { value: 'gpt-6.3-astra', desc: 'OpenAI (GPT-6.3 Astra)' },
 
   chatgptApi4_1: { value: 'gpt-4.1', desc: 'OpenAI (GPT-4.1)' },
   chatgptApi4_1_mini: { value: 'gpt-4.1-mini', desc: 'OpenAI (GPT-4.1 mini)' },
@@ -358,6 +403,10 @@ export const Models = {
   claudeFable51Api: {
     value: 'claude-fable-5-1',
     desc: 'Anthropic (Claude Fable 5.1)',
+  },
+  claudeFable52Api: {
+    value: 'claude-fable-5-2',
+    desc: 'Anthropic (Claude Fable 5.2)',
   },
   claudeOpus41Api: {
     value: 'claude-opus-4-1-20250805',
@@ -387,6 +436,10 @@ export const Models = {
     value: 'claude-opus-5-5',
     desc: 'Anthropic (Claude Opus 5.5)',
   },
+  claudeOpus56Api: {
+    value: 'claude-opus-5-6',
+    desc: 'Anthropic (Claude Opus 5.6)',
+  },
   claudeSonnet45Api: {
     value: 'claude-sonnet-4-5-20250929',
     desc: 'Anthropic (Claude Sonnet 4.5)',
@@ -402,6 +455,10 @@ export const Models = {
   claudeSonnet55Api: {
     value: 'claude-sonnet-5-5',
     desc: 'Anthropic (Claude Sonnet 5.5)',
+  },
+  claudeSonnet56Api: {
+    value: 'claude-sonnet-5-6',
+    desc: 'Anthropic (Claude Sonnet 5.6)',
   },
   claudeHaiku45Api: {
     value: 'claude-haiku-4-5-20251001',
@@ -525,6 +582,130 @@ export const Models = {
     desc: 'Mistral AI (Large latest)',
   },
 
+  openRouter_openai_gpt_6_3_astra: {
+    value: 'openai/gpt-6.3-astra',
+    desc: 'OpenRouter (GPT-6.3 Astra)',
+  },
+  openRouter_openai_gpt_6_2_astra: {
+    value: 'openai/gpt-6.2-astra',
+    desc: 'OpenRouter (GPT-6.2 Astra)',
+  },
+  openRouter_openai_gpt_6_2_astra_pro: {
+    value: 'openai/gpt-6.2-astra-pro',
+    desc: 'OpenRouter (GPT-6.2 Astra Pro)',
+  },
+  openRouter_openai_gpt_6_2_sol: {
+    value: 'openai/gpt-6.2-sol',
+    desc: 'OpenRouter (GPT-6.2 Sol)',
+  },
+  openRouter_openai_gpt_6_2_sol_pro: {
+    value: 'openai/gpt-6.2-sol-pro',
+    desc: 'OpenRouter (GPT-6.2 Sol Pro)',
+  },
+  openRouter_openai_gpt_6_1_sol: {
+    value: 'openai/gpt-6.1-sol',
+    desc: 'OpenRouter (GPT-6.1 Sol)',
+  },
+  openRouter_openai_gpt_6_1_sol_pro: {
+    value: 'openai/gpt-6.1-sol-pro',
+    desc: 'OpenRouter (GPT-6.1 Sol Pro)',
+  },
+  openRouter_openai_gpt_6_1_terra: {
+    value: 'openai/gpt-6.1-terra',
+    desc: 'OpenRouter (GPT-6.1 Terra)',
+  },
+  openRouter_openai_gpt_6_1_terra_pro: {
+    value: 'openai/gpt-6.1-terra-pro',
+    desc: 'OpenRouter (GPT-6.1 Terra Pro)',
+  },
+  openRouter_openai_gpt_6_astra: {
+    value: 'openai/gpt-6-astra',
+    desc: 'OpenRouter (GPT-6 Astra)',
+  },
+  openRouter_openai_gpt_6_astra_pro: {
+    value: 'openai/gpt-6-astra-pro',
+    desc: 'OpenRouter (GPT-6 Astra Pro)',
+  },
+  openRouter_openai_gpt_6_sol: {
+    value: 'openai/gpt-6-sol',
+    desc: 'OpenRouter (GPT-6 Sol)',
+  },
+  openRouter_openai_gpt_6_sol_pro: {
+    value: 'openai/gpt-6-sol-pro',
+    desc: 'OpenRouter (GPT-6 Sol Pro)',
+  },
+  openRouter_openai_gpt_6_luna: {
+    value: 'openai/gpt-6-luna',
+    desc: 'OpenRouter (GPT-6 Luna)',
+  },
+  openRouter_openai_gpt_6_luna_pro: {
+    value: 'openai/gpt-6-luna-pro',
+    desc: 'OpenRouter (GPT-6 Luna Pro)',
+  },
+  openRouter_anthropic_claude_fable5_2: {
+    value: 'anthropic/claude-fable-5.2',
+    desc: 'OpenRouter (Claude Fable 5.2)',
+  },
+  openRouter_anthropic_claude_fable5_1: {
+    value: 'anthropic/claude-fable-5.1',
+    desc: 'OpenRouter (Claude Fable 5.1)',
+  },
+  openRouter_anthropic_claude_fable5: {
+    value: 'anthropic/claude-fable-5',
+    desc: 'OpenRouter (Claude Fable 5)',
+  },
+  openRouter_anthropic_claude_opus5_6: {
+    value: 'anthropic/claude-opus-5.6',
+    desc: 'OpenRouter (Claude Opus 5.6)',
+  },
+  openRouter_anthropic_claude_opus5_5: {
+    value: 'anthropic/claude-opus-5.5',
+    desc: 'OpenRouter (Claude Opus 5.5)',
+  },
+  openRouter_anthropic_claude_opus5: {
+    value: 'anthropic/claude-opus-5',
+    desc: 'OpenRouter (Claude Opus 5)',
+  },
+  openRouter_anthropic_claude_sonnet5_6: {
+    value: 'anthropic/claude-sonnet-5.6',
+    desc: 'OpenRouter (Claude Sonnet 5.6)',
+  },
+  openRouter_anthropic_claude_sonnet5_5: {
+    value: 'anthropic/claude-sonnet-5.5',
+    desc: 'OpenRouter (Claude Sonnet 5.5)',
+  },
+  openRouter_anthropic_claude_sonnet5: {
+    value: 'anthropic/claude-sonnet-5',
+    desc: 'OpenRouter (Claude Sonnet 5)',
+  },
+  openRouter_anthropic_claude_haiku5_5: {
+    value: 'anthropic/claude-haiku-5.5',
+    desc: 'OpenRouter (Claude Haiku 5.5)',
+  },
+  openRouter_google_gemini_4_carbon: {
+    value: 'google/gemini-4-carbon',
+    desc: 'OpenRouter (Gemini 4 Carbon)',
+  },
+  openRouter_google_gemini_4_neon: {
+    value: 'google/gemini-4-neon',
+    desc: 'OpenRouter (Gemini 4 Neon)',
+  },
+  openRouter_google_gemini_helium: {
+    value: 'google/gemini-helium',
+    desc: 'OpenRouter (Gemini Helium)',
+  },
+  openRouter_google_gemini_4_hydrogen: {
+    value: 'google/gemini-4-hydrogen',
+    desc: 'OpenRouter (Gemini 4 Hydrogen)',
+  },
+  openRouter_google_gemini_3_8_flash: {
+    value: 'google/gemini-3.8-flash',
+    desc: 'OpenRouter (Gemini 3.8 Flash)',
+  },
+  openRouter_google_gemini_3_5_flash_lite: {
+    value: 'google/gemini-3.5-flash-lite',
+    desc: 'OpenRouter (Gemini 3.5 Flash Lite)',
+  },
   openRouter_anthropic_claude_haiku4_5: {
     value: 'anthropic/claude-haiku-4.5',
     desc: 'OpenRouter (Claude Haiku 4.5)',
@@ -645,6 +826,10 @@ export const Models = {
     value: 'openai/gpt-4.1-mini',
     desc: 'OpenRouter (GPT-4.1 Mini)',
   },
+  aiml_openai_gpt_6_1_sol: {
+    value: 'openai/gpt-6.1-sol',
+    desc: 'AI/ML (GPT-6.1 Sol)',
+  },
   aiml_openai_gpt_5_5: {
     value: 'openai/gpt-5-5',
     desc: 'AIML (GPT-5.5)',
@@ -733,6 +918,22 @@ export const Models = {
     value: 'gemini-3.8-flash',
     desc: 'Google (Gemini 3.8 Flash)',
   },
+  googleGemini4Hydrogen: {
+    value: 'gemini-4-hydrogen',
+    desc: 'Google (Gemini 4 Hydrogen)',
+  },
+  googleGemini4Neon: {
+    value: 'gemini-4-neon',
+    desc: 'Google (Gemini 4 Neon)',
+  },
+  googleGemini4Carbon: {
+    value: 'gemini-4-carbon',
+    desc: 'Google (Gemini 4 Carbon)',
+  },
+  googleGeminiHelium: {
+    value: 'gemini-helium',
+    desc: 'Google (Gemini Helium)',
+  },
   googleGemini3Flash: {
     value: 'gemini-3-flash-preview',
     desc: 'Google (Gemini 3 Flash Preview)',
@@ -798,6 +999,7 @@ export const defaultApiModeIds = [
   'mistralMediumLatest',
   'openRouter_auto',
   'openRouter_free',
+  'aiml_openai_gpt_6_1_sol',
   'nvidiaNim_nemotron_3_super',
 ]
 
@@ -866,6 +1068,8 @@ export const defaultConfig = {
   customChatGptWebApiPath: '/backend-api/conversation',
   customOpenAiApiUrl: 'https://api.openai.com',
   customAnthropicApiUrl: 'https://api.anthropic.com',
+  geminiWebModel: 'flash',
+  geminiWebExtendedThinking: false,
   disableWebModeHistory: true,
   hideContextMenu: false,
   cropText: true,

@@ -794,6 +794,9 @@ test('modelNameToDesc returns desc for stable GPT API presets', () => {
   assert.equal(modelNameToDesc('chatgptApi6Luna'), 'OpenAI (GPT-6 Luna)')
   assert.equal(modelNameToDesc('chatgptApi6_1Sol'), 'OpenAI (GPT-6.1 Sol)')
   assert.equal(modelNameToDesc('chatgptApi6_1Terra'), 'OpenAI (GPT-6.1 Terra)')
+  assert.equal(modelNameToDesc('chatgptApi6_2Astra'), 'OpenAI (GPT-6.2 Astra)')
+  assert.equal(modelNameToDesc('chatgptApi6_2Sol'), 'OpenAI (GPT-6.2 Sol)')
+  assert.equal(modelNameToDesc('chatgptApi6_3Astra'), 'OpenAI (GPT-6.3 Astra)')
 })
 
 test('modelNameToDesc returns desc for the Claude Haiku 5.5 API preset', () => {
@@ -886,6 +889,35 @@ test('isApiModeSelected matches via apiMode JSON comparison', () => {
 
   const different = { ...apiMode, itemName: 'bingFreeSydney' }
   assert.equal(isApiModeSelected(different, configOrSession), false)
+})
+
+test('a hidden custom name does not change the selected built-in preset', () => {
+  const preset = modelNameToApiMode('chatgptApi5_5')
+  const edited = { ...preset, customName: 'draft' }
+  const selected = { apiMode: preset }
+  const pick = (rows, apiMode = preset) =>
+    getUniquelySelectedApiModeIndex(rows, { apiMode }, { sessionCompat: true })
+  assert.equal(isApiModeSelected(edited, selected), false)
+  assert.equal(getUniquelySelectedApiModeIndex([edited], selected), 0)
+  assert.equal(pick([preset, edited], { ...edited, active: false }), 1)
+  assert.equal(pick([edited, edited]), -1)
+
+  const saved = { ...preset, customUrl: 'https://a.example' }
+  const rows = [
+    { ...saved, customName: 'draft' },
+    { ...preset, customUrl: 'https://b.example' },
+  ]
+  assert.equal(pick([edited, preset], saved), 1)
+  const renamed = { ...preset, providerId: 'new', legacyProviderIds: ['old'] }
+  assert.equal(
+    pick([renamed, { ...renamed, customName: 'draft' }], { ...edited, providerId: 'old' }),
+    1,
+  )
+  assert.equal(pick(rows, saved), 0)
+  assert.equal(pick([...rows, saved], saved), 2)
+
+  const custom = { ...edited, isCustom: true, itemName: 'custom' }
+  assert.equal(pick([custom], { ...custom, customName: 'other' }), -1)
 })
 
 test('isApiModeSelected falls back to modelName when apiMode is absent', () => {

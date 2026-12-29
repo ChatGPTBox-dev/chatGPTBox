@@ -180,12 +180,15 @@ test('claude-api: omits temperature for models that reject custom sampling', asy
   for (const [modelName, model] of [
     ['claudeFable5Api', 'claude-fable-5'],
     ['claudeFable51Api', 'claude-fable-5-1'],
+    ['claudeFable52Api', 'claude-fable-5-2'],
     ['claudeOpus47Api', 'claude-opus-4-7'],
     ['claudeOpus48Api', 'claude-opus-4-8'],
     ['claudeOpus5Api', 'claude-opus-5'],
     ['claudeOpus55Api', 'claude-opus-5-5'],
+    ['claudeOpus56Api', 'claude-opus-5-6'],
     ['claudeSonnet5Api', 'claude-sonnet-5'],
     ['claudeSonnet55Api', 'claude-sonnet-5-5'],
+    ['claudeSonnet56Api', 'claude-sonnet-5-6'],
     ['claudeHaiku55Api', 'claude-haiku-5-5'],
   ]) {
     await t.test(modelName, async (t) => {

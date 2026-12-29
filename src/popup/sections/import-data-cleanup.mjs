@@ -5,6 +5,7 @@ import {
   canonicalizeSessionModelFields,
 } from '../../config/model-key-migrations.mjs'
 import { LEGACY_API_KEY_FIELD_BY_PROVIDER_ID } from '../../config/openai-provider-mappings.mjs'
+import { isInternalStorageKey } from '../../services/storage-keys.mjs'
 
 const conflictingKeyPairs = [
   ['claudeApiKey', 'anthropicApiKey'],
@@ -78,8 +79,31 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
   }
 }
 
+function invalidateImportedGeminiContinuation(session) {
+  const fields = [
+    'geminiWeb_conversation',
+    'bard_conversationObj',
+    'geminiWeb_retryConversation',
+    'geminiWeb_previousConversation',
+  ]
+  const hasContinuation = fields.some((key) => {
+    const conversation = session?.[key]
+    return (
+      ['c', 'r', 'rc'].some((id) => Boolean(conversation?.[id])) ||
+      (Array.isArray(conversation?.metadata) && conversation.metadata.some(Boolean))
+    )
+  })
+  return hasContinuation ? { ...session, geminiWeb_conversationUnsafe: true } : session
+}
+
+export function prepareExportData(data) {
+  // The continuation ledger belongs to the live browser profile, not a backup.
+  return Object.fromEntries(Object.entries(data).filter(([key]) => !isInternalStorageKey(key)))
+}
+
 export function prepareImportData(data) {
-  const normalizedData = { ...data }
+  // Never overwrite the live ledger with entries from an older backup.
+  const normalizedData = prepareExportData(data)
   const keysToRemove = []
   const importsCompleteProviderState =
     Object.hasOwn(data, 'customOpenAIProviders') && Object.hasOwn(data, 'providerSecrets')
@@ -134,7 +158,9 @@ export function prepareImportData(data) {
     )
   }
   if (Array.isArray(normalizedData.sessions)) {
-    normalizedData.sessions = normalizedData.sessions.map(canonicalizeSessionModelFields)
+    normalizedData.sessions = normalizedData.sessions.map((session) =>
+      invalidateImportedGeminiContinuation(canonicalizeSessionModelFields(session)),
+    )
   }
 
   return { normalizedData, keysToRemove }
@@ -148,6 +174,14 @@ export async function importDataIntoStorage(storageArea, data) {
   await storageArea.set(normalizedData)
 
   if (keysToRemove.length > 0) {
-    await storageArea.remove(keysToRemove)
+    try {
+      await storageArea.remove(keysToRemove)
+    } catch (cause) {
+      const error = new Error('Backup imported, but some old settings could not be removed.', {
+        cause,
+      })
+      error.backupImportApplied = true
+      throw error
+    }
   }
 }

@@ -86,6 +86,19 @@ const mountToolbar = (container, overrides = {}) => {
   })
 }
 
+const clickCustomTool = async (container) => {
+  const button = container.querySelector('.chatgptbox-selection-toolbar-button')
+  assert.ok(button)
+  act(() => {
+    button.dispatchEvent(new MouseEvent('click', { bubbles: true }))
+  })
+  await act(async () => {
+    await Promise.resolve()
+    await Promise.resolve()
+  })
+  await nextTask()
+}
+
 before(async () => {
   dom = new JSDOM('<!doctype html><html><body></body></html>', { url: 'https://example.com/' })
 
@@ -129,6 +142,12 @@ before(async () => {
 })
 
 afterEach(() => {
+  const container = globalThis.__FLOATING_TOOLBAR_TEST__?.container
+  if (container) {
+    act(() => {
+      render(null, container)
+    })
+  }
   document.body.replaceChildren()
   resetState()
 })
@@ -741,4 +760,54 @@ test('conversation resize re-clamps the window without fighting active dragging'
     render(null, container)
   })
   assert.equal(observer.disconnected, true)
+})
+
+test('custom selection tool inserts $& and $$ literally', async () => {
+  const state = globalThis.__FLOATING_TOOLBAR_TEST__
+  state.config = {
+    ...defaultConfig(),
+    activeSelectionTools: [],
+    customSelectionTools: [
+      {
+        active: true,
+        iconKey: 'testTool',
+        name: 'Custom',
+        prompt: 'Explain: {{selection}}',
+      },
+    ],
+  }
+
+  const container = createContainer()
+  mountToolbar(container, { selection: 'a $& b $$ c' })
+
+  await clickCustomTool(container)
+
+  assert.equal(state.lastQuestion, 'Explain: a $& b $$ c')
+
+  act(() => render(null, container))
+})
+
+test('custom selection tool replaces only the first {{selection}} and keeps $ patterns literal', async () => {
+  const state = globalThis.__FLOATING_TOOLBAR_TEST__
+  state.config = {
+    ...defaultConfig(),
+    activeSelectionTools: [],
+    customSelectionTools: [
+      {
+        active: true,
+        iconKey: 'testTool',
+        name: 'Custom',
+        prompt: 'Q: {{selection}} / {{selection}}',
+      },
+    ],
+  }
+
+  const container = createContainer()
+  mountToolbar(container, { selection: "x $' y $` z" })
+
+  await clickCustomTool(container)
+
+  assert.equal(state.lastQuestion, "Q: x $' y $` z / {{selection}}")
+
+  act(() => render(null, container))
 })

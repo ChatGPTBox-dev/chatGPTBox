@@ -79,6 +79,7 @@ const mountCleanupProbe = (container) => {
 let dom
 let FloatingToolbar
 let selectionText = 'selected text'
+const messageListeners = []
 const globalDescriptors = new Map()
 const globalNames = ['window', 'document', 'location', 'Node', 'Event', 'MouseEvent', 'HTMLElement']
 
@@ -94,6 +95,7 @@ before(async () => {
   }
 
   globalThis.__SELECTION_TOOLBAR_TEST__ = {
+    onMessage: { addListener: (listener) => messageListeners.push(listener) },
     createdContainers: [],
     renderCount: 0,
     getUserConfig: async () => baseConfig,
@@ -130,6 +132,12 @@ after(() => {
     if (descriptor) Object.defineProperty(globalThis, name, descriptor)
     else delete globalThis[name]
   }
+})
+
+test('content listeners leave local conversation requests to the background', () => {
+  assert.equal(messageListeners.length, 2)
+  const request = { type: 'LOCAL_SESSION', data: { operation: 'getSessions', args: [] } }
+  for (const listener of messageListeners) assert.equal(listener(request), undefined)
 })
 
 test('outside interaction unmounts a toolbar before removing its container', () => {
