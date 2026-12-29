@@ -787,10 +787,15 @@ export function resolveOpenAICompatibleRequest(config, session) {
       const savedKey = toStringOrEmpty(session.apiMode.apiKey).trim()
       const matches = getCustomProvidersMatchedByLegacySessionUrl(customProviders, session)
       const sameUrl = new Set(matches)
+      // Older migrations from builtin IDs predate stored aliases. Those proxies
+      // use their current account key even when the session still carries an old one.
+      const legacyBuiltin =
+        normalizedProviderId !== 'legacy-custom-default' &&
+        Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, normalizedProviderId)
       const matchKey =
         savedKey &&
-        (!toStringOrEmpty(session.apiMode.providerId).trim() ||
-          matches.some((item) => item.sourceProviderId))
+        (!legacyBuiltin ||
+          matches.some((item) => item.sourceProviderId || item.legacyProviderIds?.length))
       customProviders = customProviders.filter((item) => {
         if (item.enabled === false) return true
         if (

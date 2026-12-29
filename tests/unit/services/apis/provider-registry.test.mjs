@@ -1287,6 +1287,34 @@ test('resolveOpenAICompatibleRequest uses recovered provider url instead of stal
   assert.equal(resolved.apiKey, 'provider-key')
 })
 
+test('a missing account does not adopt another configured account at the same URL', () => {
+  const customUrl = 'https://account.example.com/v1/chat/completions'
+  const provider = { id: 'current', chatCompletionsUrl: customUrl, legacyProviderIds: ['previous'] }
+  const old = {
+    groupName: 'customApiModelKeys',
+    providerId: 'missing',
+    customName: 'Archive',
+    customUrl,
+    apiKey: 'personal',
+  }
+  for (const providerId of ['current', 'previous']) {
+    const mode = { ...old, providerId, customName: 'Shared', apiKey: '' }
+    for (const configured of [{ apiMode: mode }, { customApiModes: [mode] }]) {
+      const config = {
+        ...configured,
+        customOpenAIProviders: [provider],
+        providerSecrets: { current: 'shared' },
+      }
+      const selected = resolveOpenAICompatibleRequest(config, { apiMode: mode })
+      const archived = resolveOpenAICompatibleRequest(config, { apiMode: old })
+      assert.equal(selected.apiKey, 'shared')
+      assert.equal(archived.apiKey, 'personal')
+      assert.equal(archived.requestUrl, customUrl)
+      assert.equal(archived.secretProviderId, 'missing')
+    }
+  }
+})
+
 test('a private override cannot make the other account at a shared URL own an independent session', () => {
   const customUrl = 'https://shared.example.com/v1/chat/completions'
   const row = { groupName: 'customApiModelKeys', customName: 'Shared', providerId: 'parent' }

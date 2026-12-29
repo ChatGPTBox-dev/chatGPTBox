@@ -6,6 +6,7 @@ import { getUserConfig } from '../config/index.mjs'
 import { applyApiModeListEdit } from '../popup/api-mode-config-utils.mjs'
 import { getApiModesFromConfig } from '../utils/model-name-convert.mjs'
 import {
+  areProviderIdsEquivalent,
   getConfiguredCustomApiModesForSessionRecovery,
   getReferencedCustomProviderIdsFromSessions,
   isProviderReferencedByApiModes,
@@ -277,14 +278,19 @@ async function loadStoredSessions() {
 function getOverrideSessions(sessions, config, selectedRequest) {
   const targetId = resolveProviderSecretTargetId(selectedRequest)
   const currentIds = new Set(config.customOpenAIProviders.map((provider) => provider.id))
+  const owner = config.customOpenAIProviders.find((provider) => provider.id === targetId)
+  const ownerIds = owner ? [owner.id, ...(owner.legacyProviderIds || [])] : []
   const endpoint = selectedRequest.requestUrl.replace(/\/+$/, '')
   const matches = []
   for (const [index, session] of sessions.entries()) {
     const mode = session?.apiMode
     if (mode?.groupName !== 'customApiModelKeys') continue
     if (currentIds.has(mode.providerId)) {
-      if (mode.providerId === targetId) matches.push({ index, session })
-      continue
+      if (mode.providerId !== targetId) continue
+      if (!mode.apiKey) {
+        matches.push({ index, session })
+        continue
+      }
     }
     const recovered = resolveOpenAICompatibleRequest(config, session)
     if (resolveProviderSecretTargetId(recovered) !== targetId) continue
@@ -292,8 +298,18 @@ function getOverrideSessions(sessions, config, selectedRequest) {
       .trim()
       .replace(/\/+$/, '')
     const savedKey = String(mode.apiKey || '').trim()
-    if (savedUrl !== endpoint || (savedKey && savedKey !== selectedRequest.apiKey)) continue
-    matches.push({ index, session: { ...session, apiMode: { ...mode, providerId: targetId } } })
+    const matchedById =
+      ownerIds.some((id) => areProviderIdsEquivalent(id, mode.providerId)) &&
+      recovered.apiKey === selectedRequest.apiKey
+    if (
+      !matchedById &&
+      (savedUrl !== endpoint || (savedKey && savedKey !== selectedRequest.apiKey))
+    )
+      continue
+    const apiMode = { ...mode, providerId: targetId }
+    // Once the last configured mode leaves, an ignored inline key would otherwise become active again.
+    if (matchedById && savedKey && savedKey !== recovered.apiKey) apiMode.apiKey = ''
+    matches.push({ index, session: { ...session, apiMode }, matchedById })
   }
   return matches
 }
@@ -330,10 +346,13 @@ async function commitProviderOverride(intent) {
       config.customOpenAIProviders,
       boundSessions,
     )
-  // Persist recovered IDs only when adding a connection would make URL recovery ambiguous.
-  const sessionsToMigrate = configUpdate.customOpenAIProviders
-    ? boundSessions
-    : matches.map(({ index }) => sessions[index])
+  // Pin URL-only history before a split. ID matches also need the old key
+  // cleared when reverting the last mode that used the connection.
+  const sessionsToMigrate = matches.map(({ index, session, matchedById }) =>
+    configUpdate.customOpenAIProviders || (sessionMigration && matchedById)
+      ? session
+      : sessions[index],
+  )
   const result = await resolveCommittedMigratedSessions(
     async () => ({ ok: true, sessions: sessionsToMigrate }),
     sessionMigration,

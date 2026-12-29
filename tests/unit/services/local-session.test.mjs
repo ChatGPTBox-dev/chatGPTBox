@@ -272,7 +272,7 @@ async function providerOverrideFixture() {
 }
 
 test('a mode key edit preserves a shared provider used by another mode or saved conversation', async () => {
-  for (const usage of ['mode', 'session', 'url']) {
+  for (const usage of ['mode', 'session', 'url', 'exact', 'normalized', 'alias']) {
     const { original, overrideId, intent, provider } = await providerOverrideFixture()
     const current = { ...original.apiMode, sourceProviderId: 'xindu' }
     const other = { ...current, customName: 'Other' }
@@ -280,6 +280,11 @@ test('a mode key edit preserves a shared provider used by another mode or saved 
     if (usage === 'url') {
       delete other.providerId
       other.customUrl = intent.requestUrl
+    }
+    if (usage === 'exact' || usage === 'normalized' || usage === 'alias') {
+      if (usage === 'normalized') other.providerId = overrideId.toUpperCase().replaceAll('-', '_')
+      if (usage === 'alias') other.providerId = 'previous-name'
+      other.apiKey = 'obsolete'
     }
     const archive = { ...original, sessionId: 'other', apiMode: other }
     const activeSession = { ...original, apiMode: current }
@@ -293,13 +298,20 @@ test('a mode key edit preserves a shared provider used by another mode or saved 
       completedBuiltinProviderIdMigrations: ['xindu'],
       apiMode: current,
       customApiModes: usage === 'mode' ? [current, other] : [current],
-      customOpenAIProviders: [alias, { ...provider(overrideId), sourceProviderId: 'xindu' }],
+      customOpenAIProviders: [
+        alias,
+        {
+          ...provider(overrideId),
+          sourceProviderId: 'xindu',
+          legacyProviderIds: ['previous-name'],
+        },
+      ],
       providerSecrets: { [overrideId]: 'shared', previous: 'other' },
       sessions: usage === 'mode' ? [activeSession] : [activeSession, archive],
     })
-    if (usage === 'url') {
+    if (usage !== 'mode') {
       const prior = resolveOpenAICompatibleRequest(await getUserConfig(), archive)
-      assert.equal(prior?.apiKey, 'shared')
+      assert.equal(prior?.apiKey, 'shared', usage)
     }
     let selectedId
     for (const key of ['', 'replacement']) {
@@ -319,7 +331,7 @@ test('a mode key edit preserves a shared provider used by another mode or saved 
       const config = await getUserConfig()
       const sessions = await getSessions()
       selectedId ??= config.apiMode.providerId
-      assert.notEqual(selectedId, overrideId)
+      assert.notEqual(selectedId, overrideId, usage)
       assert.equal(config.apiMode.providerId, selectedId)
       assert.equal(sessions[0].apiMode.providerId, selectedId)
       assert.equal(config.providerSecrets[selectedId], key)
@@ -333,6 +345,32 @@ test('a mode key edit preserves a shared provider used by another mode or saved 
       assert.equal(request.requestUrl, intent.requestUrl)
     }
   }
+})
+
+test('reverting the last configured mode does not reactivate a stale key in its history', async () => {
+  const { original, overrideId, sourceId, intent } = await providerOverrideFixture()
+  const archive = {
+    ...original,
+    sessionId: 'archived',
+    apiMode: {
+      ...original.apiMode,
+      customName: 'Deleted',
+      providerId: overrideId.toUpperCase(),
+      apiKey: 'obsolete',
+    },
+  }
+  await Browser.storage.local.set({ sessions: [original, archive] })
+  const before = resolveOpenAICompatibleRequest(await getUserConfig(), archive)
+  assert.equal(before.apiKey, 'old-key')
+  await runLocalSessionOperation('commitProviderOverride', [intent])
+  const after = await getUserConfig()
+  const [active, saved] = await getSessions()
+  assert.equal(active.apiMode.providerId, sourceId)
+  assert.equal(saved.apiMode.apiKey, '')
+  const restored = resolveOpenAICompatibleRequest(after, saved)
+  assert.equal(restored.providerId, overrideId)
+  assert.equal(restored.apiKey, before.apiKey)
+  assert.equal(restored.requestUrl, before.requestUrl)
 })
 
 test('a saved key can distinguish two accounts using the same chat URL', async () => {
