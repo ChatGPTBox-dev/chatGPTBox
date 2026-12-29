@@ -1287,6 +1287,29 @@ test('resolveOpenAICompatibleRequest uses recovered provider url instead of stal
   assert.equal(resolved.apiKey, 'provider-key')
 })
 
+test('a private override cannot make the other account at a shared URL own an independent session', () => {
+  const customUrl = 'https://shared.example.com/v1/chat/completions'
+  const row = { groupName: 'customApiModelKeys', customName: 'Shared', providerId: 'parent' }
+  const config = {
+    customOpenAIProviders: [
+      { id: 'parent', chatCompletionsUrl: customUrl },
+      { id: 'child', sourceProviderId: 'parent', chatCompletionsUrl: customUrl },
+    ],
+    customApiModes: [row],
+    providerSecrets: { parent: 'shared', child: 'override' },
+  }
+  const apiMode = {
+    ...row,
+    providerId: '',
+    customName: 'Archived',
+    apiKey: 'independent',
+    customUrl,
+  }
+  const request = resolveOpenAICompatibleRequest(config, { apiMode })
+  assert.equal(request?.requestUrl, customUrl)
+  assert.equal(request.apiKey, 'independent')
+})
+
 test('resolveOpenAICompatibleRequest preserves per-session customUrl for unrecovered legacy custom sessions', () => {
   const config = {
     customModelApiUrl: 'https://global-default.example.com/v1/chat/completions',

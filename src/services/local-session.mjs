@@ -272,6 +272,32 @@ async function loadStoredSessions() {
   return Array.isArray(sessions) ? sessions : []
 }
 
+// Only migrate history that belonged to this account before the edit. Older sessions
+// can retain a custom URL and key without a current provider ID.
+function getOverrideSessions(sessions, config, selectedRequest) {
+  const targetId = resolveProviderSecretTargetId(selectedRequest)
+  const currentIds = new Set(config.customOpenAIProviders.map((provider) => provider.id))
+  const endpoint = selectedRequest.requestUrl.replace(/\/+$/, '')
+  const matches = []
+  for (const [index, session] of sessions.entries()) {
+    const mode = session?.apiMode
+    if (mode?.groupName !== 'customApiModelKeys') continue
+    if (currentIds.has(mode.providerId)) {
+      if (mode.providerId === targetId) matches.push({ index, session })
+      continue
+    }
+    const recovered = resolveOpenAICompatibleRequest(config, session)
+    if (resolveProviderSecretTargetId(recovered) !== targetId) continue
+    const savedUrl = String(mode.customUrl || recovered.requestUrl)
+      .trim()
+      .replace(/\/+$/, '')
+    const savedKey = String(mode.apiKey || '').trim()
+    if (savedUrl !== endpoint || (savedKey && savedKey !== selectedRequest.apiKey)) continue
+    matches.push({ index, session: { ...session, apiMode: { ...mode, providerId: targetId } } })
+  }
+  return matches
+}
+
 async function commitProviderOverride(intent) {
   if (
     !intent ||
@@ -293,15 +319,8 @@ async function commitProviderOverride(intent) {
       intent.selectionSignature
   )
     throw new Error('Provider selection changed before commit')
-  // Resolve legacy history before another connection makes the same URL ambiguous.
-  const currentIds = new Set(config.customOpenAIProviders.map((provider) => provider.id))
-  const boundSessions = sessions.map((session) => {
-    const mode = session?.apiMode
-    if (mode?.groupName !== 'customApiModelKeys' || currentIds.has(mode.providerId)) return session
-    if (resolveOpenAICompatibleRequest(config, session)?.providerId !== intent.providerId)
-      return session
-    return { ...session, apiMode: { ...mode, providerId: intent.providerId } }
-  })
+  const matches = getOverrideSessions(sessions, config, committedSelectedProviderRequest)
+  const boundSessions = matches.map(({ session }) => session)
   const { configUpdate, sessionMigration, cleanupCandidateProviderId } =
     buildSelectedModeProviderSecretOverrideUpdate(
       config,
@@ -311,7 +330,10 @@ async function commitProviderOverride(intent) {
       config.customOpenAIProviders,
       boundSessions,
     )
-  const sessionsToMigrate = configUpdate.customOpenAIProviders ? boundSessions : sessions
+  // Persist recovered IDs only when adding a connection would make URL recovery ambiguous.
+  const sessionsToMigrate = configUpdate.customOpenAIProviders
+    ? boundSessions
+    : matches.map(({ index }) => sessions[index])
   const result = await resolveCommittedMigratedSessions(
     async () => ({ ok: true, sessions: sessionsToMigrate }),
     sessionMigration,
@@ -319,21 +341,23 @@ async function commitProviderOverride(intent) {
   if (!result?.ok || !Array.isArray(result.migratedSessions)) {
     throw new Error('Could not migrate provider override sessions')
   }
+  const migratedSessions = sessions.slice()
+  matches.forEach(({ index }, i) => {
+    migratedSessions[index] = result.migratedSessions[i]
+  })
   const finalConfigUpdate = buildProviderOverrideFinalConfigUpdate(
     cleanupCandidateProviderId,
     config,
     configUpdate,
-    result.migratedSessions,
+    migratedSessions,
   )
   if (Object.keys(finalConfigUpdate).length === 0)
     throw new Error('Provider override produced no config update')
-  const sessionsChanged = result.migratedSessions.some(
-    (session, index) => session !== sessions[index],
-  )
+  const sessionsChanged = migratedSessions.some((session, index) => session !== sessions[index])
   // A provider binding and the configuration it references must be written together.
   await Browser.storage.local.set({
     ...finalConfigUpdate,
-    ...(sessionsChanged ? { sessions: result.migratedSessions } : {}),
+    ...(sessionsChanged ? { sessions: migratedSessions } : {}),
   })
   return finalConfigUpdate
 }
