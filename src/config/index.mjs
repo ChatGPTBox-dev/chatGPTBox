@@ -1338,10 +1338,10 @@ function areStringRecordValuesEqual(leftRecord, rightRecord) {
   return true
 }
 
-function ensureUniqueProviderId(providerIdSet, preferredId) {
+function ensureUniqueProviderId(providerIdSet, preferredId, reservedIds) {
   let id = preferredId || 'custom-provider'
   let suffix = 2
-  while (providerIdSet.has(id)) {
+  while (providerIdSet.has(id) || reservedIds?.has(id)) {
     id = `${preferredId || 'custom-provider'}-${suffix}`
     suffix += 1
   }
@@ -1373,14 +1373,16 @@ function addLegacyProviderId(target, providerId) {
   return true
 }
 
-function normalizeCustomProviderForStorage(provider, index, providerIdSet) {
+function normalizeCustomProviderForStorage(provider, index, providerIdSet, originalIds) {
   if (!provider || typeof provider !== 'object') return null
   const originalRawId = normalizeText(provider.id)
   const originalId = normalizeProviderId(provider.id)
   const sourceProviderOriginalRawId = normalizeText(provider.sourceProviderId)
   const sourceProviderId = normalizeProviderId(provider.sourceProviderId)
   const preferredId = originalId || `custom-provider-${index + 1}`
-  const id = ensureUniqueProviderId(providerIdSet, preferredId)
+  // Renaming a newly reserved ID must not take a later provider's ID and stored secret.
+  const reservedIds = NEWLY_RESERVED_BUILTIN_PROVIDER_IDS.has(originalId) ? originalIds : null
+  const id = ensureUniqueProviderId(providerIdSet, preferredId, reservedIds)
   providerIdSet.add(id)
   const legacyProviderIds = getLegacyProviderIds(
     [...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []), originalId],
@@ -1501,7 +1503,9 @@ function migrateUserConfig(options) {
       .filter((providerId) => providerId),
   )
   const normalizedProviderResults = rawCustomOpenAIProviders
-    .map((provider, index) => normalizeCustomProviderForStorage(provider, index, providerIdSet))
+    .map((provider, index) =>
+      normalizeCustomProviderForStorage(provider, index, providerIdSet, legacyCustomProviderIds),
+    )
     .filter((result) => result && result.provider)
   const unchangedProviderIds = new Set(
     normalizedProviderResults

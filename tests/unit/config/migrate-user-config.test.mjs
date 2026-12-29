@@ -289,7 +289,7 @@ test('getUserConfig persists normalization-only sourceProviderId migrations', as
 test('getUserConfig persists provider lineage and path normalization by itself', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 2,
-    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral'],
+    completedBuiltinProviderIdMigrations: newlyReservedBuiltinProviders.map(({ id }) => id),
     providerSecrets: {},
     customApiModes: [],
     activeApiModes: [],
@@ -1792,7 +1792,7 @@ test('getUserConfig persists generated custom provider ids when schema version i
 })
 
 test('getUserConfig migrates custom providers that collide with newly reserved IDs', async () => {
-  for (const { id } of newlyReservedBuiltinProviders) {
+  for (const { id, legacyKey } of newlyReservedBuiltinProviders) {
     globalThis.__TEST_BROWSER_SHIM__.clearStorage()
     const customUrl = `https://${id}.example.com/v1/chat/completions`
     globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
@@ -1825,6 +1825,7 @@ test('getUserConfig migrates custom providers that collide with newly reserved I
     assert.deepEqual(migratedMode.legacyProviderIds, [id])
     assert.equal(config.providerSecrets[`${id}-2`], `${id}-custom-secret`)
     assert.equal(Object.hasOwn(config.providerSecrets, id), false)
+    assert.equal(config[legacyKey], '')
     assert.ok(config.completedBuiltinProviderIdMigrations.includes(id))
 
     const resolved = resolveOpenAICompatibleRequest(config, {
@@ -1835,6 +1836,7 @@ test('getUserConfig migrates custom providers that collide with newly reserved I
       }),
     })
     assert.equal(resolved?.providerId, `${id}-2`)
+    assert.equal(resolved?.requestUrl, customUrl)
     assert.equal(resolved?.apiKey, `${id}-custom-secret`)
 
     const snapshot = JSON.stringify(globalThis.__TEST_BROWSER_SHIM__.getStorage())
@@ -1863,6 +1865,36 @@ test('getUserConfig migrates custom providers that collide with newly reserved I
     assert.equal(rawIdConfig.providerSecrets[`${id}-2`], `${id}-raw-secret`)
     assert.equal(rawIdConfig.providerSecrets[id], `${id}-normalized-secret`)
     assert.equal(Object.hasOwn(rawIdConfig.providerSecrets, rawId), false)
+  }
+})
+
+test('getUserConfig keeps a reserved provider from taking an existing ID and secret', async () => {
+  for (const { id } of newlyReservedBuiltinProviders) {
+    const firstUrl = 'https://first.example.com/v1/chat/completions'
+    const secondUrl = 'https://second.example.com/v1/chat/completions'
+    const secondId = `${id}-2`
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 2,
+      providerSecrets: { [secondId]: 'second-provider-secret' },
+      customOpenAIProviders: [
+        { id, name: 'First proxy', chatCompletionsUrl: firstUrl },
+        { id: secondId, name: 'Second proxy', chatCompletionsUrl: secondUrl },
+      ],
+    })
+
+    const config = await getUserConfig()
+    const first = resolveOpenAICompatibleRequest(config, {
+      apiMode: createCustomApiMode({ providerId: id }),
+    })
+    assert.equal(first?.requestUrl, firstUrl)
+    assert.equal(first?.apiKey, '')
+    assert.equal(first?.providerId, `${id}-3`)
+    const second = resolveOpenAICompatibleRequest(config, {
+      apiMode: createCustomApiMode({ providerId: secondId }),
+    })
+    assert.equal(second?.requestUrl, secondUrl)
+    assert.equal(second?.providerId, secondId)
+    assert.equal(second?.apiKey, 'second-provider-secret')
   }
 })
 
