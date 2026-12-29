@@ -42,7 +42,7 @@ export const ModelMode = {
 }
 
 // Provider IDs added after custom providers became configurable need one-time secret migration.
-const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral'])
+const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral', 'xindu'])
 
 export const chatgptWebModelKeys = [
   'chatgptFree35',
@@ -152,6 +152,11 @@ export const nvidiaNimApiModelKeys = [
   'nvidiaNim_glm_5_2',
   'nvidiaNim_inkling',
   'nvidiaNim_minimax_m3',
+]
+export const xinduApiModelKeys = [
+  'xindu_gpt_6_3_astra',
+  'xindu_claude_opus_5_6',
+  'xindu_gemini_4_argon',
 ]
 export const openRouterApiModelKeys = [
   'openRouter_auto',
@@ -329,6 +334,10 @@ export const ModelGroups = {
   openRouterApiModelKeys: {
     value: openRouterApiModelKeys,
     desc: 'OpenRouter (API)',
+  },
+  xinduApiModelKeys: {
+    value: xinduApiModelKeys,
+    desc: 'Xindu (API)',
   },
   aimlModelKeys: {
     value: aimlApiModelKeys,
@@ -718,6 +727,19 @@ export const Models = {
     value: 'anthropic/claude-sonnet-4.6',
     desc: 'OpenRouter (Claude Sonnet 4.6)',
   },
+  xindu_gpt_6_3_astra: {
+    value: 'gpt-6.3-astra',
+    desc: 'Xindu (GPT-6.3 Astra)',
+  },
+  xindu_claude_opus_5_6: {
+    value: 'claude-opus-5-6',
+    desc: 'Xindu (Claude Opus 5.6)',
+  },
+  xindu_gemini_4_argon: {
+    value: 'gemini-4-argon',
+    desc: 'Xindu (Gemini 4 Argon)',
+  },
+
   openRouter_auto: {
     value: 'openrouter/auto',
     desc: 'OpenRouter (Auto Router)',
@@ -1054,6 +1076,7 @@ export const defaultConfig = {
   ollamaKeepAliveTime: '5m',
 
   openRouterApiKey: '',
+  xinduApiKey: '',
   aimlApiKey: '',
   googleApiKey: '',
   xaiApiKey: '',
@@ -1237,6 +1260,10 @@ export function isUsingNvidiaNimApiModel(configOrSession) {
 
 export function isUsingOpenRouterApiModel(configOrSession) {
   return isInApiModeGroup(openRouterApiModelKeys, configOrSession)
+}
+
+export function isUsingXinduApiModel(configOrSession) {
+  return isInApiModeGroup(xinduApiModelKeys, configOrSession)
 }
 
 export function isUsingAimlApiModel(configOrSession) {

@@ -11,6 +11,7 @@ import {
   mistralApiModelKeys,
   openRouterApiModelKeys,
   nvidiaNimApiModelKeys,
+  xinduApiModelKeys,
   aimlApiModelKeys,
   xaiApiModelKeys,
   isUsingAimlApiModel,
@@ -23,6 +24,7 @@ import {
   isUsingCustomModel,
   isUsingDeepSeekApiModel,
   isUsingNvidiaNimApiModel,
+  isUsingXinduApiModel,
   isUsingGeminiWebModel,
   isUsingGithubThirdPartyApiModel,
   isUsingMoonshotApiModel,
@@ -280,6 +282,14 @@ test('isUsingNvidiaNimApiModel accepts exported NVIDIA NIM API model keys', () =
     assert.equal(isUsingNvidiaNimApiModel({ modelName }), true)
   }
   assert.equal(isUsingNvidiaNimApiModel({ modelName: 'chatgptApi4oMini' }), false)
+})
+
+test('Xindu presets are selectable without being active by default', () => {
+  for (const modelName of xinduApiModelKeys) {
+    assert.equal(isUsingXinduApiModel({ modelName }), true)
+    assert.equal(defaultApiModeIds.includes(modelName), false)
+  }
+  assert.equal(isUsingXinduApiModel({ modelName: 'openRouter_auto' }), false)
 })
 
 test('isUsingOpenRouterApiModel matches representative OpenRouter API keys', () => {

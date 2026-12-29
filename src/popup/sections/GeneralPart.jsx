@@ -55,6 +55,8 @@ function isUsingSpecialCustomModel(configOrSession) {
 
 function getProviderApiKeySetupUrl(providerId) {
   switch (String(providerId || '').trim()) {
+    case 'xindu':
+      return 'https://xindu.xyz'
     case 'nvidia-nim':
       return 'https://build.nvidia.com/settings/keys'
     case 'openai':

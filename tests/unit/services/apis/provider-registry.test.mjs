@@ -85,6 +85,11 @@ test('resolveProviderIdForSession resolves legacy Google preset keys', () => {
   assert.equal(resolveProviderIdForSession({ modelName: 'googleApiModelKeys-custom' }), 'google')
 })
 
+test('Xindu resolves for saved presets and custom names in the Xindu group', () => {
+  assert.equal(resolveProviderIdForSession({ modelName: 'xindu_gpt_6_3_astra' }), 'xindu')
+  assert.equal(resolveProviderIdForSession({ modelName: 'xinduApiModelKeys-custom' }), 'xindu')
+})
+
 test('resolveProviderIdForSession resolves legacy NVIDIA NIM preset keys', () => {
   assert.equal(
     resolveProviderIdForSession({ modelName: 'nvidiaNim_nemotron_3_super' }),

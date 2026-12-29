@@ -33,6 +33,7 @@
   "Expand": "展開",
   "Stop": "停止",
   "Continue on official website": "在官方網站繼續",
+  "Enter your API key in General settings.": "請在「一般」設定中輸入 API 金鑰。",
   "The API returned an error in the response stream.": "API 在串流回應中傳回錯誤。",
   "Error": "錯誤",
   "Copy": "複製",

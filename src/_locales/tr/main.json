@@ -33,6 +33,7 @@
   "Expand": "Genişlet",
   "Stop": "Durdur",
   "Continue on official website": "Resmi web sitesinde devam et",
+  "Enter your API key in General settings.": "Genel ayarlarda API anahtarınızı girin.",
   "The API returned an error in the response stream.": "API, yanıt akışında bir hata döndürdü.",
   "Error": "Hata",
   "Copy": "Kopyala",
