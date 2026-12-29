@@ -1565,10 +1565,10 @@ function areStringRecordValuesEqual(leftRecord, rightRecord) {
   return true
 }
 
-function ensureUniqueProviderId(providerIdSet, preferredId, otherProviderIds = new Set()) {
+function ensureUniqueProviderId(providerIdSet, preferredId, reservedProviderIds = new Set()) {
   let id = preferredId || 'custom-provider'
   let suffix = 2
-  while (providerIdSet.has(id) || (id !== preferredId && otherProviderIds.has(id))) {
+  while (providerIdSet.has(id) || (id !== preferredId && reservedProviderIds.has(id))) {
     id = `${preferredId || 'custom-provider'}-${suffix}`
     suffix += 1
   }
@@ -1600,15 +1600,15 @@ function addLegacyProviderId(target, providerId) {
   return true
 }
 
-function normalizeCustomProviderForStorage(provider, index, providerIdSet, storedProviderIds) {
+function normalizeCustomProviderForStorage(provider, index, providerIdSet, reservedProviderIds) {
   if (!provider || typeof provider !== 'object') return null
   const originalRawId = normalizeText(provider.id)
   const originalId = normalizeProviderId(provider.id)
   const sourceProviderOriginalRawId = normalizeText(provider.sourceProviderId)
   const sourceProviderId = normalizeProviderId(provider.sourceProviderId)
   const preferredId = originalId || `custom-provider-${index + 1}`
-  // A replacement ID must not take one that another stored provider already uses.
-  const id = ensureUniqueProviderId(providerIdSet, preferredId, storedProviderIds)
+  // A replacement ID must not take an ID or a legacy alias of another stored provider.
+  const id = ensureUniqueProviderId(providerIdSet, preferredId, reservedProviderIds)
   providerIdSet.add(id)
   const legacyProviderIds = getLegacyProviderIds(
     [...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []), originalId],
@@ -1728,9 +1728,15 @@ function migrateUserConfig(options) {
       .map((provider) => normalizeProviderId(provider?.id))
       .filter((providerId) => providerId),
   )
+  const reservedProviderIds = new Set([
+    ...legacyCustomProviderIds,
+    ...rawCustomOpenAIProviders.flatMap((provider) =>
+      getLegacyProviderIds(provider?.legacyProviderIds),
+    ),
+  ])
   const normalizedProviderResults = rawCustomOpenAIProviders
     .map((provider, index) =>
-      normalizeCustomProviderForStorage(provider, index, providerIdSet, legacyCustomProviderIds),
+      normalizeCustomProviderForStorage(provider, index, providerIdSet, reservedProviderIds),
     )
     .filter((result) => result && result.provider)
   const unchangedProviderIds = new Set(

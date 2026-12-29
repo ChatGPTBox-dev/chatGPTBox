@@ -516,6 +516,34 @@ test('getUserConfig does not rename a reserved provider ID to one another provid
   }
 })
 
+test('getUserConfig does not rename a reserved provider ID to another provider legacy alias', async () => {
+  for (const { id } of newlyReservedBuiltinProviders) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 1,
+      customOpenAIProviders: [
+        {
+          id,
+          name: 'First Proxy',
+          chatCompletionsUrl: 'https://first.example.com/v1/chat/completions',
+        },
+        {
+          id: 'second-proxy',
+          legacyProviderIds: [`${id}-2`],
+          name: 'Second Proxy',
+          chatCompletionsUrl: 'https://second.example.com/v1/chat/completions',
+        },
+      ],
+    })
+
+    const config = await getUserConfig()
+    const [first, second] = config.customOpenAIProviders
+
+    assert.equal(first.id, `${id}-3`)
+    assert.equal(second.id, 'second-proxy')
+    assert.deepEqual(second.legacyProviderIds, [`${id}-2`])
+  }
+})
+
 test('getUserConfig keeps a raw-id secret on unchanged and renamed duplicate providers', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 0,
