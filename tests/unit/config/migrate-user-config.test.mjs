@@ -486,6 +486,36 @@ test('getUserConfig does not reuse builtin provider secret for renamed colliding
   assert.equal(config.providerSecrets['openai-2'], undefined)
 })
 
+test('getUserConfig does not rename a reserved provider ID to one another provider uses', async () => {
+  for (const { id } of newlyReservedBuiltinProviders) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 1,
+      providerSecrets: { [id]: 'first-secret', [`${id}-2`]: 'second-secret' },
+      customOpenAIProviders: [
+        {
+          id,
+          name: 'First Proxy',
+          chatCompletionsUrl: 'https://first.example.com/v1/chat/completions',
+        },
+        {
+          id: `${id}-2`,
+          name: 'Second Proxy',
+          chatCompletionsUrl: 'https://second.example.com/v1/chat/completions',
+        },
+      ],
+    })
+
+    const config = await getUserConfig()
+    const providerIds = Object.fromEntries(
+      config.customOpenAIProviders.map((provider) => [provider.name, provider.id]),
+    )
+
+    assert.deepEqual(providerIds, { 'First Proxy': `${id}-3`, 'Second Proxy': `${id}-2` })
+    assert.equal(config.providerSecrets[`${id}-3`], 'first-secret')
+    assert.equal(config.providerSecrets[`${id}-2`], 'second-secret')
+  }
+})
+
 test('getUserConfig keeps a raw-id secret on unchanged and renamed duplicate providers', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 0,
