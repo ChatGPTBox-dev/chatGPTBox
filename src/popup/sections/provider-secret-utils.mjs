@@ -310,10 +310,22 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
     return { configUpdate: {}, sessionMigration: null, cleanupCandidateProviderId: '' }
   const selectedApiMode =
     config.apiMode && typeof config.apiMode === 'object' ? config.apiMode : null
+  const sourceProviderId = normalizeText(selectedApiMode?.sourceProviderId)
+  const baseProviders = Array.isArray(existingProviders) ? existingProviders : []
+  const isMaterializedOverride =
+    !normalizeText(selectedApiMode?.apiKey) &&
+    sourceProviderId &&
+    sourceProviderId !== normalizedProviderId
+  // A custom mode would resolve this builtin ID through an unrelated provider's old alias.
+  const shadowedBuiltin =
+    isMaterializedOverride &&
+    Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, sourceProviderId) &&
+    baseProviders.some((provider) => provider.legacyProviderIds?.includes(sourceProviderId))
   if (
     !selectedApiMode ||
     selectedApiMode.groupName !== 'customApiModelKeys' ||
-    normalizeText(selectedApiMode.providerId) !== normalizedProviderId
+    normalizeText(selectedApiMode.providerId) !== normalizedProviderId ||
+    shadowedBuiltin
   ) {
     return {
       configUpdate: buildProviderSecretUpdate(config, normalizedProviderId, apiKey),
@@ -323,7 +335,6 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
   }
 
   const normalizedNextApiKey = normalizeText(apiKey)
-  const sourceProviderId = normalizeText(selectedApiMode.sourceProviderId)
   const materializedOverrideSourceProviderId = sourceProviderId || normalizedProviderId
   const providerSecrets = getProviderSecretsRecord(config)
   const previousProviderSecret = normalizeText(providerSecrets[normalizedProviderId])
@@ -334,10 +345,6 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
     normalizeText(sourceProvider?.sourceProviderId) === normalizedProviderId &&
     normalizeText(sourceProvider?.chatCompletionsUrl) &&
     !normalizeText(sourceProvider?.baseUrl)
-  const isMaterializedOverride =
-    !normalizeText(selectedApiMode.apiKey) &&
-    sourceProviderId &&
-    sourceProviderId !== normalizedProviderId
   const inheritedSecretBaselines = isMaterializedOverride
     ? Array.from(
         new Set(
@@ -363,7 +370,6 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
 
   const payload = {}
   const selectedModeIdentity = normalizeApiModeIdentity(selectedApiMode, normalizedProviderId)
-  const baseProviders = Array.isArray(existingProviders) ? existingProviders : []
   const source =
     (sourceProvider && typeof sourceProvider === 'object' ? sourceProvider : null) ||
     baseProviders.find((provider) => normalizeText(provider?.id) === normalizedProviderId) ||

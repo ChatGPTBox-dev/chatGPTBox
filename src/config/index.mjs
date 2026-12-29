@@ -1,5 +1,6 @@
 import { defaults } from 'lodash-es'
 import Browser from 'webextension-polyfill'
+import { getProviderById } from '../services/apis/provider-registry.mjs'
 import { isMobile } from '../utils/is-mobile.mjs'
 import {
   getApiModesFromConfig,
@@ -1621,19 +1622,39 @@ function migrateUserConfig(options) {
     const rawId = normalizeText(original)
     const id = normalizeProviderId(rawId)
     if (!id || unchangedProviderIds.has(id)) return false
-    const sources = normalizedProviderResults.filter(({ originalRawId }) => originalRawId === rawId)
+    const exact = normalizedProviderResults.filter(({ originalRawId }) => originalRawId === rawId)
+    // Imported overrides can store a normalized source while the parent keeps its original case.
+    const normalizedSource =
+      NEWLY_RESERVED_BUILTIN_PROVIDER_IDS.has(id) && (rawId === id || !exact.length)
+    const sources = normalizedSource
+      ? normalizedProviderResults.filter(
+          ({ originalId, provider }) =>
+            originalId === id ||
+            (provider.id !== (target.providerId || target.id) &&
+              provider.legacyProviderIds?.includes(id)),
+        )
+      : exact
     let renamed
-    if (sources.length > 1) {
+    if (sources.length && (normalizedSource || sources.length > 1)) {
       const child = target.providerId
         ? customOpenAIProviders.find((provider) => provider.id === target.providerId)
         : target
-      const endpoint = getProviderChatCompletionsUrlForCompare(child) || target.customUrl
-      renamed = uniqueProviderIdAtUrl(sources, endpoint)
-      if (!renamed) {
+      const endpoint =
+        getProviderChatCompletionsUrlForCompare(child) ||
+        normalizeEndpointUrlForCompare(target.customUrl)
+      // Two accounts can share the builtin endpoint. Keep an existing builtin reference there.
+      const builtin =
+        normalizedSource && completedBuiltinProviderIdMigrations.has(id) && getProviderById({}, id)
+      renamed =
+        builtin && endpoint === getProviderChatCompletionsUrlForCompare(builtin)
+          ? id
+          : uniqueProviderIdAtUrl(sources, endpoint)
+      if (!renamed && exact.length && sources.length > 1) {
         // Ambiguous overrides keep their own key without inheriting a sibling's credentials.
         delete target.sourceProviderId
         return true
       }
+      if (!renamed) renamed = id
     } else {
       renamed =
         sources[0]?.provider.id || (!builtinProviderIds.has(id) && providerIdRenameLookup.get(id))
@@ -1777,10 +1798,9 @@ function migrateUserConfig(options) {
       dirty = true
     }
   }
-  for (const providerId of NEWLY_RESERVED_BUILTIN_PROVIDER_IDS) {
-    completedBuiltinProviderIdMigrations.add(providerId)
-  }
-  const completedBuiltinProviderIdMigrationList = [...completedBuiltinProviderIdMigrations]
+  const completedBuiltinProviderIdMigrationList = [
+    ...new Set([...completedBuiltinProviderIdMigrations, ...NEWLY_RESERVED_BUILTIN_PROVIDER_IDS]),
+  ]
   if (
     JSON.stringify(migrated.completedBuiltinProviderIdMigrations) !==
     JSON.stringify(completedBuiltinProviderIdMigrationList)
