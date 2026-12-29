@@ -319,9 +319,10 @@ test('getUserConfig persists provider lineage and path normalization by itself',
   assert.deepEqual(storedProvider.legacyProviderIds, ['old-id'])
 })
 
-test('getUserConfig remaps preserved custom sourceProviderId when provider ids are renamed', async () => {
+test('getUserConfig keeps an explicit ID, source reference and key ahead of a generated ID', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 0,
+    providerSecrets: { 'custom-provider-1': 'existing-key' },
     customOpenAIProviders: [
       {
         id: '',
@@ -330,7 +331,7 @@ test('getUserConfig remaps preserved custom sourceProviderId when provider ids a
       },
       {
         id: 'custom-provider-1',
-        name: 'Renamed Proxy',
+        name: 'Existing Proxy',
         chatCompletionsUrl: 'https://proxy2.example.com/v1/chat/completions',
       },
       {
@@ -343,15 +344,12 @@ test('getUserConfig remaps preserved custom sourceProviderId when provider ids a
   })
 
   const config = await getUserConfig()
-  const migratedRenamedSourceProvider = config.customOpenAIProviders.find(
-    (provider) => provider.name === 'Renamed Proxy',
-  )
-  const migratedMaterializedProvider = config.customOpenAIProviders.find(
-    (provider) => provider.name === 'Selected Mode Proxy',
-  )
-
-  assert.equal(migratedRenamedSourceProvider.id, 'custom-provider-1-2')
-  assert.equal(migratedMaterializedProvider.sourceProviderId, 'custom-provider-1-2')
+  const [generated, existing, materialized] = config.customOpenAIProviders
+  assert.equal(generated.id, 'custom-provider-1-2')
+  assert.equal(existing.id, 'custom-provider-1')
+  assert.equal(materialized.sourceProviderId, existing.id)
+  assert.equal(config.providerSecrets[existing.id], 'existing-key')
+  assert.equal(config.providerSecrets[generated.id], undefined)
 })
 
 test('getUserConfig preserves builtin sourceProviderId when unrelated custom provider collides', async () => {
@@ -1896,6 +1894,59 @@ test('getUserConfig keeps a reserved provider from taking an existing ID and sec
     assert.equal(second?.requestUrl, secondUrl)
     assert.equal(second?.providerId, secondId)
     assert.equal(second?.apiKey, 'second-provider-secret')
+  }
+})
+
+test('migrating a builtin collision preserves saved sessions that use a retained alias', async () => {
+  const oldUrl = 'https://archived.example.com/v1/chat/completions'
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    providerSecrets: { archived: 'archived-key' },
+    customOpenAIProviders: [
+      { id: 'xindu', name: 'Proxy', baseUrl: 'https://proxy.example.com' },
+      { id: 'archived', name: 'Old', legacyProviderIds: ['XINDU_2'], chatCompletionsUrl: oldUrl },
+    ],
+  })
+
+  const savedSession = { apiMode: createCustomApiMode({ providerId: 'xindu-2' }) }
+  for (let read = 0; read < 2; read++) {
+    const config = await getUserConfig()
+    const request = resolveOpenAICompatibleRequest(config, savedSession)
+    assert.equal(request?.requestUrl, oldUrl)
+    assert.equal(request?.apiKey, 'archived-key')
+    assert.deepEqual(
+      config.customOpenAIProviders.map((provider) => provider.id),
+      ['xindu-3', 'archived'],
+    )
+  }
+})
+
+test('renaming duplicate and builtin IDs leaves a later suffixed ID with its owner', async () => {
+  for (const ids of [
+    ['proxy', 'proxy', 'proxy-2'],
+    ['openai', 'openai-2'],
+  ]) {
+    globalThis.__TEST_BROWSER_SHIM__.clearStorage()
+    const owner = ids.at(-1)
+    const providers = ids.map((id, i) => ({
+      id,
+      name: `Provider ${i}`,
+      chatCompletionsUrl: `https://provider-${i}.example.com/v1/chat/completions`,
+    }))
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 2,
+      providerSecrets: { [owner]: 'owner-key' },
+      customOpenAIProviders: providers,
+    })
+
+    const config = await getUserConfig()
+    const request = resolveOpenAICompatibleRequest(config, {
+      apiMode: createCustomApiMode({ providerId: owner }),
+    })
+    assert.equal(request?.requestUrl, providers.at(-1).chatCompletionsUrl)
+    assert.equal(request?.apiKey, 'owner-key')
+    assert.equal(config.customOpenAIProviders.at(-2).id, `${ids[0]}-3`)
+    assert.equal(config.providerSecrets[`${ids[0]}-3`], undefined)
   }
 })
 
