@@ -1252,6 +1252,74 @@ test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive for materia
   assert.equal(requestedUrls.includes('http://127.0.0.1:11434/api/generate'), true)
 })
 
+test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive on token exhaustion but not transport failure', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  t.mock.method(console, 'warn', () => {})
+  setStorage({
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 333,
+    temperature: 0.2,
+  })
+
+  const config = {
+    customOpenAIProviders: [
+      {
+        id: 'selected-mode-ollama-compat',
+        name: 'Selected Mode (Ollama Compat)',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        chatCompletionsPath: '/chat/completions',
+        completionsPath: '/completions',
+        sourceProviderId: 'ollama',
+        enabled: true,
+      },
+    ],
+    ollamaKeepAliveTime: '5m',
+  }
+  const session = {
+    modelName: 'customModel',
+    conversationRecords: [],
+    isRetry: false,
+    apiMode: {
+      groupName: 'customApiModelKeys',
+      itemName: 'customModel',
+      isCustom: true,
+      providerId: 'selected-mode-ollama-compat',
+      customName: 'llama3.2',
+      customUrl: '',
+      apiKey: '',
+      active: true,
+    },
+  }
+  const port = createFakePort()
+
+  let transportFailure = false
+  const requestedUrls = []
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    requestedUrls.push(String(input))
+    if (String(input).endsWith('/api/generate')) {
+      return { ok: true }
+    }
+    if (transportFailure) throw new TypeError('network failure')
+    return createMockSseResponse([
+      'data: {"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}\n\n',
+    ])
+  })
+
+  await assert.rejects(generateAnswersWithOpenAICompatibleApi(port, 'CurrentQ', session, config), {
+    message: MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY,
+  })
+
+  assert.equal(requestedUrls.includes('http://127.0.0.1:11434/v1/chat/completions'), true)
+  assert.equal(requestedUrls.includes('http://127.0.0.1:11434/api/generate'), true)
+  assert.deepEqual(session.conversationRecords, [])
+  requestedUrls.length = 0
+  transportFailure = true
+  await assert.rejects(
+    generateAnswersWithOpenAICompatibleApi(createFakePort(), 'CurrentQ', session, config),
+  )
+  assert.deepEqual(requestedUrls, ['http://127.0.0.1:11434/v1/chat/completions'])
+})
+
 test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive for edited standard compat endpoint', async (t) => {
   t.mock.method(console, 'debug', () => {})
   t.mock.method(console, 'warn', () => {})

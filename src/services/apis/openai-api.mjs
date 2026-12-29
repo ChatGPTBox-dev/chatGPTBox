@@ -1,6 +1,7 @@
 import { getUserConfig } from '../../config/index.mjs'
 import { getModelValue } from '../../utils/model-name-convert.mjs'
 import { generateAnswersWithOpenAICompatible } from './openai-compatible-core.mjs'
+import { MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY } from './shared.mjs'
 import {
   getOpenAICompatibleRequestDiagnostic,
   resolveOpenAICompatibleRequest,
@@ -319,19 +320,25 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
 
   const model = resolveModelName(session, runtimeConfig)
   const providerRequestShapingId = resolveProviderRequestShapingId(request)
-  await generateAnswersWithOpenAICompatible({
-    port,
-    question,
-    session,
-    endpointType: request.endpointType,
-    requestUrl: request.requestUrl,
-    model,
-    apiKey: request.apiKey,
-    config: runtimeConfig,
-    provider: providerRequestShapingId,
-    extraHeaders: getOpenRouterAttributionHeaders(request.requestUrl),
-    allowLegacyResponseField: request.provider.allowLegacyResponseField,
-  })
+  let tokenLimitError
+  try {
+    await generateAnswersWithOpenAICompatible({
+      port,
+      question,
+      session,
+      endpointType: request.endpointType,
+      requestUrl: request.requestUrl,
+      model,
+      apiKey: request.apiKey,
+      config: runtimeConfig,
+      provider: providerRequestShapingId,
+      extraHeaders: getOpenRouterAttributionHeaders(request.requestUrl),
+      allowLegacyResponseField: request.provider.allowLegacyResponseField,
+    })
+  } catch (error) {
+    if (error?.translationKey !== MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY) throw error
+    tokenLimitError = error
+  }
 
   if (shouldSendOllamaKeepAlive(request)) {
     const ollamaKeepAliveBaseUrl = resolveOllamaKeepAliveBaseUrl(request)
@@ -344,4 +351,5 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
       console.warn('Ollama keep_alive request failed:', error)
     })
   }
+  if (tokenLimitError) throw tokenLimitError
 }
