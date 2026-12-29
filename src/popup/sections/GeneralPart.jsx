@@ -395,17 +395,9 @@ export function GeneralPart({
             <PencilIcon />
           </div>
         </legend>
-        <span style="display: flex; gap: 15px;">
+        <span className="api-mode-fields">
           <select
-            style={
-              isUsingOpenAICompatibleProvider ||
-              isUsingMultiModeModel(config) ||
-              isUsingSpecialCustomModel(config) ||
-              isUsingAzureOpenAiApiModel(config) ||
-              isUsingClaudeApiModel(config)
-                ? 'width: 50%;'
-                : undefined
-            }
+            aria-label={t('API Mode')}
             required
             value={selectedApiModeValue}
             onChange={(e) => {
@@ -449,7 +441,6 @@ export function GeneralPart({
           </select>
           {isUsingMultiModeModel(config) && (
             <select
-              style="width: 50%;"
               required
               onChange={(e) => {
                 const modelMode = e.target.value
@@ -466,9 +457,10 @@ export function GeneralPart({
             </select>
           )}
           {isUsingOpenAICompatibleProvider && !isUsingSpecialCustomModel(config) && (
-            <span style="width: 50%; display: flex; gap: 5px;">
+            <span className="api-mode-key">
               <input
                 type="password"
+                aria-label={t('API Key')}
                 value={providerApiKeyDraft}
                 disabled={
                   isSelectedProviderKeyManagedByModeOverride && isOverrideProviderKeyActionPending
@@ -483,19 +475,19 @@ export function GeneralPart({
               {selectedProviderApiKeySetupUrl && normalizedProviderApiKeyDraft.length === 0 && (
                 <a
                   href={selectedProviderApiKeySetupUrl}
+                  aria-label={`${t('Get')} ${selectedProviderRequest.provider.name} ${t(
+                    'API Key',
+                  )}`}
                   target="_blank"
                   rel="nofollow noopener noreferrer"
                 >
-                  <button style="white-space: nowrap;" type="button">
-                    {t('Get')}
-                  </button>
+                  {t('Get')}
                 </a>
               )}
             </span>
           )}
           {isUsingSpecialCustomModel(config) && (
             <input
-              style="width: 50%;"
               type="text"
               value={config.customModelName}
               placeholder={t('Model Name')}
@@ -508,7 +500,6 @@ export function GeneralPart({
           {isUsingAzureOpenAiApiModel(config) && (
             <input
               type="password"
-              style="width: 50%;"
               value={config.azureApiKey}
               placeholder={t('Azure API Key')}
               onChange={(e) => {
@@ -520,7 +511,6 @@ export function GeneralPart({
           {isUsingClaudeApiModel(config) && (
             <input
               type="password"
-              style="width: 50%;"
               value={config.anthropicApiKey}
               placeholder={t('Anthropic API Key')}
               onChange={(e) => {

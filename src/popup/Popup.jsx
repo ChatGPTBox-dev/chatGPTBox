@@ -266,7 +266,6 @@ function Popup() {
           </Tabs>
         </form>
       ) : null}
-      <br />
       <Footer currentVersion={currentVersion} latestVersion={latestVersion} />
     </div>
   )
