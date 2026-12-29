@@ -71,7 +71,11 @@ const representativeOpenRouterApiModelNames = [
   'openRouter_anthropic_claude_sonnet4_6',
   'openRouter_openai_gpt_5_5',
 ]
-const representativeAimlApiModelNames = ['aiml_claude_sonnet_4_6_20260218', 'aiml_openai_gpt_5_5']
+const representativeAimlApiModelNames = [
+  'aiml_claude_sonnet_4_6_20260218',
+  'aiml_openai_gpt_5_5',
+  'aiml_openai_gpt_6_luna',
+]
 
 const originalNavigatorDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'navigator')
 
@@ -322,6 +326,18 @@ test('aimlApiModelKeys does not expose duplicate picker entries', () => {
   })
 
   assert.equal(new Set(signatures).size, signatures.length)
+})
+
+test('the existing Sonnet 4.6 key uses the current AI/ML model ID', () => {
+  const key = 'aiml_claude_sonnet_4_6_20260218'
+  assert.ok(aimlApiModelKeys.includes(key))
+  assert.equal(Models[key].value, 'anthropic/claude-sonnet-4.6')
+})
+
+test('aimlApiModelKeys use the AI/ML provider label', () => {
+  for (const modelName of aimlApiModelKeys) {
+    assert.match(Models[modelName].desc, /^AI\/ML \(.+\)$/, modelName)
+  }
 })
 
 test('isUsingChatGLMApiModel detects ChatGLM models', () => {
