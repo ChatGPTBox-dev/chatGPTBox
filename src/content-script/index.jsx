@@ -10,7 +10,7 @@ import {
   getPreferredLanguageKey,
   getUserConfig,
   isUsingChatgptWebModel,
-  setAccessToken,
+  RECOVERED_TOKEN_KEY,
   setUserConfig,
 } from '../config/index.mjs'
 import {
@@ -27,7 +27,11 @@ import { getPreferredLanguage } from '../config/language.mjs'
 import '../_locales/i18n-react'
 import { changeLanguage } from 'i18next'
 import { initSession } from '../services/init-session.mjs'
-import { getChatGptAccessToken, registerPortListener } from '../services/wrappers.mjs'
+import {
+  getChatGptAccessTokenEntry,
+  registerPortListener,
+  updateChatGptToken,
+} from '../services/wrappers.mjs'
 import { generateAnswersWithChatgptWebApi } from '../services/apis/chatgpt-web.mjs'
 import WebJumpBackNotification from '../components/WebJumpBackNotification'
 import { getPortErrorMessage, shouldDelegatePortError } from './port-error.mjs'
@@ -676,7 +680,7 @@ async function overwriteAccessToken() {
     }
 
     if (data?.accessToken) {
-      await setAccessToken(data.accessToken)
+      await updateChatGptToken({ action: 'save', token: data.accessToken })
       console.log('[content] ChatGPT Access token has been set successfully from page data.')
     } else {
       console.warn('[content] No access token found in page data or fetch response.')
@@ -912,7 +916,7 @@ function ensureChatGptPortListenerRegistered() {
             '[content] Session is for ChatGPT Web Model, processing request for question:',
             session.question,
           )
-          const accessToken = await getChatGptAccessToken()
+          const { token: accessToken, ...tokenEntry } = await getChatGptAccessTokenEntry()
           if (!isLatestSessionRequest()) {
             console.debug('[content] Skipping a superseded ChatGPT Web session request.')
             return
@@ -922,7 +926,13 @@ function ensureChatGptPortListenerRegistered() {
             port.postMessage({ error: 'Missing ChatGPT access token.' })
             return
           }
-          await generateAnswersWithChatgptWebApi(port, session.question, session, accessToken)
+          await generateAnswersWithChatgptWebApi(
+            port,
+            session.question,
+            session,
+            accessToken,
+            tokenEntry,
+          )
           console.log('[content] generateAnswersWithChatgptWebApi call completed.')
         } else {
           console.debug(
@@ -965,7 +975,6 @@ async function run() {
       .catch((err) => console.error('[content] Error setting preferred language:', err))
 
     Browser.runtime.onMessage.addListener((message) => {
-      console.debug('[content] Received runtime message:', message)
       try {
         if (message.type === 'CHANGE_LANG') {
           console.log('[content] Processing CHANGE_LANG message:', message.data)
@@ -982,7 +991,12 @@ async function run() {
       await manageChatGptTabState()
 
       Browser.storage.onChanged.addListener(async (changes, areaName) => {
-        console.debug('[content] Storage changed:', changes, 'in area:', areaName)
+        // Recovery's replacement token is a credential: keep it out of the log.
+        const loggedChanges =
+          RECOVERED_TOKEN_KEY in changes
+            ? { ...changes, [RECOVERED_TOKEN_KEY]: 'REDACTED' }
+            : changes
+        console.debug('[content] Storage changed:', loggedChanges, 'in area:', areaName)
         try {
           const chatGptTabKeys = new Set([
             'activeApiModes',
