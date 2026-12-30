@@ -496,6 +496,213 @@ test('imports with explicit Protoface secrets keep their migration behavior', as
   }
 })
 
+test('provider-only imports keep distinct mode and session bindings after renaming', async (t) => {
+  for (const { name, ids, urlsOnModes, derivedUrls = false } of [
+    { name: 'distinct raw IDs without mode URLs', ids: ['Protoface', 'protoface'] },
+    {
+      name: 'duplicate exact IDs with mode URLs',
+      ids: ['protoface', 'protoface'],
+      urlsOnModes: true,
+    },
+    {
+      name: 'duplicate exact IDs with derived provider URLs',
+      ids: ['protoface', 'protoface'],
+      urlsOnModes: true,
+      derivedUrls: true,
+    },
+  ]) {
+    await t.test(name, async () => {
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'protoface'],
+        providerSecrets: { protoface: 'builtin-protoface-key' },
+        customOpenAIProviders: [],
+      })
+      const urls = [
+        'https://one.example.com/v1/chat/completions',
+        'https://two.example.com/v1/chat/completions',
+      ]
+      const modes = ids.map((providerId, index) => ({
+        groupName: 'customApiModelKeys',
+        itemName: 'customModel',
+        isCustom: true,
+        customName: `Imported ${index + 1}`,
+        providerId,
+        ...(urlsOnModes ? { customUrl: urls[index] } : {}),
+        active: true,
+      }))
+      const builtinMode = {
+        groupName: 'protofaceApiModelKeys',
+        itemName: 'protoface_deepseek_v4_1_flash',
+        providerId: 'Protoface',
+        isCustom: false,
+        active: true,
+      }
+      const data = {
+        customOpenAIProviders: ids.map((id, index) => ({
+          id,
+          name: `Imported ${index + 1}`,
+          ...(derivedUrls
+            ? { baseUrl: urls[index].replace('/chat/completions', '') }
+            : { chatCompletionsUrl: urls[index] }),
+        })),
+        customApiModes: [...modes, builtinMode],
+        apiMode: modes[1],
+        sessions: [...modes, builtinMode].map((apiMode) => ({ apiMode })),
+      }
+      const backupSnapshot = JSON.stringify(data)
+      assert.deepEqual(
+        prepareImportData(data)
+          .normalizedData.customApiModes.slice(0, 2)
+          .map((mode) => mode.providerId),
+        ids,
+      )
+      await importDataIntoStorage(Browser.storage.local, data)
+      const importedStorage = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+      assert.deepEqual(
+        importedStorage.customApiModes.slice(0, 2).map((mode) => mode.providerId),
+        ['protoface-2', 'protoface-3'],
+      )
+      assert.equal(importedStorage.apiMode.providerId, 'protoface-3')
+      assert.equal(importedStorage.customApiModes[2].providerId, 'Protoface')
+      assert.equal(importedStorage.sessions[2].apiMode.providerId, 'Protoface')
+      assert.equal(JSON.stringify(data), backupSnapshot)
+      const config = await getUserConfig()
+      for (let index = 0; index < modes.length; index += 1) {
+        const mode = config.customApiModes.find(
+          (value) => value.customName === modes[index].customName,
+        )
+        assert.equal(mode.providerId, `protoface-${index + 2}`)
+        for (const session of [
+          { apiMode: mode },
+          importedStorage.sessions[index],
+          ...(index === 1 ? [{ apiMode: config.apiMode }] : []),
+        ]) {
+          const request = resolveOpenAICompatibleRequest(config, session)
+          assert.equal(request.requestUrl, urls[index])
+          assert.equal(request.apiKey, '')
+        }
+      }
+      const builtinRequest = resolveOpenAICompatibleRequest(config, importedStorage.sessions[2])
+      assert.equal(builtinRequest.requestUrl, 'https://llm.protoface.com/v1/chat/completions')
+      assert.equal(builtinRequest.apiKey, 'builtin-protoface-key')
+      assert.equal(config.providerSecrets.protoface, 'builtin-protoface-key')
+      const migratedSnapshot = JSON.stringify(globalThis.__TEST_BROWSER_SHIM__.getStorage())
+      await getUserConfig()
+      assert.equal(JSON.stringify(globalThis.__TEST_BROWSER_SHIM__.getStorage()), migratedSnapshot)
+    })
+  }
+})
+
+test('provider-only imports reserve existing and imported legacy provider aliases', async (t) => {
+  for (const storedProvider of [true, false]) {
+    await t.test(`provider already stored: ${storedProvider}`, async () => {
+      const provider = {
+        id: 'old-provider',
+        name: 'Existing custom service',
+        legacyProviderIds: [' Protoface_2 '],
+        chatCompletionsUrl: 'https://old.example.com/v1/chat/completions',
+      }
+      const mode = {
+        groupName: 'customApiModelKeys',
+        itemName: 'customModel',
+        isCustom: true,
+        customName: 'Existing model',
+        providerId: 'protoface-2',
+        active: true,
+      }
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'protoface'],
+        providerSecrets: { protoface: 'builtin-protoface-key', 'old-provider': 'existing-key' },
+        customOpenAIProviders: storedProvider ? [provider] : [],
+        customApiModes: [mode],
+        apiMode: mode,
+        sessions: [{ apiMode: mode }],
+      })
+      await importDataIntoStorage(Browser.storage.local, {
+        customOpenAIProviders: [
+          provider,
+          {
+            id: 'protoface',
+            name: 'Imported custom service',
+            chatCompletionsUrl: 'https://new.example.com/v1/chat/completions',
+          },
+        ],
+      })
+      const config = await getUserConfig()
+      assert.deepEqual(
+        config.customOpenAIProviders.map((value) => value.id),
+        ['old-provider', 'protoface-3'],
+      )
+      const existingMode = config.customApiModes.find(
+        (value) => value.customName === 'Existing model',
+      )
+      for (const session of [
+        { apiMode: existingMode },
+        { apiMode: config.apiMode },
+        globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+      ]) {
+        const request = resolveOpenAICompatibleRequest(config, session)
+        assert.equal(request.requestUrl, provider.chatCompletionsUrl)
+        assert.equal(request.apiKey, 'existing-key')
+      }
+      assert.equal(config.providerSecrets.protoface, 'builtin-protoface-key')
+      assert.equal(config.providerSecrets['protoface-3'], '')
+    })
+  }
+})
+
+test('provider-only imports retain a mode URL bound to an older provider alias', async () => {
+  const provider = {
+    id: 'old-provider',
+    name: 'Existing custom service',
+    legacyProviderIds: ['protoface'],
+    chatCompletionsUrl: 'https://old.example.com/v1/chat/completions',
+  }
+  const mode = {
+    groupName: 'customApiModelKeys',
+    itemName: 'customModel',
+    isCustom: true,
+    customName: 'Existing model',
+    providerId: 'protoface',
+    customUrl: provider.chatCompletionsUrl,
+    active: true,
+  }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'protoface'],
+    providerSecrets: { protoface: 'builtin-protoface-key', 'old-provider': 'existing-key' },
+    customOpenAIProviders: [provider],
+  })
+  await importDataIntoStorage(Browser.storage.local, {
+    customOpenAIProviders: [
+      provider,
+      {
+        id: 'protoface',
+        name: 'Imported custom service',
+        chatCompletionsUrl: 'https://new.example.com/v1/chat/completions',
+      },
+    ],
+    customApiModes: [mode],
+    apiMode: mode,
+    sessions: [{ apiMode: mode }],
+  })
+  const config = await getUserConfig()
+  const existingMode = config.customApiModes.find((value) => value.customName === 'Existing model')
+  for (const session of [
+    { apiMode: existingMode },
+    { apiMode: config.apiMode },
+    globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+  ]) {
+    const request = resolveOpenAICompatibleRequest(config, session)
+    assert.equal(request.requestUrl, provider.chatCompletionsUrl)
+    assert.equal(request.apiKey, 'existing-key')
+  }
+  assert.equal(config.providerSecrets.protoface, 'builtin-protoface-key')
+  assert.equal(config.providerSecrets['protoface-2'], '')
+})
+
 test('importDataIntoStorage does not remove existing keys when set fails', async () => {
   const calls = []
   const storageArea = {

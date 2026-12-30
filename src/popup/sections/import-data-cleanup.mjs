@@ -29,6 +29,54 @@ function normalizeProviderId(value) {
     : ''
 }
 
+function getImportedProviderChatUrl(provider) {
+  const normalizeUrl = (value) =>
+    typeof value === 'string' ? value.trim().replace(/\/+$/, '') : ''
+  const directUrl = normalizeUrl(provider.chatCompletionsUrl)
+  if (directUrl) return directUrl
+  let baseUrl = normalizeUrl(provider.baseUrl)
+  if (!baseUrl) return ''
+  const normalizePath = (value, fallback) =>
+    `/${(typeof value === 'string' ? value.trim() : '').replace(/^\/+/, '') || fallback}`
+  const chatPath = normalizePath(provider.chatCompletionsPath, 'v1/chat/completions')
+  const completionPath = normalizePath(provider.completionsPath, 'v1/completions')
+  if (
+    !normalizeUrl(provider.completionsUrl) &&
+    chatPath === '/v1/chat/completions' &&
+    completionPath === '/v1/completions'
+  ) {
+    baseUrl = baseUrl.replace(/\/v1$/i, '')
+  }
+  return normalizeUrl(`${baseUrl}${chatPath}`)
+}
+
+function remapImportedProviderReferences(data, renames) {
+  const remapMode = (mode) => {
+    if (mode?.groupName !== 'customApiModelKeys') return mode
+    const rawId = typeof mode.providerId === 'string' ? mode.providerId.trim() : ''
+    const exactMatches = renames.filter((rename) => rename.rawId === rawId)
+    const matches = exactMatches.length
+      ? exactMatches
+      : renames.filter((rename) => rename.originalId === normalizeProviderId(rawId))
+    const customUrl =
+      typeof mode.customUrl === 'string' ? mode.customUrl.trim().replace(/\/+$/, '') : ''
+    if (matches.length === 1 && customUrl && matches[0].chatUrl !== customUrl) return mode
+    const matchingUrls = customUrl ? matches.filter((rename) => rename.chatUrl === customUrl) : []
+    const rename =
+      matches.length === 1 ? matches[0] : matchingUrls.length === 1 ? matchingUrls[0] : null
+    return rename ? { ...mode, providerId: rename.id } : mode
+  }
+
+  if (Array.isArray(data.customApiModes)) data.customApiModes = data.customApiModes.map(remapMode)
+  if (Object.hasOwn(data, 'apiMode')) data.apiMode = remapMode(data.apiMode)
+  if (Array.isArray(data.sessions)) {
+    data.sessions = data.sessions.map((session) => {
+      const apiMode = remapMode(session?.apiMode)
+      return apiMode === session?.apiMode ? session : { ...session, apiMode }
+    })
+  }
+}
+
 async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData) {
   if (
     !Object.hasOwn(data, 'customOpenAIProviders') ||
@@ -75,7 +123,17 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
     ...existingProviderIds,
     ...importedProviderIds,
     ...Object.keys(existingProviderSecrets).map(normalizeProviderId),
+    ...[
+      ...(Array.isArray(stored.customOpenAIProviders) ? stored.customOpenAIProviders : []),
+      ...data.customOpenAIProviders,
+    ]
+      .flatMap((provider) =>
+        Array.isArray(provider?.legacyProviderIds) ? provider.legacyProviderIds : [],
+      )
+      .map(normalizeProviderId)
+      .filter(Boolean),
   ])
+  const providerIdRenames = []
 
   for (const providerId of relevantProviderIds) {
     const legacyKey = LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId]
@@ -99,6 +157,12 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
           const id = `${providerId}-${suffix}`
           usedProviderIds.add(id)
           normalizedData.providerSecrets[id] = ''
+          providerIdRenames.push({
+            rawId: provider.id.trim(),
+            originalId: providerId,
+            id,
+            chatUrl: getImportedProviderChatUrl(provider),
+          })
           return {
             ...provider,
             id,
@@ -111,6 +175,8 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
       )
     }
   }
+  if (providerIdRenames.length > 0)
+    remapImportedProviderReferences(normalizedData, providerIdRenames)
 }
 
 function invalidateImportedGeminiContinuation(session) {
