@@ -8,6 +8,7 @@ import {
   LEGACY_API_KEY_FIELD_BY_PROVIDER_ID,
   OPENAI_COMPATIBLE_GROUP_TO_PROVIDER_ID,
 } from '../../config/openai-provider-mappings.mjs'
+import { getCustomOpenAIProviders } from '../../services/apis/provider-registry.mjs'
 import { isInternalStorageKey } from '../../services/storage-keys.mjs'
 
 const conflictingKeyPairs = [
@@ -30,24 +31,11 @@ function normalizeProviderId(value) {
 }
 
 function getImportedProviderChatUrl(provider) {
-  const normalizeUrl = (value) =>
-    typeof value === 'string' ? value.trim().replace(/\/+$/, '') : ''
-  const directUrl = normalizeUrl(provider.chatCompletionsUrl)
-  if (directUrl) return directUrl
-  let baseUrl = normalizeUrl(provider.baseUrl)
-  if (!baseUrl) return ''
-  const normalizePath = (value, fallback) =>
-    `/${(typeof value === 'string' ? value.trim() : '').replace(/^\/+/, '') || fallback}`
-  const chatPath = normalizePath(provider.chatCompletionsPath, 'v1/chat/completions')
-  const completionPath = normalizePath(provider.completionsPath, 'v1/completions')
-  if (
-    !normalizeUrl(provider.completionsUrl) &&
-    chatPath === '/v1/chat/completions' &&
-    completionPath === '/v1/completions'
-  ) {
-    baseUrl = baseUrl.replace(/\/v1$/i, '')
-  }
-  return normalizeUrl(`${baseUrl}${chatPath}`)
+  const [normalized] = getCustomOpenAIProviders({ customOpenAIProviders: [provider] })
+  const url =
+    normalized?.chatCompletionsUrl ||
+    (normalized?.baseUrl ? `${normalized.baseUrl}${normalized.chatCompletionsPath}` : '')
+  return url.trim().replace(/\/+$/, '')
 }
 
 function remapImportedProviderReferences(data, renames) {

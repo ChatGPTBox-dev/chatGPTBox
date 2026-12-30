@@ -759,6 +759,167 @@ test('repeated provider-only imports retain the renamed provider key and binding
   }
 })
 
+test('provider-only reuse compares the exact runtime chat endpoint', async (t) => {
+  const baseUrl = 'https://custom.example.com'
+  const defaultUrl = `${baseUrl}/v1/chat/completions`
+  for (const { name, stored = { baseUrl }, imported, requestUrl, reused = false } of [
+    {
+      name: 'explicit root path differs from the default endpoint',
+      imported: { baseUrl, chatCompletionsPath: '/' },
+      requestUrl: `${baseUrl}/`,
+    },
+    {
+      name: 'double leading slash differs from the default endpoint',
+      imported: { baseUrl, chatCompletionsPath: '//v1/chat/completions' },
+      requestUrl: `${baseUrl}//v1/chat/completions`,
+    },
+    {
+      name: 'triple leading slash differs from the default endpoint',
+      imported: { baseUrl, chatCompletionsPath: '///v1/chat/completions' },
+      requestUrl: `${baseUrl}///v1/chat/completions`,
+    },
+    {
+      name: 'matching explicit root paths reuse the stored provider',
+      stored: { baseUrl, chatCompletionsPath: '/' },
+      imported: { baseUrl, chatCompletionsPath: '/' },
+      requestUrl: `${baseUrl}/`,
+      reused: true,
+    },
+    {
+      name: 'matching double slash paths reuse the stored provider',
+      stored: { baseUrl, chatCompletionsPath: '//v1/chat/completions' },
+      imported: { baseUrl, chatCompletionsPath: '//v1/chat/completions' },
+      requestUrl: `${baseUrl}//v1/chat/completions`,
+      reused: true,
+    },
+    {
+      name: 'default paths normalize the version suffix and trailing slashes',
+      imported: { baseUrl: `${baseUrl}/v1///` },
+      requestUrl: defaultUrl,
+      reused: true,
+    },
+    {
+      name: 'chat path without a leading slash resolves to the same endpoint',
+      imported: { baseUrl: `${baseUrl}/v1`, chatCompletionsPath: 'chat/completions' },
+      requestUrl: defaultUrl,
+      reused: true,
+    },
+    {
+      name: 'custom completion path preserves the version suffix',
+      imported: { baseUrl: `${baseUrl}/v1`, completionsPath: '/' },
+      requestUrl: `${baseUrl}/v1/v1/chat/completions`,
+    },
+    {
+      name: 'direct completion URL preserves the version suffix',
+      imported: { baseUrl: `${baseUrl}/v1`, completionsUrl: `${baseUrl}/completions` },
+      requestUrl: `${baseUrl}/v1/v1/chat/completions`,
+    },
+    {
+      name: 'direct chat URL overrides base and path with matching trailing slash',
+      imported: {
+        baseUrl: 'https://different.example.com',
+        chatCompletionsPath: '/',
+        chatCompletionsUrl: ` ${defaultUrl}/ `,
+      },
+      requestUrl: `${defaultUrl}/`,
+      reused: true,
+    },
+    {
+      name: 'direct chat URL with a different path cannot reuse the key',
+      imported: { baseUrl, chatCompletionsUrl: `${baseUrl}/other/chat/completions` },
+      requestUrl: `${baseUrl}/other/chat/completions`,
+    },
+    {
+      name: 'base URL with a different path cannot reuse the key',
+      imported: { baseUrl: `${baseUrl}/other` },
+      requestUrl: `${baseUrl}/other/v1/chat/completions`,
+    },
+    {
+      name: 'null optional fields use runtime defaults',
+      imported: {
+        baseUrl: `${baseUrl}/v1`,
+        chatCompletionsUrl: null,
+        chatCompletionsPath: null,
+        completionsUrl: null,
+        completionsPath: null,
+      },
+      requestUrl: defaultUrl,
+      reused: true,
+    },
+    {
+      name: 'malformed optional fields use runtime defaults',
+      imported: {
+        baseUrl: `${baseUrl}/v1`,
+        chatCompletionsUrl: {},
+        chatCompletionsPath: 42,
+        completionsUrl: [],
+        completionsPath: false,
+      },
+      requestUrl: defaultUrl,
+      reused: true,
+    },
+    {
+      name: 'malformed base URL cannot reuse the key',
+      imported: { baseUrl: {} },
+      requestUrl: null,
+    },
+    {
+      name: 'null base URL cannot reuse the key',
+      imported: { baseUrl: null },
+      requestUrl: null,
+    },
+  ]) {
+    await t.test(name, async () => {
+      const mode = {
+        groupName: 'customApiModelKeys',
+        itemName: 'customModel',
+        isCustom: true,
+        customName: 'Imported model',
+        providerId: 'protoface',
+        active: true,
+      }
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'protoface'],
+        providerSecrets: { protoface: 'builtin-protoface-key', 'protoface-2': 'stored-key' },
+        customOpenAIProviders: [{ id: 'protoface-2', legacyProviderIds: ['protoface'], ...stored }],
+      })
+      await importDataIntoStorage(Browser.storage.local, {
+        customOpenAIProviders: [{ id: 'protoface', ...imported }],
+        customApiModes: [mode],
+        apiMode: mode,
+        sessions: [{ apiMode: mode }],
+      })
+      const config = await getUserConfig()
+      const providerId = reused ? 'protoface-2' : 'protoface-3'
+      assert.deepEqual(
+        config.customOpenAIProviders.map((provider) => provider.id),
+        [providerId],
+      )
+      assert.equal(config.providerSecrets.protoface, 'builtin-protoface-key')
+      assert.equal(config.providerSecrets['protoface-2'], 'stored-key')
+      assert.equal(config.providerSecrets[providerId], reused ? 'stored-key' : '')
+      const importedMode = config.customApiModes.find(
+        (value) => value.customName === mode.customName,
+      )
+      for (const session of [
+        { apiMode: importedMode },
+        { apiMode: config.apiMode },
+        globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+      ]) {
+        assert.equal(session.apiMode.providerId, providerId)
+        const request = resolveOpenAICompatibleRequest(config, session)
+        if (requestUrl === null) {
+          assert.equal(request, null)
+        } else {
+          assert.equal(request.requestUrl, requestUrl)
+          assert.equal(request.apiKey, reused ? 'stored-key' : '')
+        }
+      }
+    })
+  }
+})
+
 test('provider-only reuse requires an unambiguous endpoint and an unoccupied ID', async (t) => {
   for (const { name, imported, storedIds = ['protoface-2'], expectedIds } of [
     {
