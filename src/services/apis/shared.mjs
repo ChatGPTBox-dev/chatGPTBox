@@ -15,6 +15,17 @@ export const getCustomApiPromptBase = async () => {
   return `I am a helpful, creative, clever, and very friendly assistant. I am familiar with various languages in the world.`
 }
 
+export const MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY =
+  'The answer reached the Max Response Token Length of {{maxTokens}} tokens. ' +
+  'Increase it in Advanced settings and try again.'
+
+export function createMaxResponseTokenLengthError(maxTokens) {
+  return Object.assign(new Error(MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY), {
+    translationKey: MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY,
+    translationParams: { maxTokens },
+  })
+}
+
 export function acknowledgePortStop(port, message) {
   if (message.stopAcknowledged || port._stopAcknowledged) return false
   try {

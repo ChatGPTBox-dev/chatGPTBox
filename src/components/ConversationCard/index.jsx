@@ -692,7 +692,21 @@ function ConversationCard(props) {
   }, [port, conversationItemData])
 
   const getRetryFn = (session) => async () => {
-    updateAnswer(`<p class="gpt-loading">${t('Waiting for response...')}</p>`, false, 'answer')
+    // Preserve streamed text alongside the error until the user retries.
+    setConversationItemData((items) => {
+      const copy = [...items]
+      if (copy.at(-1)?.type === 'error' && copy.at(-2)?.type === 'answer' && !copy.at(-2).done) {
+        copy.splice(-2, 1)
+      }
+      const index = findLastIndex(copy, (item) => item.type === 'answer' || item.type === 'error')
+      if (index !== -1) {
+        copy[index] = new ConversationItemData(
+          'answer',
+          `<p class="gpt-loading">${t('Waiting for response...')}</p>`,
+        )
+      }
+      return copy
+    })
     setIsReady(false)
 
     const conversationRecords = session.conversationRecords.map((record) => ({ ...record }))

@@ -1,6 +1,7 @@
 import { getUserConfig } from '../../config/index.mjs'
 import { getModelValue } from '../../utils/model-name-convert.mjs'
 import { generateAnswersWithOpenAICompatible } from './openai-compatible-core.mjs'
+import { MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY } from './shared.mjs'
 import {
   getOpenAICompatibleRequestDiagnostic,
   resolveOpenAICompatibleRequest,
@@ -333,27 +334,33 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
   const model = resolveModelName(session, runtimeConfig)
   const providerRequestShapingId = resolveProviderRequestShapingId(request)
   const isAiml = isAimlRequest(request.requestUrl)
-  await generateAnswersWithOpenAICompatible({
-    port,
-    question,
-    session,
-    endpointType: request.endpointType,
-    requestUrl: request.requestUrl,
-    model,
-    apiKey: request.apiKey,
-    config: runtimeConfig,
-    provider: providerRequestShapingId,
-    extraHeaders: isAiml
-      ? AIML_ATTRIBUTION_HEADERS
-      : getOpenRouterAttributionHeaders(request.requestUrl),
-    // Never resend attribution headers to a redirect destination.
-    redirect: isAiml ? 'error' : undefined,
-    allowLegacyResponseField: request.provider.allowLegacyResponseField,
-  })
+  let tokenLimitError
+  try {
+    await generateAnswersWithOpenAICompatible({
+      port,
+      question,
+      session,
+      endpointType: request.endpointType,
+      requestUrl: request.requestUrl,
+      model,
+      apiKey: request.apiKey,
+      config: runtimeConfig,
+      provider: providerRequestShapingId,
+      extraHeaders: isAiml
+        ? AIML_ATTRIBUTION_HEADERS
+        : getOpenRouterAttributionHeaders(request.requestUrl),
+      // Never resend attribution headers to a redirect destination.
+      redirect: isAiml ? 'error' : undefined,
+      allowLegacyResponseField: request.provider.allowLegacyResponseField,
+    })
+  } catch (error) {
+    if (error?.translationKey !== MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY) throw error
+    tokenLimitError = error
+  }
 
   if (shouldSendOllamaKeepAlive(request)) {
     const ollamaKeepAliveBaseUrl = resolveOllamaKeepAliveBaseUrl(request)
-    await touchOllamaKeepAlive(
+    const keepAlive = touchOllamaKeepAlive(
       ollamaKeepAliveBaseUrl,
       runtimeConfig.ollamaKeepAliveTime,
       model,
@@ -361,5 +368,8 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
     ).catch((error) => {
       console.warn('Ollama keep_alive request failed:', error)
     })
+    // Do not delay a terminal error while the auxiliary keep-alive request finishes.
+    if (!tokenLimitError) await keepAlive
   }
+  if (tokenLimitError) throw tokenLimitError
 }

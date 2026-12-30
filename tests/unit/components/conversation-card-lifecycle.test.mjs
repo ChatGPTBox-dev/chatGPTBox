@@ -2156,3 +2156,59 @@ test('ordinary background Stop preserves queued answer text until a replacement 
   act(() => port.onMessage.trigger({ answer: 'stale', done: true, requestGenerationId }))
   assert.deepEqual(latestSession.conversationRecords, [{ question: 'Q1', answer: 'AB' }])
 })
+
+test('retry removes the failed partial answer and error but keeps completed history', async () => {
+  const state = globalThis.__CONVERSATION_LIFECYCLE_TEST__
+  const container = document.createElement('div')
+  document.body.append(container)
+  let items = []
+  const history = { question: 'Previous question', answer: 'Previous answer' }
+  mountCard(container, {
+    session: { ...baseSession(), question: 'Current question', conversationRecords: [history] },
+    onUpdate: (_port, _session, currentItems) => {
+      items = currentItems
+    },
+  })
+  await act(async () => {
+    await state.inputBoxProps.onSubmit('Current question')
+  })
+  for (const partial of ['First partial', 'Second partial']) {
+    act(() => {
+      state.ports[0].onMessage.trigger({ answer: partial })
+    })
+    act(() => {
+      state.ports[0].onMessage.trigger({ error: 'Token limit' })
+    })
+    assert.deepEqual(
+      items.slice(-2).map((item) => item.content),
+      [partial, 'Token limit'],
+    )
+    await act(async () => {
+      await state.conversationItemProps.onRetry()
+    })
+    assert.equal(
+      items.some((item) => item.content === partial),
+      false,
+    )
+    assert.equal(
+      items.some((item) => item.content === 'Token limit'),
+      false,
+    )
+  }
+  act(() => {
+    state.ports[0].onMessage.trigger({ answer: 'Final answer' })
+  })
+  act(() => {
+    state.ports[0].onMessage.trigger({
+      done: true,
+      session: {
+        ...baseSession(),
+        conversationRecords: [history, { question: 'Current question', answer: 'Final answer' }],
+      },
+    })
+  })
+  assert.deepEqual(
+    items.filter((item) => item.type === 'answer').map((item) => item.content),
+    ['Previous answer', 'Final answer'],
+  )
+})

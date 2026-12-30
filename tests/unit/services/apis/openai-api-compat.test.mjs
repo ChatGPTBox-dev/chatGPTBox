@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
+import { setImmediate } from 'node:timers/promises'
 import {
   generateAnswersWithOpenAiApi,
   generateAnswersWithOpenAiApiCompat,
@@ -7,6 +8,7 @@ import {
   generateAnswersWithOpenAICompatibleApi,
 } from '../../../../src/services/apis/openai-api.mjs'
 import { claimLatestPortSessionRequest } from '../../../../src/services/wrappers.mjs'
+import { MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY } from '../../../../src/services/apis/shared.mjs'
 import { FETCH_REQUEST_FAILED } from '../../../../src/utils/fetch-sse.mjs'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
@@ -486,6 +488,50 @@ test('generateAnswersWithOpenAiApiCompat records an empty answer when finish_rea
   )
   assert.deepEqual(port.postedMessages.at(-1), { answer: null, done: true, session })
   assert.deepEqual(session.conversationRecords, [{ question: 'CurrentQ', answer: '' }])
+})
+
+test('generateAnswersWithOpenAiApiCompat rejects length-limited answers', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  setStorage({
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 256,
+    temperature: 0.25,
+  })
+
+  const session = {
+    modelName: 'chatgptApi4oMini',
+    conversationRecords: [],
+    isRetry: false,
+  }
+  const port = createFakePort()
+
+  t.mock.method(globalThis, 'fetch', async () =>
+    createMockSseResponse([
+      'data: {"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}\n\n',
+    ]),
+  )
+
+  const error = await generateAnswersWithOpenAiApiCompat(
+    'https://api.example.com/v1',
+    port,
+    'CurrentQ',
+    session,
+    'sk-test',
+  ).catch((caughtError) => caughtError)
+
+  assert.equal(error.message, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.equal(error.translationKey, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+  assert.deepEqual(error.translationParams, { maxTokens: 256 })
+  assert.equal(
+    port.postedMessages.some((message) => message.done === false && message.answer === 'Part'),
+    true,
+  )
+  assert.equal(
+    port.postedMessages.some((message) => message.done === true),
+    false,
+  )
+  assert.deepEqual(session.conversationRecords, [])
+  assert.deepEqual(port.listenerCounts(), { onMessage: 0, onDisconnect: 0 })
 })
 
 test('generateAnswersWithOpenAiApiCompat ignores null deltas without coercing them into the answer', async (t) => {
@@ -1209,6 +1255,96 @@ test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive for materia
 
   assert.equal(requestedUrls.includes('http://127.0.0.1:11434/v1/chat/completions'), true)
   assert.equal(requestedUrls.includes('http://127.0.0.1:11434/api/generate'), true)
+})
+
+test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive on token exhaustion but not transport failure', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  t.mock.method(console, 'warn', () => {})
+  setStorage({
+    maxConversationContextLength: 3,
+    maxResponseTokenLength: 333,
+    temperature: 0.2,
+  })
+
+  const config = {
+    customOpenAIProviders: [
+      {
+        id: 'selected-mode-ollama-compat',
+        name: 'Selected Mode (Ollama Compat)',
+        baseUrl: 'http://127.0.0.1:11434/v1',
+        chatCompletionsPath: '/chat/completions',
+        completionsPath: '/completions',
+        sourceProviderId: 'ollama',
+        enabled: true,
+      },
+    ],
+    ollamaKeepAliveTime: '5m',
+  }
+  const session = {
+    modelName: 'customModel',
+    conversationRecords: [],
+    isRetry: false,
+    apiMode: {
+      groupName: 'customApiModelKeys',
+      itemName: 'customModel',
+      isCustom: true,
+      providerId: 'selected-mode-ollama-compat',
+      customName: 'llama3.2',
+      customUrl: '',
+      apiKey: '',
+      active: true,
+    },
+  }
+  const port = createFakePort()
+
+  let transportFailure = false
+  const requestedUrls = []
+  const keepAlive = Promise.withResolvers()
+  const keepAliveStarted = Promise.withResolvers()
+  t.mock.method(globalThis, 'fetch', async (input) => {
+    requestedUrls.push(String(input))
+    if (String(input).endsWith('/api/generate')) {
+      keepAliveStarted.resolve()
+      return keepAlive.promise
+    }
+    if (transportFailure) throw new TypeError('network failure')
+    return createMockSseResponse([
+      'data: {"choices":[{"delta":{"content":"Part"},"finish_reason":"length"}]}\n\n',
+    ])
+  })
+
+  let settled = false
+  const answer = generateAnswersWithOpenAICompatibleApi(port, 'CurrentQ', session, config).catch(
+    (error) => {
+      settled = true
+      return error
+    },
+  )
+  await keepAliveStarted.promise
+  try {
+    // The terminal error must be observable even if the auxiliary request is still pending.
+    await setImmediate()
+    assert.equal(settled, true)
+    const error = await answer
+    assert.equal(error.message, MAX_RESPONSE_TOKEN_LENGTH_ERROR_KEY)
+    assert.equal(
+      port.postedMessages.some((message) => message.done === true),
+      false,
+    )
+  } finally {
+    keepAlive.resolve({ ok: true })
+    await answer
+  }
+
+  assert.equal(requestedUrls.includes('http://127.0.0.1:11434/v1/chat/completions'), true)
+  assert.equal(requestedUrls.includes('http://127.0.0.1:11434/api/generate'), true)
+  assert.deepEqual(session.conversationRecords, [])
+  requestedUrls.length = 0
+  transportFailure = true
+  await assert.rejects(
+    generateAnswersWithOpenAICompatibleApi(createFakePort(), 'CurrentQ', session, config),
+  )
+  assert.deepEqual(requestedUrls, ['http://127.0.0.1:11434/v1/chat/completions'])
 })
 
 test('generateAnswersWithOpenAICompatibleApi keeps Ollama keep_alive for edited standard compat endpoint', async (t) => {

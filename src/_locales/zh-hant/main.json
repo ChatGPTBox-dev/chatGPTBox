@@ -89,6 +89,7 @@
   "Retry": "重試",
   "Exceeded maximum context length": "超出最大上下文長度，請清除對話並重試",
   "Claude reached the response token limit. Increase Max Response Token Length and try again.": "Claude 已達回應 token 上限。請提高 [回應的最大 token 長度]，然後再試一次。",
+  "The answer reached the Max Response Token Length of {{maxTokens}} tokens. Increase it in Advanced settings and try again.": "回答已達 {{maxTokens}} 個 token 的最大回應 token 長度。請在進階設定中提高該值，然後再試一次。",
   "Claude reached the model context window limit. Clear the conversation and try again.": "Claude 已達模型的上下文視窗上限。請清除對話後再試一次。",
   "Claude declined to respond to this request.": "Claude 拒絕回應這項要求。",
   "Claude response stream ended before completion.": "Claude 回應串流尚未完成便已結束。",

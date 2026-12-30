@@ -1,5 +1,5 @@
 import { getUserConfig } from '../../config/index.mjs'
-import { pushRecord, setAbortController } from './shared.mjs'
+import { createMaxResponseTokenLengthError, pushRecord, setAbortController } from './shared.mjs'
 import { getConversationPairs } from '../../utils/get-conversation-pairs.mjs'
 import { fetchSSE } from '../../utils/fetch-sse.mjs'
 import { isEmpty } from 'lodash-es'
@@ -63,7 +63,12 @@ export async function generateAnswersWithAzureOpenaiApi(port, question, session)
           port.postMessage({ answer: answer, done: false, session: null })
         }
 
-        if (data.choices && data.choices.length > 0 && data.choices[0]?.finish_reason) {
+        const finishReason = data.choices?.[0]?.finish_reason
+        if (finishReason === 'length') {
+          controller.abort()
+          throw createMaxResponseTokenLengthError(config.maxResponseTokenLength)
+        }
+        if (finishReason) {
           pushRecord(session, question, answer)
           console.debug('conversation history', { content: session.conversationRecords })
           port.postMessage({ answer: null, done: true, session: session })
