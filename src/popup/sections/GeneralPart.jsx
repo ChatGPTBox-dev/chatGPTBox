@@ -65,6 +65,8 @@ function getProviderApiKeySetupUrl(providerId) {
       return 'https://platform.moonshot.cn/console/api-keys'
     case 'mistral':
       return 'https://console.mistral.ai/api-keys'
+    case 'protoface':
+      return 'https://docs.protoface.com/guides/llm-inference'
     default:
       return ''
   }

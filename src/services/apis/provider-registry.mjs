@@ -70,6 +70,14 @@ const BUILTIN_PROVIDER_TEMPLATE = [
     enabled: true,
   },
   {
+    id: 'protoface',
+    name: 'Protoface',
+    baseUrl: 'https://llm.protoface.com/v1',
+    chatCompletionsPath: '/chat/completions',
+    builtin: true,
+    enabled: true,
+  },
+  {
     id: 'chatglm',
     name: 'ChatGLM',
     baseUrl: 'https://open.bigmodel.cn/api/paas/v4',
@@ -142,6 +150,7 @@ function resolveProviderIdFromLegacyModelName(modelName) {
   if (preset.startsWith('aiml_') || preset === 'aimlModelKeys' || preset === 'aimlApiModelKeys') {
     return 'aiml'
   }
+  if (preset.startsWith('protoface_') || preset === 'protofaceApiModelKeys') return 'protoface'
   if (preset === 'ollama' || preset === 'ollamaModel' || preset === 'ollamaApiModelKeys') {
     return 'ollama'
   }

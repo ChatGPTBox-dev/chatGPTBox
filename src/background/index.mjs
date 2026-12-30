@@ -30,6 +30,7 @@ import {
   isUsingMoonshotWebModel,
   isUsingOpenRouterApiModel,
   isUsingAimlApiModel,
+  isUsingProtofaceApiModel,
   isUsingDeepSeekApiModel,
   isUsingNvidiaNimApiModel,
   isUsingGoogleApiModel,
@@ -412,6 +413,7 @@ function isUsingOpenAICompatibleApiSession(session) {
     isUsingOllamaApiModel(session) ||
     isUsingOpenRouterApiModel(session) ||
     isUsingAimlApiModel(session) ||
+    isUsingProtofaceApiModel(session) ||
     isUsingGoogleApiModel(session) ||
     isUsingXaiApiModel(session) ||
     isUsingGptCompletionApiModel(session)
