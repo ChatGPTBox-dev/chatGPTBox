@@ -38,7 +38,7 @@ test('Protoface exposes its chat presets and one DeepSeek default', async () => 
   assert.ok(visibleModes.some((mode) => mode.itemName === 'protoface_deepseek_v4_1_flash'))
 })
 
-test('Protoface chat presets use their published IDs, stored key and shared streaming transport', async (t) => {
+test('Protoface presets use published IDs, stored keys and streaming', async (t) => {
   t.mock.method(console, 'debug', () => {})
   const config = {
     maxConversationContextLength: 3,

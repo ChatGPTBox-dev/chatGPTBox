@@ -4,7 +4,10 @@ import {
   canonicalizeModelKeyArray,
   canonicalizeSessionModelFields,
 } from '../../config/model-key-migrations.mjs'
-import { LEGACY_API_KEY_FIELD_BY_PROVIDER_ID } from '../../config/openai-provider-mappings.mjs'
+import {
+  LEGACY_API_KEY_FIELD_BY_PROVIDER_ID,
+  OPENAI_COMPATIBLE_GROUP_TO_PROVIDER_ID,
+} from '../../config/openai-provider-mappings.mjs'
 import { isInternalStorageKey } from '../../services/storage-keys.mjs'
 
 const conflictingKeyPairs = [
@@ -14,6 +17,7 @@ const conflictingKeyPairs = [
 
 const apiModeListKeys = ['activeApiModes', 'customApiModes', 'knownApiModeDefaultIds']
 const apiModeSelectionKeys = ['modelName', 'apiMode']
+const builtinProviderIds = new Set(Object.values(OPENAI_COMPATIBLE_GROUP_TO_PROVIDER_ID))
 
 function normalizeProviderId(value) {
   return typeof value === 'string'
@@ -39,13 +43,13 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
     data.customOpenAIProviders.map((provider) => normalizeProviderId(provider?.id)).filter(Boolean),
   )
   const relevantProviderIds = [...importedProviderIds].filter((providerId) =>
-    Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, providerId),
+    builtinProviderIds.has(providerId),
   )
   if (relevantProviderIds.length === 0) return
 
-  const legacyKeys = relevantProviderIds.map(
-    (providerId) => LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId],
-  )
+  const legacyKeys = relevantProviderIds
+    .map((providerId) => LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId])
+    .filter(Boolean)
   const stored = await storageArea.get([
     'completedBuiltinProviderIdMigrations',
     'customOpenAIProviders',
@@ -66,6 +70,12 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
     stored.providerSecrets && typeof stored.providerSecrets === 'object'
       ? stored.providerSecrets
       : {}
+  const usedProviderIds = new Set([
+    ...builtinProviderIds,
+    ...existingProviderIds,
+    ...importedProviderIds,
+    ...Object.keys(existingProviderSecrets).map(normalizeProviderId),
+  ])
 
   for (const providerId of relevantProviderIds) {
     const legacyKey = LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId]
@@ -74,7 +84,31 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
       !existingProviderIds.has(providerId) &&
       Object.hasOwn(existingProviderSecrets, providerId)
     ) {
-      normalizedData[legacyKey] = existingProviderSecrets[providerId]
+      if (legacyKey) {
+        normalizedData[legacyKey] = existingProviderSecrets[providerId]
+        continue
+      }
+
+      // Reserve a separate slot before migration can mistake the built-in key for a custom key.
+      normalizedData.providerSecrets ??= { ...existingProviderSecrets }
+      normalizedData.customOpenAIProviders = normalizedData.customOpenAIProviders.map(
+        (provider) => {
+          if (normalizeProviderId(provider?.id) !== providerId) return provider
+          let suffix = 2
+          while (usedProviderIds.has(`${providerId}-${suffix}`)) suffix += 1
+          const id = `${providerId}-${suffix}`
+          usedProviderIds.add(id)
+          normalizedData.providerSecrets[id] = ''
+          return {
+            ...provider,
+            id,
+            legacyProviderIds: [
+              ...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []),
+              providerId,
+            ],
+          }
+        },
+      )
     }
   }
 }
