@@ -1,3 +1,4 @@
+import ar from './ar/main.json'
 import de from './de/main.json'
 import en from './en/main.json'
 import es from './es/main.json'
@@ -13,6 +14,9 @@ import zhHans from './zh-hans/main.json'
 import zhHant from './zh-hant/main.json'
 
 export const resources = {
+  ar: {
+    translation: ar,
+  },
   de: {
     translation: de,
   },
