@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
 
-import { openRouterApiModelKeys } from '../../../../src/config/index.mjs'
+import { openRouterApiModelKeys, trustedRouterApiModelKeys } from '../../../../src/config/index.mjs'
 import { generateAnswersWithOpenAICompatibleApi } from '../../../../src/services/apis/openai-api.mjs'
 
 const setStorage = (values) => {
@@ -227,6 +227,87 @@ test('OpenRouter chat presets use their published IDs and token limits', async (
       assert.equal(body.max_tokens, commonStorage.maxResponseTokenLength)
       assert.equal(Object.hasOwn(body, 'max_completion_tokens'), false)
       assert.equal(Object.hasOwn(body, 'temperature'), false)
+      assert.equal(session.conversationRecords.at(-1).answer, 'OK')
+    })
+  }
+})
+
+test('TrustedRouter chat presets use their published IDs', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  const config = {
+    ...commonStorage,
+    providerSecrets: { openrouter: 'or-key', trustedrouter: 'tr-key' },
+  }
+  const presets = [
+    ['trustedRouter_auto', 'trustedrouter/auto'],
+    ['trustedRouter_verified', 'trustedrouter/verified'],
+    ['trustedRouter_openai_gpt_6_3_astra', 'openai/gpt-6.3-astra'],
+    ['trustedRouter_openai_gpt_6_2_astra', 'openai/gpt-6.2-astra'],
+    ['trustedRouter_openai_gpt_6_2_sol', 'openai/gpt-6.2-sol'],
+    ['trustedRouter_openai_gpt_6_1_sol', 'openai/gpt-6.1-sol'],
+    ['trustedRouter_openai_gpt_6_1_terra', 'openai/gpt-6.1-terra'],
+    ['trustedRouter_openai_gpt_6_astra', 'openai/gpt-6-astra'],
+    ['trustedRouter_openai_gpt_6_sol', 'openai/gpt-6-sol'],
+    ['trustedRouter_openai_gpt_6_luna', 'openai/gpt-6-luna'],
+    ['trustedRouter_anthropic_claude_fable5_2', 'anthropic/claude-fable-5.2'],
+    ['trustedRouter_anthropic_claude_fable5_1', 'anthropic/claude-fable-5.1'],
+    ['trustedRouter_anthropic_claude_opus5_6', 'anthropic/claude-opus-5.6'],
+    ['trustedRouter_anthropic_claude_opus5_5', 'anthropic/claude-opus-5.5'],
+    ['trustedRouter_anthropic_claude_sonnet5_6', 'anthropic/claude-sonnet-5.6'],
+    ['trustedRouter_anthropic_claude_sonnet5_5', 'anthropic/claude-sonnet-5.5'],
+    ['trustedRouter_anthropic_claude_haiku5_5', 'anthropic/claude-haiku-5.5'],
+    ['trustedRouter_google_gemini_4_carbon', 'google/gemini-4-carbon'],
+    ['trustedRouter_google_gemini_4_neon', 'google/gemini-4-neon'],
+    ['trustedRouter_google_gemini_4_hydrogen', 'google/gemini-4-hydrogen'],
+    ['trustedRouter_google_gemini_helium', 'google/gemini-helium'],
+    ['trustedRouter_google_gemini_3_8_flash', 'google/gemini-3.8-flash'],
+    ['trustedRouter_google_gemini_3_5_flash_lite', 'google/gemini-3.5-flash-lite'],
+    ['trustedRouter_xai_grok_4_7', 'x-ai/grok-4.7'],
+    ['trustedRouter_xai_grok_4_6', 'x-ai/grok-4.6'],
+    ['trustedRouter_deepseek_v4_1_flash', 'deepseek/deepseek-v4.1-flash'],
+    ['trustedRouter_deepseek_v4_pro', 'deepseek/deepseek-v4-pro'],
+    ['trustedRouter_deepseek_v4_flash', 'deepseek/deepseek-v4-flash'],
+    ['trustedRouter_qwen4_max', 'qwen/qwen4-max'],
+    ['trustedRouter_qwen3_8_max', 'qwen/qwen3.8-max'],
+    ['trustedRouter_qwen3_8_flash', 'qwen/qwen3.8-flash'],
+    ['trustedRouter_moonshot_kimi_k3_1_pro', 'moonshotai/kimi-k3.1-pro'],
+    ['trustedRouter_moonshot_kimi_k3', 'moonshotai/kimi-k3'],
+    ['trustedRouter_zai_glm_5_4', 'z-ai/glm-5.4'],
+    ['trustedRouter_zai_glm_5_3', 'z-ai/glm-5.3'],
+    ['trustedRouter_zai_glm_5_3_flash', 'z-ai/glm-5.3-flash'],
+    ['trustedRouter_mistral_large_4', 'mistralai/mistral-large-4'],
+    ['trustedRouter_mistral_5_flash', 'mistralai/mistral-5-flash'],
+    ['trustedRouter_minimax_m4', 'minimax/minimax-m4'],
+    ['trustedRouter_minimax_m3', 'minimax/minimax-m3'],
+    ['trustedRouter_meta_llama_4_maverick', 'meta-llama/llama-4-maverick'],
+    ['trustedRouter_meta_llama_3_3_70b', 'meta-llama/llama-3.3-70b-instruct'],
+  ]
+  assert.deepEqual(
+    presets.map(([itemName]) => itemName),
+    trustedRouterApiModelKeys,
+  )
+
+  for (const [itemName, model] of [...presets, ['custom', 'z-ai/glm-5.1']]) {
+    await t.test(model, async (t) => {
+      const session = makeSession({
+        groupName: 'trustedRouterApiModelKeys',
+        itemName,
+        ...(itemName === 'custom' ? { isCustom: true, customName: model } : {}),
+      })
+      let headers
+      let body
+      t.mock.method(globalThis, 'fetch', async (url, init) => {
+        assert.equal(url, 'https://api.trustedrouter.com/v1/chat/completions')
+        headers = init.headers
+        body = JSON.parse(init.body)
+        return createMockSseResponse(sseChunks)
+      })
+
+      await generateAnswersWithOpenAICompatibleApi(createFakePort(), 'Q', session, config)
+
+      assert.equal(headers.Authorization, 'Bearer tr-key')
+      assert.equal(body.model, model)
+      assert.equal(body.max_tokens, commonStorage.maxResponseTokenLength)
       assert.equal(session.conversationRecords.at(-1).answer, 'OK')
     })
   }

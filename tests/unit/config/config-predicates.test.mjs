@@ -10,6 +10,7 @@ import {
   claudeApiModelKeys,
   mistralApiModelKeys,
   openRouterApiModelKeys,
+  trustedRouterApiModelKeys,
   nvidiaNimApiModelKeys,
   aimlApiModelKeys,
   xaiApiModelKeys,
@@ -33,6 +34,7 @@ import {
   isUsingOpenAiApiModel,
   isUsingGptCompletionApiModel,
   isUsingOpenRouterApiModel,
+  isUsingTrustedRouterApiModel,
   isUsingXaiApiModel,
 } from '../../../src/config/index.mjs'
 import {
@@ -293,6 +295,13 @@ test('isUsingOpenRouterApiModel accepts exported OpenRouter API model keys', () 
   for (const modelName of openRouterApiModelKeys) {
     assert.equal(isUsingOpenRouterApiModel({ modelName }), true)
   }
+})
+
+test('isUsingTrustedRouterApiModel accepts exported TrustedRouter API model keys', () => {
+  for (const modelName of trustedRouterApiModelKeys) {
+    assert.equal(isUsingTrustedRouterApiModel({ modelName }), true)
+  }
+  assert.equal(isUsingTrustedRouterApiModel({ modelName: 'openRouter_auto' }), false)
 })
 
 test('isUsingXaiApiModel accepts exported xAI API model keys', () => {

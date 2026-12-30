@@ -61,6 +61,14 @@ const BUILTIN_PROVIDER_TEMPLATE = [
     enabled: true,
   },
   {
+    id: 'trustedrouter',
+    name: 'TrustedRouter',
+    baseUrl: 'https://api.trustedrouter.com/v1',
+    chatCompletionsPath: '/chat/completions',
+    builtin: true,
+    enabled: true,
+  },
+  {
     id: 'aiml',
     name: 'AI/ML',
     baseUrl: 'https://api.aimlapi.com/v1',
@@ -139,6 +147,8 @@ function resolveProviderIdFromLegacyModelName(modelName) {
   if (/^mistral(?:Medium|Small|Large)/.test(preset) || preset === 'mistralApiModelKeys')
     return 'mistral'
   if (preset.startsWith('openRouter_') || preset === 'openRouterApiModelKeys') return 'openrouter'
+  if (preset.startsWith('trustedRouter_') || preset === 'trustedRouterApiModelKeys')
+    return 'trustedrouter'
   if (preset.startsWith('aiml_') || preset === 'aimlModelKeys' || preset === 'aimlApiModelKeys') {
     return 'aiml'
   }

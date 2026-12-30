@@ -43,7 +43,12 @@ export const ModelMode = {
 }
 
 // Provider IDs added after custom providers became configurable need one-time secret migration.
-const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral'])
+const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set([
+  'xai',
+  'nvidia-nim',
+  'mistral',
+  'trustedrouter',
+])
 
 export const chatgptWebModelKeys = [
   'chatgptFree35',
@@ -217,6 +222,50 @@ export const openRouterApiModelKeys = [
   'openRouter_deepseek_v4_pro',
   'openRouter_deepseek_v4_flash',
 ]
+export const trustedRouterApiModelKeys = [
+  'trustedRouter_auto',
+  'trustedRouter_verified',
+  'trustedRouter_openai_gpt_6_3_astra',
+  'trustedRouter_openai_gpt_6_2_astra',
+  'trustedRouter_openai_gpt_6_2_sol',
+  'trustedRouter_openai_gpt_6_1_sol',
+  'trustedRouter_openai_gpt_6_1_terra',
+  'trustedRouter_openai_gpt_6_astra',
+  'trustedRouter_openai_gpt_6_sol',
+  'trustedRouter_openai_gpt_6_luna',
+  'trustedRouter_anthropic_claude_fable5_2',
+  'trustedRouter_anthropic_claude_fable5_1',
+  'trustedRouter_anthropic_claude_opus5_6',
+  'trustedRouter_anthropic_claude_opus5_5',
+  'trustedRouter_anthropic_claude_sonnet5_6',
+  'trustedRouter_anthropic_claude_sonnet5_5',
+  'trustedRouter_anthropic_claude_haiku5_5',
+  'trustedRouter_google_gemini_4_carbon',
+  'trustedRouter_google_gemini_4_neon',
+  'trustedRouter_google_gemini_4_hydrogen',
+  'trustedRouter_google_gemini_helium',
+  'trustedRouter_google_gemini_3_8_flash',
+  'trustedRouter_google_gemini_3_5_flash_lite',
+  'trustedRouter_xai_grok_4_7',
+  'trustedRouter_xai_grok_4_6',
+  'trustedRouter_deepseek_v4_1_flash',
+  'trustedRouter_deepseek_v4_pro',
+  'trustedRouter_deepseek_v4_flash',
+  'trustedRouter_qwen4_max',
+  'trustedRouter_qwen3_8_max',
+  'trustedRouter_qwen3_8_flash',
+  'trustedRouter_moonshot_kimi_k3_1_pro',
+  'trustedRouter_moonshot_kimi_k3',
+  'trustedRouter_zai_glm_5_4',
+  'trustedRouter_zai_glm_5_3',
+  'trustedRouter_zai_glm_5_3_flash',
+  'trustedRouter_mistral_large_4',
+  'trustedRouter_mistral_5_flash',
+  'trustedRouter_minimax_m4',
+  'trustedRouter_minimax_m3',
+  'trustedRouter_meta_llama_4_maverick',
+  'trustedRouter_meta_llama_3_3_70b',
+]
 export const aimlApiModelKeys = [
   'aiml_claude_sonnet_4_6_20260218',
   'aiml_openai_gpt_5_2',
@@ -330,6 +379,10 @@ export const ModelGroups = {
   openRouterApiModelKeys: {
     value: openRouterApiModelKeys,
     desc: 'OpenRouter (API)',
+  },
+  trustedRouterApiModelKeys: {
+    value: trustedRouterApiModelKeys,
+    desc: 'TrustedRouter (API)',
   },
   aimlModelKeys: {
     value: aimlApiModelKeys,
@@ -827,6 +880,174 @@ export const Models = {
     value: 'openai/gpt-4.1-mini',
     desc: 'OpenRouter (GPT-4.1 Mini)',
   },
+  trustedRouter_auto: {
+    value: 'trustedrouter/auto',
+    desc: 'TrustedRouter (Auto Router)',
+  },
+  trustedRouter_verified: {
+    value: 'trustedrouter/verified',
+    desc: 'TrustedRouter (Verified)',
+  },
+  trustedRouter_openai_gpt_6_3_astra: {
+    value: 'openai/gpt-6.3-astra',
+    desc: 'TrustedRouter (GPT-6.3 Astra)',
+  },
+  trustedRouter_openai_gpt_6_2_astra: {
+    value: 'openai/gpt-6.2-astra',
+    desc: 'TrustedRouter (GPT-6.2 Astra)',
+  },
+  trustedRouter_openai_gpt_6_2_sol: {
+    value: 'openai/gpt-6.2-sol',
+    desc: 'TrustedRouter (GPT-6.2 Sol)',
+  },
+  trustedRouter_openai_gpt_6_1_sol: {
+    value: 'openai/gpt-6.1-sol',
+    desc: 'TrustedRouter (GPT-6.1 Sol)',
+  },
+  trustedRouter_openai_gpt_6_1_terra: {
+    value: 'openai/gpt-6.1-terra',
+    desc: 'TrustedRouter (GPT-6.1 Terra)',
+  },
+  trustedRouter_openai_gpt_6_astra: {
+    value: 'openai/gpt-6-astra',
+    desc: 'TrustedRouter (GPT-6 Astra)',
+  },
+  trustedRouter_openai_gpt_6_sol: {
+    value: 'openai/gpt-6-sol',
+    desc: 'TrustedRouter (GPT-6 Sol)',
+  },
+  trustedRouter_openai_gpt_6_luna: {
+    value: 'openai/gpt-6-luna',
+    desc: 'TrustedRouter (GPT-6 Luna)',
+  },
+  trustedRouter_anthropic_claude_fable5_2: {
+    value: 'anthropic/claude-fable-5.2',
+    desc: 'TrustedRouter (Claude Fable 5.2)',
+  },
+  trustedRouter_anthropic_claude_fable5_1: {
+    value: 'anthropic/claude-fable-5.1',
+    desc: 'TrustedRouter (Claude Fable 5.1)',
+  },
+  trustedRouter_anthropic_claude_opus5_6: {
+    value: 'anthropic/claude-opus-5.6',
+    desc: 'TrustedRouter (Claude Opus 5.6)',
+  },
+  trustedRouter_anthropic_claude_opus5_5: {
+    value: 'anthropic/claude-opus-5.5',
+    desc: 'TrustedRouter (Claude Opus 5.5)',
+  },
+  trustedRouter_anthropic_claude_sonnet5_6: {
+    value: 'anthropic/claude-sonnet-5.6',
+    desc: 'TrustedRouter (Claude Sonnet 5.6)',
+  },
+  trustedRouter_anthropic_claude_sonnet5_5: {
+    value: 'anthropic/claude-sonnet-5.5',
+    desc: 'TrustedRouter (Claude Sonnet 5.5)',
+  },
+  trustedRouter_anthropic_claude_haiku5_5: {
+    value: 'anthropic/claude-haiku-5.5',
+    desc: 'TrustedRouter (Claude Haiku 5.5)',
+  },
+  trustedRouter_google_gemini_4_carbon: {
+    value: 'google/gemini-4-carbon',
+    desc: 'TrustedRouter (Gemini 4 Carbon)',
+  },
+  trustedRouter_google_gemini_4_neon: {
+    value: 'google/gemini-4-neon',
+    desc: 'TrustedRouter (Gemini 4 Neon)',
+  },
+  trustedRouter_google_gemini_4_hydrogen: {
+    value: 'google/gemini-4-hydrogen',
+    desc: 'TrustedRouter (Gemini 4 Hydrogen)',
+  },
+  trustedRouter_google_gemini_helium: {
+    value: 'google/gemini-helium',
+    desc: 'TrustedRouter (Gemini Helium)',
+  },
+  trustedRouter_google_gemini_3_8_flash: {
+    value: 'google/gemini-3.8-flash',
+    desc: 'TrustedRouter (Gemini 3.8 Flash)',
+  },
+  trustedRouter_google_gemini_3_5_flash_lite: {
+    value: 'google/gemini-3.5-flash-lite',
+    desc: 'TrustedRouter (Gemini 3.5 Flash Lite)',
+  },
+  trustedRouter_xai_grok_4_7: {
+    value: 'x-ai/grok-4.7',
+    desc: 'TrustedRouter (Grok 4.7)',
+  },
+  trustedRouter_xai_grok_4_6: {
+    value: 'x-ai/grok-4.6',
+    desc: 'TrustedRouter (Grok 4.6)',
+  },
+  trustedRouter_deepseek_v4_1_flash: {
+    value: 'deepseek/deepseek-v4.1-flash',
+    desc: 'TrustedRouter (DeepSeek V4.1 Flash)',
+  },
+  trustedRouter_deepseek_v4_pro: {
+    value: 'deepseek/deepseek-v4-pro',
+    desc: 'TrustedRouter (DeepSeek V4 Pro)',
+  },
+  trustedRouter_deepseek_v4_flash: {
+    value: 'deepseek/deepseek-v4-flash',
+    desc: 'TrustedRouter (DeepSeek V4 Flash)',
+  },
+  trustedRouter_qwen4_max: {
+    value: 'qwen/qwen4-max',
+    desc: 'TrustedRouter (Qwen4 Max)',
+  },
+  trustedRouter_qwen3_8_max: {
+    value: 'qwen/qwen3.8-max',
+    desc: 'TrustedRouter (Qwen3.8 Max)',
+  },
+  trustedRouter_qwen3_8_flash: {
+    value: 'qwen/qwen3.8-flash',
+    desc: 'TrustedRouter (Qwen3.8 Flash)',
+  },
+  trustedRouter_moonshot_kimi_k3_1_pro: {
+    value: 'moonshotai/kimi-k3.1-pro',
+    desc: 'TrustedRouter (Kimi K3.1 Pro)',
+  },
+  trustedRouter_moonshot_kimi_k3: {
+    value: 'moonshotai/kimi-k3',
+    desc: 'TrustedRouter (Kimi K3)',
+  },
+  trustedRouter_zai_glm_5_4: {
+    value: 'z-ai/glm-5.4',
+    desc: 'TrustedRouter (GLM 5.4)',
+  },
+  trustedRouter_zai_glm_5_3: {
+    value: 'z-ai/glm-5.3',
+    desc: 'TrustedRouter (GLM 5.3)',
+  },
+  trustedRouter_zai_glm_5_3_flash: {
+    value: 'z-ai/glm-5.3-flash',
+    desc: 'TrustedRouter (GLM 5.3 Flash)',
+  },
+  trustedRouter_mistral_large_4: {
+    value: 'mistralai/mistral-large-4',
+    desc: 'TrustedRouter (Mistral Large 4)',
+  },
+  trustedRouter_mistral_5_flash: {
+    value: 'mistralai/mistral-5-flash',
+    desc: 'TrustedRouter (Mistral 5 Flash)',
+  },
+  trustedRouter_minimax_m4: {
+    value: 'minimax/minimax-m4',
+    desc: 'TrustedRouter (MiniMax M4)',
+  },
+  trustedRouter_minimax_m3: {
+    value: 'minimax/minimax-m3',
+    desc: 'TrustedRouter (MiniMax M3)',
+  },
+  trustedRouter_meta_llama_4_maverick: {
+    value: 'meta-llama/llama-4-maverick',
+    desc: 'TrustedRouter (Llama 4 Maverick)',
+  },
+  trustedRouter_meta_llama_3_3_70b: {
+    value: 'meta-llama/llama-3.3-70b-instruct',
+    desc: 'TrustedRouter (Llama 3.3 70B)',
+  },
   aiml_openai_gpt_6_1_sol: {
     value: 'openai/gpt-6.1-sol',
     desc: 'AI/ML (GPT-6.1 Sol)',
@@ -1000,6 +1221,7 @@ export const defaultApiModeIds = [
   'mistralMediumLatest',
   'openRouter_auto',
   'openRouter_free',
+  'trustedRouter_auto',
   'aiml_openai_gpt_6_1_sol',
   'nvidiaNim_nemotron_3_super',
 ]
@@ -1055,6 +1277,7 @@ export const defaultConfig = {
   ollamaKeepAliveTime: '5m',
 
   openRouterApiKey: '',
+  trustedRouterApiKey: '',
   aimlApiKey: '',
   googleApiKey: '',
   xaiApiKey: '',
@@ -1240,6 +1463,10 @@ export function isUsingOpenRouterApiModel(configOrSession) {
   return isInApiModeGroup(openRouterApiModelKeys, configOrSession)
 }
 
+export function isUsingTrustedRouterApiModel(configOrSession) {
+  return isInApiModeGroup(trustedRouterApiModelKeys, configOrSession)
+}
+
 export function isUsingAimlApiModel(configOrSession) {
   return isInApiModeGroup(aimlApiModelKeys, configOrSession)
 }
@@ -1339,10 +1566,10 @@ function areStringRecordValuesEqual(leftRecord, rightRecord) {
   return true
 }
 
-function ensureUniqueProviderId(providerIdSet, preferredId) {
+function ensureUniqueProviderId(providerIdSet, preferredId, reservedProviderIds = new Set()) {
   let id = preferredId || 'custom-provider'
   let suffix = 2
-  while (providerIdSet.has(id)) {
+  while (providerIdSet.has(id) || (id !== preferredId && reservedProviderIds.has(id))) {
     id = `${preferredId || 'custom-provider'}-${suffix}`
     suffix += 1
   }
@@ -1374,14 +1601,15 @@ function addLegacyProviderId(target, providerId) {
   return true
 }
 
-function normalizeCustomProviderForStorage(provider, index, providerIdSet) {
+function normalizeCustomProviderForStorage(provider, index, providerIdSet, reservedProviderIds) {
   if (!provider || typeof provider !== 'object') return null
   const originalRawId = normalizeText(provider.id)
   const originalId = normalizeProviderId(provider.id)
   const sourceProviderOriginalRawId = normalizeText(provider.sourceProviderId)
   const sourceProviderId = normalizeProviderId(provider.sourceProviderId)
   const preferredId = originalId || `custom-provider-${index + 1}`
-  const id = ensureUniqueProviderId(providerIdSet, preferredId)
+  // A replacement ID must not take an ID or a legacy alias of another stored provider.
+  const id = ensureUniqueProviderId(providerIdSet, preferredId, reservedProviderIds)
   providerIdSet.add(id)
   const legacyProviderIds = getLegacyProviderIds(
     [...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []), originalId],
@@ -1501,8 +1729,16 @@ function migrateUserConfig(options) {
       .map((provider) => normalizeProviderId(provider?.id))
       .filter((providerId) => providerId),
   )
+  const reservedProviderIds = new Set([
+    ...legacyCustomProviderIds,
+    ...rawCustomOpenAIProviders.flatMap((provider) =>
+      getLegacyProviderIds(provider?.legacyProviderIds),
+    ),
+  ])
   const normalizedProviderResults = rawCustomOpenAIProviders
-    .map((provider, index) => normalizeCustomProviderForStorage(provider, index, providerIdSet))
+    .map((provider, index) =>
+      normalizeCustomProviderForStorage(provider, index, providerIdSet, reservedProviderIds),
+    )
     .filter((result) => result && result.provider)
   const unchangedProviderIds = new Set(
     normalizedProviderResults

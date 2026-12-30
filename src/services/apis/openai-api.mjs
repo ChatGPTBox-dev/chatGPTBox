@@ -48,6 +48,11 @@ const AIML_ATTRIBUTION_HEADERS = {
   'X-AIMLAPI-Source': 'agent/chatgptbox',
   'X-AIMLAPI-Partner-ID': 'part_suAsqzeIpC2a5yS8K1leCNtf',
 }
+const TRUSTEDROUTER_API_ORIGIN = 'https://api.trustedrouter.com'
+const TRUSTEDROUTER_ATTRIBUTION_HEADERS = {
+  'HTTP-Referer': 'https://github.com/ChatGPTBox-dev/chatGPTBox',
+  'X-Title': 'ChatGPTBox',
+}
 
 function hasOpenAICompatibleRuntimeConfig(config) {
   if (!config || typeof config !== 'object') return false
@@ -111,13 +116,16 @@ function resolveProviderRequestShapingId(request) {
   return request?.providerId
 }
 
-function getOpenRouterAttributionHeaders(requestUrl) {
+function getAttributionHeaders(requestUrl) {
+  let origin
   try {
-    if (new URL(requestUrl).origin !== OPENROUTER_API_ORIGIN) return {}
+    origin = new URL(requestUrl).origin
   } catch {
     return {}
   }
-  return OPENROUTER_ATTRIBUTION_HEADERS
+  if (origin === OPENROUTER_API_ORIGIN) return OPENROUTER_ATTRIBUTION_HEADERS
+  if (origin === TRUSTEDROUTER_API_ORIGIN) return TRUSTEDROUTER_ATTRIBUTION_HEADERS
+  return {}
 }
 
 function isAimlRequest(requestUrl) {
@@ -343,9 +351,7 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
     apiKey: request.apiKey,
     config: runtimeConfig,
     provider: providerRequestShapingId,
-    extraHeaders: isAiml
-      ? AIML_ATTRIBUTION_HEADERS
-      : getOpenRouterAttributionHeaders(request.requestUrl),
+    extraHeaders: isAiml ? AIML_ATTRIBUTION_HEADERS : getAttributionHeaders(request.requestUrl),
     // Never resend attribution headers to a redirect destination.
     redirect: isAiml ? 'error' : undefined,
     allowLegacyResponseField: request.provider.allowLegacyResponseField,

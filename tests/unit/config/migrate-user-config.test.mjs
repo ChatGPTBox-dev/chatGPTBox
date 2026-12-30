@@ -12,6 +12,7 @@ const newlyReservedBuiltinProviders = [
   { id: 'xai', legacyKey: 'xaiApiKey' },
   { id: 'nvidia-nim', legacyKey: 'nvidiaNimApiKey' },
   { id: 'mistral', legacyKey: 'mistralApiKey' },
+  { id: 'trustedrouter', legacyKey: 'trustedRouterApiKey' },
 ]
 
 function createCustomApiMode(overrides = {}) {
@@ -289,7 +290,7 @@ test('getUserConfig persists normalization-only sourceProviderId migrations', as
 test('getUserConfig persists provider lineage and path normalization by itself', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 2,
-    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral'],
+    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'trustedrouter'],
     providerSecrets: {},
     customApiModes: [],
     activeApiModes: [],
@@ -483,6 +484,64 @@ test('getUserConfig does not reuse builtin provider secret for renamed colliding
   assert.equal(migratedMode.providerId, 'openai-2')
   assert.equal(config.providerSecrets.openai, 'builtin-provider-secret')
   assert.equal(config.providerSecrets['openai-2'], undefined)
+})
+
+test('getUserConfig does not rename a reserved provider ID to one another provider uses', async () => {
+  for (const { id } of newlyReservedBuiltinProviders) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 1,
+      providerSecrets: { [id]: 'first-secret', [`${id}-2`]: 'second-secret' },
+      customOpenAIProviders: [
+        {
+          id,
+          name: 'First Proxy',
+          chatCompletionsUrl: 'https://first.example.com/v1/chat/completions',
+        },
+        {
+          id: `${id}-2`,
+          name: 'Second Proxy',
+          chatCompletionsUrl: 'https://second.example.com/v1/chat/completions',
+        },
+      ],
+    })
+
+    const config = await getUserConfig()
+    const providerIds = Object.fromEntries(
+      config.customOpenAIProviders.map((provider) => [provider.name, provider.id]),
+    )
+
+    assert.deepEqual(providerIds, { 'First Proxy': `${id}-3`, 'Second Proxy': `${id}-2` })
+    assert.equal(config.providerSecrets[`${id}-3`], 'first-secret')
+    assert.equal(config.providerSecrets[`${id}-2`], 'second-secret')
+  }
+})
+
+test('getUserConfig does not rename a reserved provider ID to another provider legacy alias', async () => {
+  for (const { id } of newlyReservedBuiltinProviders) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 1,
+      customOpenAIProviders: [
+        {
+          id,
+          name: 'First Proxy',
+          chatCompletionsUrl: 'https://first.example.com/v1/chat/completions',
+        },
+        {
+          id: 'second-proxy',
+          legacyProviderIds: [`${id}-2`],
+          name: 'Second Proxy',
+          chatCompletionsUrl: 'https://second.example.com/v1/chat/completions',
+        },
+      ],
+    })
+
+    const config = await getUserConfig()
+    const [first, second] = config.customOpenAIProviders
+
+    assert.equal(first.id, `${id}-3`)
+    assert.equal(second.id, 'second-proxy')
+    assert.deepEqual(second.legacyProviderIds, [`${id}-2`])
+  }
 })
 
 test('getUserConfig keeps a raw-id secret on unchanged and renamed duplicate providers', async () => {
@@ -1894,7 +1953,7 @@ test('getUserConfig keeps builtin secrets out of colliding custom providers', as
 test('getUserConfig reruns a completed builtin ID migration for a new collision', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 2,
-    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral'],
+    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'trustedrouter'],
     providerSecrets: {
       xai: 'custom-xai-secret',
     },
@@ -1917,7 +1976,7 @@ test('getUserConfig reruns a completed builtin ID migration for a new collision'
 test('getUserConfig does not move a known builtin secret for a later custom collision', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 2,
-    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral'],
+    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'trustedrouter'],
     xaiApiKey: 'builtin-xai-secret',
     providerSecrets: {
       xai: 'builtin-xai-secret',
@@ -1967,7 +2026,7 @@ test('getUserConfig reconnects modes only for a unique enabled legacy provider m
     globalThis.__TEST_BROWSER_SHIM__.clearStorage()
     globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
       configSchemaVersion: 2,
-      completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral'],
+      completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'trustedrouter'],
       xaiApiKey: 'builtin-xai-secret',
       providerSecrets: {
         xai: 'builtin-xai-secret',
