@@ -152,7 +152,7 @@ function Popup() {
         // A conflicting full snapshot or stale editor must not overwrite committed
         // bindings. Refresh the affected settings before later queued edits run.
         if (deferredUpdate || Object.keys(expectedConfig).length > 0) {
-          const committed = await getUserConfig().catch(() => null)
+          const committed = await getUserConfig({ fresh: true }).catch(() => null)
           if (committed)
             settleCommittedPatch(
               Object.fromEntries(
@@ -194,9 +194,6 @@ function Popup() {
   }
 
   useEffect(() => {
-    getPreferredLanguageKey().then((lang) => {
-      i18n.changeLanguage(lang)
-    })
     setCurrentVersion(Browser.runtime.getManifest().version.replace('v', ''))
     fetch('https://api.github.com/repos/ChatGPTBox-dev/chatGPTBox/releases/latest').then(
       (response) =>
@@ -205,11 +202,12 @@ function Popup() {
         }),
     )
     const initialConfigLoadGate = initialConfigLoadGateRef.current
-    getUserConfig()
+    getUserConfig({ fresh: true })
       .then((config) => {
         persistedConfigRef.current = config
         latestConfigRef.current = config
         setConfig(config)
+        return getPreferredLanguageKey(config).then((lang) => i18n.changeLanguage(lang))
       })
       .catch((error) => {
         console.error('[popup] Failed to load initial config', error)

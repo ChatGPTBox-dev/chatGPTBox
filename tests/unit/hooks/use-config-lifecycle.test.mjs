@@ -207,3 +207,49 @@ test('an old unmounted config result cannot affect a later mount', async () => {
   unmountProbe(secondContainer)
   assert.equal(state.storageListeners.size, 0)
 })
+
+test('useConfig reads settings saved after an earlier read started', async () => {
+  const state = globalThis.__USE_CONFIG_TEST__
+  const pending = deferred()
+  state.getUserConfig = (options) =>
+    options?.fresh ? Promise.resolve({ themeMode: 'dark' }) : pending.promise
+  const observed = []
+  const container = createContainer()
+  mountProbe(
+    container,
+    (config) => observed.push(config),
+    () => {},
+  )
+  await act(async () => {
+    pending.resolve({ themeMode: 'light' })
+    await pending.promise
+  })
+  assert.equal(observed.at(-1).themeMode, 'dark')
+  unmountProbe(container)
+})
+
+test('useConfig retains built-in modes when migration removes null settings', async (t) => {
+  const { getUserConfig, defaultConfig } = await import('../../../src/config/index.mjs')
+  const state = globalThis.__USE_CONFIG_TEST__
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  shim.replaceStorage({
+    activeApiModes: null,
+    knownApiModeDefaultIds: null,
+    configSchemaVersion: 2,
+  })
+  state.getUserConfig = getUserConfig
+  const notify = (changes) => {
+    for (const listener of state.storageListeners) listener(changes)
+  }
+  globalThis.chrome.storage.local.onChanged.addListener(notify)
+  t.after(() => globalThis.chrome.storage.local.onChanged.removeListener(notify))
+  const observed = []
+  const container = createContainer()
+  const initialized = deferred()
+  mountProbe(container, (config) => observed.push(config), initialized.resolve)
+  await act(async () => initialized.promise)
+  assert.equal(Object.hasOwn(shim.getStorage(), 'activeApiModes'), false)
+  assert.deepEqual(observed.at(-1).activeApiModes, defaultConfig.activeApiModes)
+  assert.deepEqual(observed.at(-1).knownApiModeDefaultIds, [])
+  unmountProbe(container)
+})

@@ -455,7 +455,7 @@ export function registerPortListener(executor, resolveStoredProviderMode) {
             session.aiName = null
           }
         } else {
-          config = await getUserConfig()
+          config = await getUserConfig({ fresh: true })
         }
         if (!isLatestSessionRequest()) return
         const language =

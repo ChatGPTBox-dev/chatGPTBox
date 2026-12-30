@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { beforeEach, test } from 'node:test'
 import Browser from 'webextension-polyfill'
+import { deferChanges, warmConfigCache } from '../helpers/config-cache.mjs'
 import {
   cleanupAbandonedStagedImports,
   createSession,
@@ -809,6 +810,27 @@ test('queued mode-list edits use the committed provider migration rather than th
     /Settings changed before commit/,
   )
   assert.equal(globalThis.__TEST_BROWSER_SHIM__.getStorage().providerSecrets[overrideId], undefined)
+})
+
+test('queued edits and stored requests observe writes before storage events', async (t) => {
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  const session = initSession({ sessionName: 'Selected' })
+  const expected = { providerSecrets: { openai: 'first' } }
+  shim.setStorage({ ...expected, sessions: [session] })
+  await warmConfigCache(t)
+
+  deferChanges(t)
+  const update = { providerSecrets: { openai: 'second' } }
+  await runLocalSessionOperation('savePopupConfig', [update, expected])
+  assert.ok(shim.pendingStorageEvents() > 0)
+  await assert.rejects(
+    runLocalSessionOperation('savePopupConfig', [expected, expected]),
+    /Settings changed before commit/,
+  )
+  shim.setStorage({ preferredLanguage: 'fr' })
+  const { config } = await resolveStoredProviderMode(session, null)
+  assert.equal(config.preferredLanguage, 'fr')
+  assert.equal(config.providerSecrets.openai, 'second')
 })
 
 test('popup writes ignore provider key order but reject a changed secret', async () => {

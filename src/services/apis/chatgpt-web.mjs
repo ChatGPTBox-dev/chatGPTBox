@@ -2,7 +2,7 @@
 
 import { fetchSSE } from '../../utils/fetch-sse.mjs'
 import { isEmpty } from 'lodash-es'
-import { getUserConfig, Models } from '../../config/index.mjs'
+import { getFreshUserConfig as getUserConfig, Models } from '../../config/index.mjs'
 import { refreshRejectedChatGptAccessToken } from '../wrappers.mjs'
 import { pushRecord, setAbortController } from './shared.mjs'
 import Browser from 'webextension-polyfill'

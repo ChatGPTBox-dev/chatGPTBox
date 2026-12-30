@@ -90,7 +90,8 @@ const sources = {
     }
   `,
   'test:conversation-config': `
-    export const getUserConfig = () => globalThis.__CONVERSATION_LIFECYCLE_TEST__.getUserConfig()
+    export const getUserConfig = (options) =>
+      globalThis.__CONVERSATION_LIFECYCLE_TEST__.getUserConfig(options)
     export const isUsingBingWebModel = (session) =>
       session?.apiMode?.groupName === 'bingWebModelKeys' ||
       (!session?.apiMode && session?.modelName === 'test-model' && globalThis.__CONVERSATION_LIFECYCLE_TEST__.foreground)
