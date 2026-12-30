@@ -134,6 +134,10 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
       .filter(Boolean),
   ])
   const providerIdRenames = []
+  const claimedStoredProviderIds = new Set()
+  const storedProviders = Array.isArray(stored.customOpenAIProviders)
+    ? stored.customOpenAIProviders
+    : []
 
   for (const providerId of relevantProviderIds) {
     const legacyKey = LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId]
@@ -150,18 +154,51 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
       // Reserve a separate slot before migration can mistake the built-in key for a custom key.
       normalizedData.providerSecrets ??= { ...existingProviderSecrets }
       normalizedData.customOpenAIProviders = normalizedData.customOpenAIProviders.map(
-        (provider) => {
+        (provider, index) => {
           if (normalizeProviderId(provider?.id) !== providerId) return provider
-          let suffix = 2
-          while (usedProviderIds.has(`${providerId}-${suffix}`)) suffix += 1
-          const id = `${providerId}-${suffix}`
+          const chatUrl = getImportedProviderChatUrl(provider)
+          const matchingProviders = chatUrl
+            ? storedProviders.filter(
+                (value) =>
+                  Array.isArray(value?.legacyProviderIds) &&
+                  value.legacyProviderIds.map(normalizeProviderId).includes(providerId) &&
+                  getImportedProviderChatUrl(value) === chatUrl,
+              )
+            : []
+          const reusableProvider = matchingProviders.length === 1 ? matchingProviders[0] : null
+          const reusableId = normalizeProviderId(reusableProvider?.id)
+          const canReuse =
+            reusableId &&
+            reusableProvider.id.trim() === reusableId &&
+            !builtinProviderIds.has(reusableId) &&
+            !claimedStoredProviderIds.has(reusableId) &&
+            storedProviders.filter((value) => normalizeProviderId(value?.id) === reusableId)
+              .length === 1 &&
+            !data.customOpenAIProviders.some(
+              (value, otherIndex) =>
+                otherIndex !== index &&
+                [
+                  normalizeProviderId(value?.id),
+                  ...(Array.isArray(value?.legacyProviderIds)
+                    ? value.legacyProviderIds.map(normalizeProviderId)
+                    : []),
+                ].includes(reusableId),
+            )
+          let id = canReuse ? reusableId : ''
+          if (id) {
+            claimedStoredProviderIds.add(id)
+          } else {
+            let suffix = 2
+            while (usedProviderIds.has(`${providerId}-${suffix}`)) suffix += 1
+            id = `${providerId}-${suffix}`
+            normalizedData.providerSecrets[id] = ''
+          }
           usedProviderIds.add(id)
-          normalizedData.providerSecrets[id] = ''
           providerIdRenames.push({
             rawId: provider.id.trim(),
             originalId: providerId,
             id,
-            chatUrl: getImportedProviderChatUrl(provider),
+            chatUrl,
           })
           return {
             ...provider,

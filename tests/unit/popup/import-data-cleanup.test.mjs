@@ -703,6 +703,186 @@ test('provider-only imports retain a mode URL bound to an older provider alias',
   assert.equal(config.providerSecrets['protoface-2'], '')
 })
 
+test('repeated provider-only imports retain the renamed provider key and bindings', async (t) => {
+  for (const provider of [
+    { id: 'protoface', chatCompletionsUrl: 'https://custom.example.com/v1/chat/completions/' },
+    { id: 'Protoface', baseUrl: 'https://custom.example.com/v1/' },
+  ]) {
+    await t.test(provider.id, async () => {
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'protoface'],
+        providerSecrets: { protoface: 'builtin-protoface-key' },
+        customOpenAIProviders: [],
+      })
+      const backup = { customOpenAIProviders: [{ name: 'Imported service', ...provider }] }
+      await importDataIntoStorage(Browser.storage.local, backup)
+      const first = await getUserConfig()
+      const mode = {
+        groupName: 'customApiModelKeys',
+        itemName: 'customModel',
+        isCustom: true,
+        customName: 'Saved model',
+        providerId: 'protoface-2',
+        active: true,
+      }
+      await Browser.storage.local.set({
+        providerSecrets: { ...first.providerSecrets, 'protoface-2': 'saved-custom-key' },
+        customApiModes: [mode],
+        apiMode: mode,
+        sessions: [{ apiMode: mode }],
+      })
+      for (let count = 0; count < 2; count += 1) {
+        await importDataIntoStorage(Browser.storage.local, backup)
+        const config = await getUserConfig()
+        assert.deepEqual(
+          config.customOpenAIProviders.map((value) => value.id),
+          ['protoface-2'],
+        )
+        assert.equal(config.providerSecrets.protoface, 'builtin-protoface-key')
+        assert.equal(config.providerSecrets['protoface-2'], 'saved-custom-key')
+        const savedMode = config.customApiModes.find((value) => value.customName === 'Saved model')
+        for (const session of [
+          { apiMode: savedMode },
+          { apiMode: config.apiMode },
+          globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+        ]) {
+          const request = resolveOpenAICompatibleRequest(config, session)
+          assert.equal(
+            request.requestUrl.replace(/\/+$/, ''),
+            'https://custom.example.com/v1/chat/completions',
+          )
+          assert.equal(request.apiKey, 'saved-custom-key')
+        }
+      }
+    })
+  }
+})
+
+test('provider-only reuse requires an unambiguous endpoint and an unoccupied ID', async (t) => {
+  for (const { name, imported, storedIds = ['protoface-2'], expectedIds } of [
+    {
+      name: 'changed endpoint',
+      imported: [
+        {
+          id: 'protoface',
+          chatCompletionsUrl: 'https://different.example.com/v1/chat/completions',
+        },
+      ],
+      expectedIds: ['protoface-3'],
+    },
+    {
+      name: 'missing endpoint',
+      imported: [{ id: 'protoface' }],
+      expectedIds: ['protoface-3'],
+    },
+    {
+      name: 'multiple stored matches',
+      storedIds: ['protoface-2', 'protoface-3'],
+      imported: [
+        { id: 'protoface', chatCompletionsUrl: 'https://custom.example.com/v1/chat/completions' },
+      ],
+      expectedIds: ['protoface-4'],
+    },
+    {
+      name: 'explicit imported ID occupies the candidate',
+      imported: [
+        { id: 'protoface', chatCompletionsUrl: 'https://custom.example.com/v1/chat/completions' },
+        {
+          id: 'protoface-2',
+          chatCompletionsUrl: 'https://different.example.com/v1/chat/completions',
+        },
+      ],
+      expectedIds: ['protoface-3', 'protoface-2'],
+    },
+    {
+      name: 'another imported alias occupies the candidate',
+      imported: [
+        { id: 'protoface', chatCompletionsUrl: 'https://custom.example.com/v1/chat/completions' },
+        {
+          id: 'other-provider',
+          legacyProviderIds: [' Protoface_2 '],
+          chatCompletionsUrl: 'https://different.example.com/v1/chat/completions',
+        },
+      ],
+      expectedIds: ['protoface-3', 'other-provider'],
+    },
+  ]) {
+    await t.test(name, async () => {
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'protoface'],
+        providerSecrets: {
+          protoface: 'builtin-protoface-key',
+          ...Object.fromEntries(storedIds.map((id) => [id, `${id}-key`])),
+        },
+        customOpenAIProviders: storedIds.map((id) => ({
+          id,
+          name: 'Stored service',
+          legacyProviderIds: ['protoface'],
+          chatCompletionsUrl: 'https://custom.example.com/v1/chat/completions',
+        })),
+      })
+      await importDataIntoStorage(Browser.storage.local, { customOpenAIProviders: imported })
+      const config = await getUserConfig()
+      assert.deepEqual(
+        config.customOpenAIProviders.map((provider) => provider.id),
+        expectedIds,
+      )
+      assert.equal(config.providerSecrets[expectedIds[0]], '')
+      assert.equal(config.providerSecrets.protoface, 'builtin-protoface-key')
+      for (const id of storedIds) assert.equal(config.providerSecrets[id], `${id}-key`)
+    })
+  }
+})
+
+test('provider-only imports claim a matching stored ID once without copying its key', async () => {
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral', 'protoface'],
+    providerSecrets: { protoface: 'builtin-protoface-key', 'protoface-2': 'saved-custom-key' },
+    customOpenAIProviders: [
+      {
+        id: 'protoface-2',
+        name: 'Stored service',
+        legacyProviderIds: ['protoface'],
+        baseUrl: 'https://custom.example.com/v1',
+      },
+    ],
+  })
+  const ids = ['Protoface', 'protoface']
+  const modes = ids.map((providerId, index) => ({
+    groupName: 'customApiModelKeys',
+    itemName: 'customModel',
+    isCustom: true,
+    customName: `Imported ${index + 1}`,
+    providerId,
+    active: true,
+  }))
+  await importDataIntoStorage(Browser.storage.local, {
+    customOpenAIProviders: ids.map((id) => ({
+      id,
+      name: 'Imported service',
+      chatCompletionsUrl: 'https://custom.example.com/v1/chat/completions/',
+    })),
+    customApiModes: modes,
+  })
+  const config = await getUserConfig()
+  assert.deepEqual(
+    config.customOpenAIProviders.map((provider) => provider.id),
+    ['protoface-2', 'protoface-3'],
+  )
+  assert.equal(config.providerSecrets.protoface, 'builtin-protoface-key')
+  assert.equal(config.providerSecrets['protoface-2'], 'saved-custom-key')
+  assert.equal(config.providerSecrets['protoface-3'], '')
+  for (let index = 0; index < modes.length; index += 1) {
+    const mode = config.customApiModes.find((value) => value.customName === modes[index].customName)
+    const request = resolveOpenAICompatibleRequest(config, { apiMode: mode })
+    assert.equal(mode.providerId, `protoface-${index + 2}`)
+    assert.equal(request.apiKey, index === 0 ? 'saved-custom-key' : '')
+  }
+})
+
 test('importDataIntoStorage does not remove existing keys when set fails', async () => {
   const calls = []
   const storageArea = {
