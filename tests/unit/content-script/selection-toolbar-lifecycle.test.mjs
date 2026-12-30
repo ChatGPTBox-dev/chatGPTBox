@@ -140,6 +140,16 @@ test('content listeners leave local conversation requests to the background', ()
   for (const listener of messageListeners) assert.equal(listener(request), undefined)
 })
 
+test('panel listeners ignore token writes without logging their payload', (t) => {
+  const debug = t.mock.method(console, 'debug', () => {})
+  const data = { token: 'replacement', before: { accessToken: 'original' } }
+  assert.equal(messageListeners.length, 2)
+  for (const listener of messageListeners) {
+    assert.equal(listener({ type: 'CHATGPT_TOKEN_WRITE', data }), undefined)
+  }
+  assert.equal(debug.mock.callCount(), 0)
+})
+
 test('outside interaction unmounts a toolbar before removing its container', () => {
   const container = document.createElement('div')
   container.className = 'chatgptbox-toolbar-container'

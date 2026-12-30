@@ -1,3 +1,4 @@
+import { v4 as uuidv4 } from 'uuid'
 import { defaults } from 'lodash-es'
 import Browser from 'webextension-polyfill'
 import { isMobile } from '../utils/is-mobile.mjs'
@@ -2492,15 +2493,54 @@ export async function setUserConfig(value) {
   await Browser.storage.local.set(value)
 }
 
-export async function setAccessToken(accessToken) {
-  await setUserConfig({ accessToken, tokenSavedOn: Date.now() })
+// ChatGPT Web session recovery stores its token here instead of in `accessToken`, so it never
+// overwrites a token the chatgpt.com content script saves:
+// { entryId, rejected, rejectedSavedOn, token, savedOn }.
+export const RECOVERED_TOKEN_KEY = 'chatgptRecoveredAccessToken'
+
+// Imports can preserve both a token and its timestamp, as can two saves in one millisecond.
+export const TOKEN_ENTRY_ID_KEY = 'chatgptTokenEntryId'
+
+// The background serializes only storage mutations, never network requests.
+let tokenWrites = Promise.resolve()
+export function queueTokenWrite(write) {
+  const result = tokenWrites.then(write)
+  tokenWrites = result.catch(() => {})
+  return result
 }
 
-const TOKEN_DURATION = 30 * 24 * 3600 * 1000
+export async function setAccessToken(accessToken) {
+  const tokenSavedOn = Date.now()
+  // A new cache entry makes any recovery record stale: drop its token in the same write.
+  await setUserConfig({
+    accessToken,
+    tokenSavedOn,
+    [TOKEN_ENTRY_ID_KEY]: uuidv4(),
+    [RECOVERED_TOKEN_KEY]: null,
+    [CLEARED_TOKEN_SAVED_ON_KEY]: null,
+  })
+  return tokenSavedOn
+}
+
+export const TOKEN_DURATION = 30 * 24 * 3600 * 1000
+
+// The save time of the entry that clearOldAccessToken emptied, which a recovery record may still
+// refer to. Only meaningful while `accessToken` is empty.
+export const CLEARED_TOKEN_SAVED_ON_KEY = 'chatgptClearedTokenSavedOn'
 
 export async function clearOldAccessToken() {
-  const duration = Date.now() - (await getUserConfig()).tokenSavedOn
+  const {
+    accessToken,
+    tokenSavedOn = 0,
+    [CLEARED_TOKEN_SAVED_ON_KEY]: clearedSavedOn,
+  } = await Browser.storage.local.get(['accessToken', 'tokenSavedOn', CLEARED_TOKEN_SAVED_ON_KEY])
+  const duration = Date.now() - tokenSavedOn
   if (duration > TOKEN_DURATION) {
-    await setAccessToken('')
+    // Leaves the recovery record alone: recovery may store a replacement at any moment.
+    await setUserConfig({
+      accessToken: '',
+      tokenSavedOn: Date.now(),
+      [CLEARED_TOKEN_SAVED_ON_KEY]: accessToken ? tokenSavedOn : clearedSavedOn ?? tokenSavedOn,
+    })
   }
 }

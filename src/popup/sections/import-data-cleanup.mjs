@@ -1,3 +1,4 @@
+import { v4 as uuidv4 } from 'uuid'
 import {
   canonicalizeApiMode,
   canonicalizeModelKey,
@@ -5,6 +6,12 @@ import {
   canonicalizeSessionModelFields,
 } from '../../config/model-key-migrations.mjs'
 import { LEGACY_API_KEY_FIELD_BY_PROVIDER_ID } from '../../config/openai-provider-mappings.mjs'
+import {
+  CLEARED_TOKEN_SAVED_ON_KEY,
+  RECOVERED_TOKEN_KEY,
+  TOKEN_ENTRY_ID_KEY,
+  queueTokenWrite,
+} from '../../config/index.mjs'
 import { isInternalStorageKey } from '../../services/storage-keys.mjs'
 
 const conflictingKeyPairs = [
@@ -137,6 +144,14 @@ export function prepareImportData(data) {
     }
   }
 
+  // An imported ChatGPT Web token entry replaces the cached one, so a recovery record tied to the
+  // old entry must not apply to it; a record in the backup file itself is never restored.
+  if (Object.hasOwn(data, 'accessToken') || Object.hasOwn(data, 'tokenSavedOn')) {
+    normalizedData[TOKEN_ENTRY_ID_KEY] = uuidv4()
+    normalizedData[RECOVERED_TOKEN_KEY] = null
+    normalizedData[CLEARED_TOKEN_SAVED_ON_KEY] = null
+  }
+
   if (Object.hasOwn(normalizedData, 'modelName')) {
     normalizedData.modelName = canonicalizeModelKey(normalizedData.modelName)
   }
@@ -169,9 +184,12 @@ export function prepareImportData(data) {
 export async function importDataIntoStorage(storageArea, data) {
   const { normalizedData, keysToRemove } = prepareImportData(data)
 
-  await preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
-
-  await storageArea.set(normalizedData)
+  const write = async () => {
+    await preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
+    await storageArea.set(normalizedData)
+  }
+  if (Object.hasOwn(normalizedData, TOKEN_ENTRY_ID_KEY)) await queueTokenWrite(write)
+  else await write()
 
   if (keysToRemove.length > 0) {
     try {
