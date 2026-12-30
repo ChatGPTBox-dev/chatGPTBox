@@ -33,6 +33,8 @@
   "Expand": "展开",
   "Stop": "停止",
   "Continue on official website": "在官网继续",
+  "Enter your API key in General settings.": "请在“常规”设置中填写 API Key。",
+  "The API returned an error in the response stream.": "API 在流式响应中返回了错误。",
   "Error": "错误",
   "Copy": "复制",
   "Question": "问题",

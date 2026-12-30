@@ -85,6 +85,11 @@ test('resolveProviderIdForSession resolves legacy Google preset keys', () => {
   assert.equal(resolveProviderIdForSession({ modelName: 'googleApiModelKeys-custom' }), 'google')
 })
 
+test('Xindu resolves for saved presets and custom names in the Xindu group', () => {
+  assert.equal(resolveProviderIdForSession({ modelName: 'xindu_gpt_6_3_astra' }), 'xindu')
+  assert.equal(resolveProviderIdForSession({ modelName: 'xinduApiModelKeys-custom' }), 'xindu')
+})
+
 test('resolveProviderIdForSession resolves legacy NVIDIA NIM preset keys', () => {
   assert.equal(
     resolveProviderIdForSession({ modelName: 'nvidiaNim_nemotron_3_super' }),
@@ -1280,6 +1285,57 @@ test('resolveOpenAICompatibleRequest uses recovered provider url instead of stal
   assert.equal(resolved.providerId, 'myproxy')
   assert.equal(resolved.requestUrl, 'https://new.example.com/v1/chat/completions')
   assert.equal(resolved.apiKey, 'provider-key')
+})
+
+test('a missing account does not adopt another configured account at the same URL', () => {
+  const customUrl = 'https://account.example.com/v1/chat/completions'
+  const provider = { id: 'current', chatCompletionsUrl: customUrl, legacyProviderIds: ['previous'] }
+  const old = {
+    groupName: 'customApiModelKeys',
+    providerId: 'missing',
+    customName: 'Archive',
+    customUrl,
+    apiKey: 'personal',
+  }
+  for (const providerId of ['current', 'previous']) {
+    const mode = { ...old, providerId, customName: 'Shared', apiKey: '' }
+    for (const configured of [{ apiMode: mode }, { customApiModes: [mode] }]) {
+      const config = {
+        ...configured,
+        customOpenAIProviders: [provider],
+        providerSecrets: { current: 'shared' },
+      }
+      const selected = resolveOpenAICompatibleRequest(config, { apiMode: mode })
+      const archived = resolveOpenAICompatibleRequest(config, { apiMode: old })
+      assert.equal(selected.apiKey, 'shared')
+      assert.equal(archived.apiKey, 'personal')
+      assert.equal(archived.requestUrl, customUrl)
+      assert.equal(archived.secretProviderId, 'missing')
+    }
+  }
+})
+
+test('a private override cannot make the other account at a shared URL own an independent session', () => {
+  const customUrl = 'https://shared.example.com/v1/chat/completions'
+  const row = { groupName: 'customApiModelKeys', customName: 'Shared', providerId: 'parent' }
+  const config = {
+    customOpenAIProviders: [
+      { id: 'parent', chatCompletionsUrl: customUrl },
+      { id: 'child', sourceProviderId: 'parent', chatCompletionsUrl: customUrl },
+    ],
+    customApiModes: [row],
+    providerSecrets: { parent: 'shared', child: 'override' },
+  }
+  const apiMode = {
+    ...row,
+    providerId: '',
+    customName: 'Archived',
+    apiKey: 'independent',
+    customUrl,
+  }
+  const request = resolveOpenAICompatibleRequest(config, { apiMode })
+  assert.equal(request?.requestUrl, customUrl)
+  assert.equal(request.apiKey, 'independent')
 })
 
 test('resolveOpenAICompatibleRequest preserves per-session customUrl for unrecovered legacy custom sessions', () => {

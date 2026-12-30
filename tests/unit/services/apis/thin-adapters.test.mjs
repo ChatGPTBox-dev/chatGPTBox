@@ -3,7 +3,7 @@ import { beforeEach, test } from 'node:test'
 import { createFakePort } from '../../helpers/port.mjs'
 import { createMockSseResponse } from '../../helpers/sse-response.mjs'
 
-import { openRouterApiModelKeys } from '../../../../src/config/index.mjs'
+import { openRouterApiModelKeys, xinduApiModelKeys } from '../../../../src/config/index.mjs'
 import { generateAnswersWithOpenAICompatibleApi } from '../../../../src/services/apis/openai-api.mjs'
 
 const setStorage = (values) => {
@@ -168,6 +168,55 @@ test('chatglm-api: reads chatglmApiKey from config', async (t) => {
   await generateAnswersWithOpenAICompatibleApi(port, 'Q', session, config)
 
   assert.equal(capturedInit.headers.Authorization, 'Bearer glm-secret')
+})
+
+test('Xindu never sends an empty key or borrows an OpenAI key', async (t) => {
+  const fetch = t.mock.method(globalThis, 'fetch', () => assert.fail('unexpected request'))
+  const session = makeSession({ groupName: 'xinduApiModelKeys', itemName: 'xindu_gpt_6_3_astra' })
+  const config = {
+    ...commonStorage,
+    apiKey: 'other-key',
+    providerSecrets: { openai: 'other-key', xindu: '   ' },
+  }
+
+  await assert.rejects(
+    generateAnswersWithOpenAICompatibleApi(createFakePort(), 'Q', session, config),
+    /Enter your API key in General settings/,
+  )
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.deepEqual(session.conversationRecords, [])
+})
+
+test('Xindu sends bare model IDs through the shared chat adapter', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  const config = {
+    ...commonStorage,
+    temperatureOverrideEnabled: true,
+    providerSecrets: { xindu: 'xindu-key', openai: 'other-key' },
+  }
+  for (const [itemName, model] of [
+    ['xindu_gpt_6_3_astra', 'gpt-6.3-astra'],
+    ['xindu_claude_opus_5_6', 'claude-opus-5-6'],
+    ['xindu_gemini_4_argon', 'gemini-4-argon'],
+  ]) {
+    await t.test(model, async (t) => {
+      assert.ok(xinduApiModelKeys.includes(itemName))
+      const session = makeSession({ groupName: 'xinduApiModelKeys', itemName })
+      const fetch = t.mock.method(globalThis, 'fetch', async () => createMockSseResponse(sseChunks))
+
+      await generateAnswersWithOpenAICompatibleApi(createFakePort(), 'Q', session, config)
+
+      assert.equal(fetch.mock.callCount(), 1)
+      const [url, init] = fetch.mock.calls[0].arguments
+      assert.equal(url, 'https://xindu.xyz/v1/chat/completions')
+      assert.equal(init.headers.Authorization, 'Bearer xindu-key')
+      const body = JSON.parse(init.body)
+      assert.equal(body.model, model)
+      assert.equal(body.stream, true)
+      assert.equal('temperature' in body, false)
+      assert.equal(session.conversationRecords.at(-1).answer, 'OK')
+    })
+  }
 })
 
 test('OpenRouter chat presets use their published IDs and token limits', async (t) => {

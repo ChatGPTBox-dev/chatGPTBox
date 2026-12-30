@@ -324,6 +324,9 @@ export async function generateAnswersWithOpenAICompatibleApi(port, question, ses
     console.warn('[openai-compatible] Failed to resolve provider request', diagnostic)
     throw new Error(buildOpenAICompatibleResolutionErrorMessage(diagnostic))
   }
+  if (request.provider.requiresApiKey && !request.apiKey) {
+    throw new Error('Enter your API key in General settings.')
+  }
   if (hasNativeOllamaChatApiPath(request.requestUrl)) {
     throw new Error(
       'Unsupported native Ollama chat endpoint. Use the OpenAI-compatible /v1/chat/completions endpoint instead.',

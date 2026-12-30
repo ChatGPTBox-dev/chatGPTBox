@@ -1,6 +1,7 @@
 import { v4 as uuidv4 } from 'uuid'
 import { defaults } from 'lodash-es'
 import Browser from 'webextension-polyfill'
+import { getProviderById } from '../services/apis/provider-registry.mjs'
 import { isMobile } from '../utils/is-mobile.mjs'
 import {
   getApiModesFromConfig,
@@ -43,7 +44,7 @@ export const ModelMode = {
 }
 
 // Provider IDs added after custom providers became configurable need one-time secret migration.
-const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral'])
+const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral', 'xindu'])
 
 export const chatgptWebModelKeys = [
   'chatgptFree35',
@@ -153,6 +154,11 @@ export const nvidiaNimApiModelKeys = [
   'nvidiaNim_glm_5_2',
   'nvidiaNim_inkling',
   'nvidiaNim_minimax_m3',
+]
+export const xinduApiModelKeys = [
+  'xindu_gpt_6_3_astra',
+  'xindu_claude_opus_5_6',
+  'xindu_gemini_4_argon',
 ]
 export const openRouterApiModelKeys = [
   'openRouter_auto',
@@ -330,6 +336,10 @@ export const ModelGroups = {
   openRouterApiModelKeys: {
     value: openRouterApiModelKeys,
     desc: 'OpenRouter (API)',
+  },
+  xinduApiModelKeys: {
+    value: xinduApiModelKeys,
+    desc: 'Xindu (API)',
   },
   aimlModelKeys: {
     value: aimlApiModelKeys,
@@ -719,6 +729,19 @@ export const Models = {
     value: 'anthropic/claude-sonnet-4.6',
     desc: 'OpenRouter (Claude Sonnet 4.6)',
   },
+  xindu_gpt_6_3_astra: {
+    value: 'gpt-6.3-astra',
+    desc: 'Xindu (GPT-6.3 Astra)',
+  },
+  xindu_claude_opus_5_6: {
+    value: 'claude-opus-5-6',
+    desc: 'Xindu (Claude Opus 5.6)',
+  },
+  xindu_gemini_4_argon: {
+    value: 'gemini-4-argon',
+    desc: 'Xindu (Gemini 4 Argon)',
+  },
+
   openRouter_auto: {
     value: 'openrouter/auto',
     desc: 'OpenRouter (Auto Router)',
@@ -1055,6 +1078,7 @@ export const defaultConfig = {
   ollamaKeepAliveTime: '5m',
 
   openRouterApiKey: '',
+  xinduApiKey: '',
   aimlApiKey: '',
   googleApiKey: '',
   xaiApiKey: '',
@@ -1240,6 +1264,10 @@ export function isUsingOpenRouterApiModel(configOrSession) {
   return isInApiModeGroup(openRouterApiModelKeys, configOrSession)
 }
 
+export function isUsingXinduApiModel(configOrSession) {
+  return isInApiModeGroup(xinduApiModelKeys, configOrSession)
+}
+
 export function isUsingAimlApiModel(configOrSession) {
   return isInApiModeGroup(aimlApiModelKeys, configOrSession)
 }
@@ -1339,10 +1367,10 @@ function areStringRecordValuesEqual(leftRecord, rightRecord) {
   return true
 }
 
-function ensureUniqueProviderId(providerIdSet, preferredId) {
+function ensureUniqueProviderId(providerIdSet, preferredId, reservedIds) {
   let id = preferredId || 'custom-provider'
   let suffix = 2
-  while (providerIdSet.has(id)) {
+  while (providerIdSet.has(id) || reservedIds?.has(id)) {
     id = `${preferredId || 'custom-provider'}-${suffix}`
     suffix += 1
   }
@@ -1374,14 +1402,18 @@ function addLegacyProviderId(target, providerId) {
   return true
 }
 
-function normalizeCustomProviderForStorage(provider, index, providerIdSet) {
+function normalizeCustomProviderForStorage(provider, index, providerIdSet, reservedIds) {
   if (!provider || typeof provider !== 'object') return null
   const originalRawId = normalizeText(provider.id)
   const originalId = normalizeProviderId(provider.id)
   const sourceProviderOriginalRawId = normalizeText(provider.sourceProviderId)
   const sourceProviderId = normalizeProviderId(provider.sourceProviderId)
   const preferredId = originalId || `custom-provider-${index + 1}`
-  const id = ensureUniqueProviderId(providerIdSet, preferredId)
+  // A current ID keeps its owner. Only new allocations must avoid retained aliases.
+  const id =
+    originalId && !providerIdSet.has(originalId)
+      ? originalId
+      : ensureUniqueProviderId(providerIdSet, preferredId, reservedIds)
   providerIdSet.add(id)
   const legacyProviderIds = getLegacyProviderIds(
     [...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []), originalId],
@@ -1401,7 +1433,6 @@ function normalizeCustomProviderForStorage(provider, index, providerIdSet) {
   return {
     originalId,
     originalRawId,
-    sourceProviderOriginalId: sourceProviderId,
     sourceProviderOriginalRawId,
     storageShapeChanged,
     provider: {
@@ -1501,8 +1532,16 @@ function migrateUserConfig(options) {
       .map((provider) => normalizeProviderId(provider?.id))
       .filter((providerId) => providerId),
   )
+  const reservedProviderIds = new Set(legacyCustomProviderIds)
+  for (const provider of rawCustomOpenAIProviders) {
+    for (const alias of getLegacyProviderIds(provider?.legacyProviderIds)) {
+      reservedProviderIds.add(alias)
+    }
+  }
   const normalizedProviderResults = rawCustomOpenAIProviders
-    .map((provider, index) => normalizeCustomProviderForStorage(provider, index, providerIdSet))
+    .map((provider, index) =>
+      normalizeCustomProviderForStorage(provider, index, providerIdSet, reservedProviderIds),
+    )
     .filter((result) => result && result.provider)
   const unchangedProviderIds = new Set(
     normalizedProviderResults
@@ -1544,6 +1583,14 @@ function migrateUserConfig(options) {
   if (!Array.isArray(migrated.customOpenAIProviders)) dirty = true
   const hasCanonicalProviderIdCollision = (providerId) =>
     normalizedProviderResults.filter(({ originalId }) => originalId === providerId).length > 1
+  const uniqueProviderIdAtUrl = (candidates, url) => {
+    const endpoint = normalizeEndpointUrlForCompare(url)
+    if (!endpoint) return undefined
+    const matches = candidates.filter(
+      ({ provider }) => getProviderChatCompletionsUrlForCompare(provider) === endpoint,
+    )
+    return matches.length === 1 ? matches[0].provider.id : undefined
+  }
   const resolveRenamedProviderId = (providerId, providerIdRaw, customUrl) => {
     const providerIdCandidates = normalizedProviderResults.filter(
       ({ originalId }) => originalId === providerId,
@@ -1556,19 +1603,7 @@ function migrateUserConfig(options) {
       if (rawIdMatches.length === 1) {
         return rawIdMatches[0].provider.id
       }
-      const normalizedCustomUrl = normalizeEndpointUrlForCompare(customUrl)
-      if (normalizedCustomUrl) {
-        const matchingProviderIds = providerIdCandidates
-          .filter(
-            ({ provider }) =>
-              getProviderChatCompletionsUrlForCompare(provider) === normalizedCustomUrl,
-          )
-          .map(({ provider }) => provider.id)
-        if (matchingProviderIds.length === 1) {
-          return matchingProviderIds[0]
-        }
-      }
-      return undefined
+      return uniqueProviderIdAtUrl(providerIdCandidates, customUrl)
     }
     const renamedProviderId = providerIdRenameLookup.get(providerId)
     if (renamedProviderId) return renamedProviderId
@@ -1583,31 +1618,62 @@ function migrateUserConfig(options) {
     return legacyProviderIdMatches[0].id
   }
 
-  for (const {
-    sourceProviderOriginalId,
-    sourceProviderOriginalRawId,
-    provider,
-  } of normalizedProviderResults) {
-    const currentSourceProviderId = normalizeProviderId(provider?.sourceProviderId)
-    if (!currentSourceProviderId) {
-      continue
+  // Providers and modes both store the parent used when clearing a key override.
+  const remapSourceProvider = (target, original = target.sourceProviderId) => {
+    const rawId = normalizeText(original)
+    const id = normalizeProviderId(rawId)
+    if (!id || unchangedProviderIds.has(id)) return false
+    const exact = normalizedProviderResults.filter(({ originalRawId }) => originalRawId === rawId)
+    // Imported overrides can store a normalized source while the parent keeps its original case.
+    const normalizedSource =
+      NEWLY_RESERVED_BUILTIN_PROVIDER_IDS.has(id) && (rawId === id || !exact.length)
+    const sources = normalizedSource
+      ? normalizedProviderResults.filter(
+          ({ originalId, provider }) =>
+            originalId === id ||
+            (provider.id !== (target.providerId || target.id) &&
+              provider.legacyProviderIds?.includes(id)),
+        )
+      : exact
+    let renamed
+    if (sources.length && (normalizedSource || sources.length > 1)) {
+      const child = target.providerId
+        ? customOpenAIProviders.find((provider) => provider.id === target.providerId)
+        : target
+      const endpoint =
+        getProviderChatCompletionsUrlForCompare(child) ||
+        normalizeEndpointUrlForCompare(target.customUrl)
+      // Two accounts can share the builtin endpoint. Keep an existing builtin reference there.
+      const builtin =
+        normalizedSource && completedBuiltinProviderIdMigrations.has(id) && getProviderById({}, id)
+      const rawOwner = exact.length === 1 ? exact[0].provider.id : undefined
+      const rawKey = normalizeText(providerSecretSnapshot[rawId])
+      const builtinKey = normalizeText(options[LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[id]])
+      if (builtin && endpoint === getProviderChatCompletionsUrlForCompare(builtin)) {
+        renamed = id
+      } else if (rawOwner && rawKey && rawKey !== builtinKey) {
+        // A parent can change its URL after a mode copied the old one.
+        renamed = rawOwner
+      } else {
+        renamed = uniqueProviderIdAtUrl(sources, endpoint) || rawOwner
+      }
+      if (!renamed && exact.length && sources.length > 1) {
+        // Ambiguous overrides keep their own key without inheriting a sibling's credentials.
+        delete target.sourceProviderId
+        return true
+      }
+      if (!renamed) renamed = id
+    } else {
+      renamed =
+        sources[0]?.provider.id || (!builtinProviderIds.has(id) && providerIdRenameLookup.get(id))
     }
-    const renamedSourceProviderByRawId = providerIdRenames.find(
-      ({ oldRawId }) =>
-        normalizeText(oldRawId) &&
-        normalizeText(oldRawId) === normalizeText(sourceProviderOriginalRawId),
-    )
-    const renamedSourceProviderId =
-      (renamedSourceProviderByRawId && !unchangedProviderIds.has(sourceProviderOriginalId)
-        ? renamedSourceProviderByRawId.newId
-        : '') ||
-      (!builtinProviderIds.has(sourceProviderOriginalId)
-        ? providerIdRenameLookup.get(sourceProviderOriginalId)
-        : '')
-    if (renamedSourceProviderId && currentSourceProviderId !== renamedSourceProviderId) {
-      provider.sourceProviderId = renamedSourceProviderId
-      dirty = true
-    }
+    if (!renamed || target.sourceProviderId === renamed) return false
+    target.sourceProviderId = renamed
+    return true
+  }
+
+  for (const { provider, sourceProviderOriginalRawId } of normalizedProviderResults) {
+    if (remapSourceProvider(provider, sourceProviderOriginalRawId)) dirty = true
   }
 
   const rawProviderSecretIdsToDelete = new Set()
@@ -1740,10 +1806,9 @@ function migrateUserConfig(options) {
       dirty = true
     }
   }
-  for (const providerId of NEWLY_RESERVED_BUILTIN_PROVIDER_IDS) {
-    completedBuiltinProviderIdMigrations.add(providerId)
-  }
-  const completedBuiltinProviderIdMigrationList = [...completedBuiltinProviderIdMigrations]
+  const completedBuiltinProviderIdMigrationList = [
+    ...new Set([...completedBuiltinProviderIdMigrations, ...NEWLY_RESERVED_BUILTIN_PROVIDER_IDS]),
+  ]
   if (
     JSON.stringify(migrated.completedBuiltinProviderIdMigrations) !==
     JSON.stringify(completedBuiltinProviderIdMigrationList)
@@ -2037,6 +2102,7 @@ function migrateUserConfig(options) {
       queueLegacyCustomUrlProviderSecretBackfill(apiMode.providerId)
     }
 
+    if (remapSourceProvider(apiMode)) customApiModesDirty = true
     migratedCustomModeProviderIds.set(
       originalCustomModeSignature,
       normalizeText(apiMode.providerId),
@@ -2217,6 +2283,7 @@ function migrateUserConfig(options) {
     }
     backfillPendingLegacyCustomUrlProviderSecrets()
 
+    if (selectedIsCustom && remapSourceProvider(selectedApiMode)) selectedApiModeDirty = true
     if (!selectedIsCustom && normalizeText(selectedApiMode.providerId)) {
       selectedApiMode.providerId = ''
       selectedApiModeDirty = true

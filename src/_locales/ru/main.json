@@ -33,6 +33,8 @@
   "Expand": "Развернуть",
   "Stop": "Остановить",
   "Continue on official website": "Продолжить на официальном сайте",
+  "Enter your API key in General settings.": "Введите ключ API в общих настройках.",
+  "The API returned an error in the response stream.": "API вернул ошибку в потоке ответа.",
   "Error": "Ошибка",
   "Copy": "Копировать",
   "Question": "Вопрос",

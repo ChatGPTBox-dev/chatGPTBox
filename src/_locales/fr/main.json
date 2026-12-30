@@ -33,6 +33,8 @@
   "Expand": "Agrandir",
   "Stop": "Arrêter",
   "Continue on official website": "Continuer sur le site officiel",
+  "Enter your API key in General settings.": "Saisissez votre clé API dans les paramètres généraux.",
+  "The API returned an error in the response stream.": "L’API a renvoyé une erreur dans le flux de réponse.",
   "Error": "Erreur",
   "Copy": "Copier",
   "Question": "Question",

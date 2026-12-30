@@ -7,11 +7,13 @@ import {
   modelNameToApiMode,
 } from '../../../src/utils/model-name-convert.mjs'
 import { resolveOpenAICompatibleRequest } from '../../../src/services/apis/provider-registry.mjs'
+import { buildSelectedModeProviderSecretOverrideUpdate } from '../../../src/popup/sections/provider-secret-utils.mjs'
 
 const newlyReservedBuiltinProviders = [
   { id: 'xai', legacyKey: 'xaiApiKey' },
   { id: 'nvidia-nim', legacyKey: 'nvidiaNimApiKey' },
   { id: 'mistral', legacyKey: 'mistralApiKey' },
+  { id: 'xindu', legacyKey: 'xinduApiKey' },
 ]
 
 function createCustomApiMode(overrides = {}) {
@@ -289,7 +291,7 @@ test('getUserConfig persists normalization-only sourceProviderId migrations', as
 test('getUserConfig persists provider lineage and path normalization by itself', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 2,
-    completedBuiltinProviderIdMigrations: ['xai', 'nvidia-nim', 'mistral'],
+    completedBuiltinProviderIdMigrations: newlyReservedBuiltinProviders.map(({ id }) => id),
     providerSecrets: {},
     customApiModes: [],
     activeApiModes: [],
@@ -318,9 +320,10 @@ test('getUserConfig persists provider lineage and path normalization by itself',
   assert.deepEqual(storedProvider.legacyProviderIds, ['old-id'])
 })
 
-test('getUserConfig remaps preserved custom sourceProviderId when provider ids are renamed', async () => {
+test('getUserConfig keeps an explicit ID, source reference and key ahead of a generated ID', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 0,
+    providerSecrets: { 'custom-provider-1': 'existing-key' },
     customOpenAIProviders: [
       {
         id: '',
@@ -329,7 +332,7 @@ test('getUserConfig remaps preserved custom sourceProviderId when provider ids a
       },
       {
         id: 'custom-provider-1',
-        name: 'Renamed Proxy',
+        name: 'Existing Proxy',
         chatCompletionsUrl: 'https://proxy2.example.com/v1/chat/completions',
       },
       {
@@ -342,19 +345,265 @@ test('getUserConfig remaps preserved custom sourceProviderId when provider ids a
   })
 
   const config = await getUserConfig()
-  const migratedRenamedSourceProvider = config.customOpenAIProviders.find(
-    (provider) => provider.name === 'Renamed Proxy',
-  )
-  const migratedMaterializedProvider = config.customOpenAIProviders.find(
-    (provider) => provider.name === 'Selected Mode Proxy',
-  )
+  const [generated, existing, materialized] = config.customOpenAIProviders
+  assert.equal(generated.id, 'custom-provider-1-2')
+  assert.equal(existing.id, 'custom-provider-1')
+  assert.equal(materialized.sourceProviderId, existing.id)
+  assert.equal(config.providerSecrets[existing.id], 'existing-key')
+  assert.equal(config.providerSecrets[generated.id], undefined)
+})
 
-  assert.equal(migratedRenamedSourceProvider.id, 'custom-provider-1-2')
-  assert.equal(migratedMaterializedProvider.sourceProviderId, 'custom-provider-1-2')
+test('a mode can revert to its parent key after a custom provider is renamed', async () => {
+  const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId: 'xindu' })
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    providerSecrets: { xindu: 'shared', solo: 'override' },
+    customOpenAIProviders: [
+      { id: 'xindu', name: 'Shared proxy', baseUrl: 'https://proxy.example.com' },
+      {
+        id: 'solo',
+        name: 'Mode override',
+        baseUrl: 'https://proxy.example.com',
+        sourceProviderId: 'xindu',
+      },
+    ],
+    apiMode: mode,
+    customApiModes: [mode],
+  })
+
+  const savedMode = (settings) =>
+    settings.customApiModes.find((m) => m.customName === mode.customName)
+  for (let read = 0; read < 2; read++) {
+    const config = await getUserConfig()
+    const override = config.customOpenAIProviders.find((p) => p.id === 'solo')
+    assert.equal(override.sourceProviderId, 'xindu-2')
+    assert.equal(config.apiMode.sourceProviderId, 'xindu-2')
+    assert.equal(savedMode(config).sourceProviderId, 'xindu-2')
+    assert.equal(config.providerSecrets['xindu-2'], 'shared')
+    for (const key of ['shared', '']) {
+      const { configUpdate, sessionMigration, cleanupCandidateProviderId } =
+        buildSelectedModeProviderSecretOverrideUpdate(
+          config,
+          override.id,
+          key,
+          override,
+          config.customOpenAIProviders,
+        )
+      assert.equal(configUpdate.apiMode.providerId, 'xindu-2')
+      assert.equal(savedMode(configUpdate).providerId, 'xindu-2')
+      assert.equal(configUpdate.apiMode.sourceProviderId, undefined)
+      assert.equal(configUpdate.providerSecrets, undefined)
+      assert.equal(sessionMigration.toProviderId, 'xindu-2')
+      assert.equal(cleanupCandidateProviderId, override.id)
+    }
+  }
+})
+
+test('duplicate source IDs restore only the parent with the matching chat endpoint', async () => {
+  const parent = (name) => {
+    const customUrl = `https://${name}.example.com/v1/chat/completions`
+    return {
+      provider: { id: 'xindu', name, chatCompletionsUrl: customUrl },
+      mode: createCustomApiMode({ providerId: 'xindu', customName: name, customUrl, apiKey: name }),
+    }
+  }
+  const a = parent('first')
+  const b = parent('second')
+  const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId: 'xindu' })
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    providerSecrets: { solo: 'override' },
+    xinduApiKey: 'builtin',
+    customOpenAIProviders: [
+      a.provider,
+      b.provider,
+      { id: 'solo', sourceProviderId: 'xindu', baseUrl: 'https://second.example.com/v1/' },
+    ],
+    apiMode: mode,
+    customApiModes: [a.mode, b.mode, mode],
+  })
+
+  const config = await getUserConfig()
+  const [, second, child] = config.customOpenAIProviders
+  assert.equal(child.sourceProviderId, second.id)
+  assert.equal(config.apiMode.sourceProviderId, second.id)
+  assert.equal(
+    config.customApiModes.find((m) => m.providerId === 'solo').sourceProviderId,
+    second.id,
+  )
+  assert.equal(config.providerSecrets[second.id], 'second')
+  const update = buildSelectedModeProviderSecretOverrideUpdate(
+    config,
+    child.id,
+    'second',
+    child,
+    config.customOpenAIProviders,
+  )
+  assert.equal(update.sessionMigration.toProviderId, second.id)
+  assert.equal(update.configUpdate.apiMode.providerId, second.id)
+  assert.equal(config.providerSecrets.xindu, 'builtin')
+})
+
+test('ambiguous renamed parents leave a key override independent', async () => {
+  const baseUrl = 'https://proxy.example.com/v1'
+  const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId: 'xindu' })
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    providerSecrets: { solo: 'override' },
+    xinduApiKey: 'builtin',
+    customOpenAIProviders: [
+      { id: 'xindu', baseUrl },
+      { id: 'xindu', baseUrl },
+      { id: 'solo', baseUrl, sourceProviderId: 'xindu' },
+    ],
+    apiMode: mode,
+    customApiModes: [mode],
+  })
+
+  for (let read = 0; read < 2; read++) {
+    const config = await getUserConfig()
+    assert.equal(config.customOpenAIProviders[2].sourceProviderId, undefined)
+    assert.equal(config.apiMode.sourceProviderId, undefined)
+    assert.equal(
+      config.customApiModes.find((m) => m.providerId === 'solo').sourceProviderId,
+      undefined,
+    )
+    assert.equal(config.providerSecrets.solo, 'override')
+    assert.equal(config.providerSecrets.xindu, 'builtin')
+  }
+})
+
+test('an exact custom source survives a shared URL or an edited parent endpoint', async () => {
+  const originalUrl = 'https://original.example.com/v1/chat/completions'
+  const changedUrl = 'https://changed.example.com/v1/chat/completions'
+  const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId: 'xindu' })
+  for (const url of [originalUrl, changedUrl]) {
+    const lower = { id: 'xindu', name: 'Lower', chatCompletionsUrl: url }
+    const upper = { id: 'Xindu', name: 'Upper', chatCompletionsUrl: originalUrl }
+    for (const parents of [[upper, lower], [lower, upper], [lower]]) {
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        customOpenAIProviders: [
+          ...parents,
+          { id: 'solo', sourceProviderId: 'xindu', chatCompletionsUrl: originalUrl },
+        ],
+        providerSecrets: { xindu: 'lower', Xindu: 'upper', solo: 'override' },
+        xinduApiKey: 'builtin',
+        customApiModes: [mode],
+        apiMode: mode,
+      })
+      const config = await getUserConfig()
+      const parent = config.customOpenAIProviders.find((p) => p.name === 'Lower')
+      const child = config.customOpenAIProviders.find((p) => p.id === 'solo')
+      assert.equal(child.sourceProviderId, parent.id)
+      assert.equal(config.apiMode.sourceProviderId, parent.id)
+      assert.equal(
+        config.customApiModes.find((m) => m.providerId === 'solo').sourceProviderId,
+        parent.id,
+      )
+      const { configUpdate } = buildSelectedModeProviderSecretOverrideUpdate(
+        config,
+        child.id,
+        '',
+        child,
+        config.customOpenAIProviders,
+      )
+      const restored = resolveOpenAICompatibleRequest(config, { apiMode: configUpdate.apiMode })
+      assert.equal(restored.requestUrl, url)
+      assert.equal(restored.apiKey, 'lower')
+    }
+  }
+})
+
+test('a normalized source follows the matching custom endpoint after a rename', async () => {
+  const url = 'https://shared.example.com/v1/chat/completions'
+  const parent = { id: 'Xindu', name: 'Shared', chatCompletionsUrl: url }
+  const sibling = { id: 'xindu', baseUrl: 'https://other.example.com' }
+  const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId: 'xindu' })
+  const migrated = { ...parent, id: 'saved', legacyProviderIds: ['xindu'] }
+  for (const parents of [[parent], [parent, sibling], [sibling, parent], [migrated]]) {
+    const source = parents.find((p) => p.name === 'Shared')
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 2,
+      providerSecrets: { [source.id]: 'shared', solo: 'override', xindu: 'builtin' },
+      xinduApiKey: 'builtin',
+      customOpenAIProviders: [
+        ...parents,
+        { id: 'solo', sourceProviderId: 'xindu', baseUrl: 'https://shared.example.com/v1/' },
+      ],
+      apiMode: mode,
+      customApiModes: [mode],
+    })
+
+    const config = await getUserConfig()
+    const shared = config.customOpenAIProviders.find((p) => p.name === 'Shared')
+    const child = config.customOpenAIProviders.find((p) => p.id === 'solo')
+    assert.equal(child.sourceProviderId, shared.id)
+    assert.equal(config.apiMode.sourceProviderId, shared.id)
+    const saved = config.customApiModes.find((m) => m.providerId === child.id)
+    assert.equal(saved.sourceProviderId, shared.id)
+    const update = buildSelectedModeProviderSecretOverrideUpdate(
+      config,
+      child.id,
+      'shared',
+      child,
+      config.customOpenAIProviders,
+    )
+    assert.equal(update.sessionMigration.toProviderId, shared.id)
+    assert.equal(config.providerSecrets.xindu, 'builtin')
+  }
+})
+
+test('clearing a builtin override does not follow an unrelated custom alias', async () => {
+  const baseUrl = 'https://xindu.xyz/v1'
+  const other = 'https://other.example.com'
+  for (const parent of [
+    { id: 'Xindu', baseUrl: other },
+    { id: 'Xindu', baseUrl },
+    { id: 'xindu', baseUrl: other },
+    { id: 'previous', baseUrl: other, legacyProviderIds: ['xindu'] },
+  ]) {
+    const sourceProviderId = parent.id === 'previous' ? 'Xindu' : 'xindu'
+    const mode = createCustomApiMode({ providerId: 'solo', sourceProviderId })
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 2,
+      completedBuiltinProviderIdMigrations: ['xindu'],
+      providerSecrets: { [parent.id]: 'other', solo: 'override' },
+      xinduApiKey: 'builtin',
+      customOpenAIProviders: [parent, { id: 'solo', sourceProviderId, baseUrl }],
+      apiMode: mode,
+      customApiModes: [mode],
+    })
+
+    const config = await getUserConfig()
+    const [, child] = config.customOpenAIProviders
+    assert.equal(child.sourceProviderId, 'xindu')
+    assert.equal(config.apiMode.sourceProviderId, 'xindu')
+    const update = buildSelectedModeProviderSecretOverrideUpdate(
+      config,
+      child.id,
+      '',
+      child,
+      config.customOpenAIProviders,
+    )
+    await Browser.storage.local.set(update.configUpdate)
+    const restored = await getUserConfig()
+    const request = resolveOpenAICompatibleRequest(restored, { apiMode: restored.apiMode })
+    assert.equal(request.requestUrl, baseUrl + '/chat/completions')
+    assert.equal(request.apiKey, '')
+    assert.equal(restored.providerSecrets.xindu, 'builtin')
+    assert.equal(update.sessionMigration, null)
+  }
 })
 
 test('getUserConfig preserves builtin sourceProviderId when unrelated custom provider collides', async () => {
+  const mode = createCustomApiMode({
+    providerId: 'selected-mode-openai',
+    sourceProviderId: 'openai',
+  })
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    apiMode: mode,
+    customApiModes: [mode],
     configSchemaVersion: 0,
     customOpenAIProviders: [
       {
@@ -381,6 +630,11 @@ test('getUserConfig preserves builtin sourceProviderId when unrelated custom pro
 
   assert.equal(migratedCollidingProvider.id, 'openai-2')
   assert.equal(migratedMaterializedProvider.sourceProviderId, 'openai')
+  assert.equal(config.apiMode.sourceProviderId, 'openai')
+  assert.equal(
+    config.customApiModes.find((m) => m.providerId === mode.providerId).sourceProviderId,
+    'openai',
+  )
 })
 
 test('getUserConfig remaps colliding custom sourceProviderId instead of treating it as builtin', async () => {
@@ -1792,7 +2046,7 @@ test('getUserConfig persists generated custom provider ids when schema version i
 })
 
 test('getUserConfig migrates custom providers that collide with newly reserved IDs', async () => {
-  for (const { id } of newlyReservedBuiltinProviders) {
+  for (const { id, legacyKey } of newlyReservedBuiltinProviders) {
     globalThis.__TEST_BROWSER_SHIM__.clearStorage()
     const customUrl = `https://${id}.example.com/v1/chat/completions`
     globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
@@ -1825,6 +2079,7 @@ test('getUserConfig migrates custom providers that collide with newly reserved I
     assert.deepEqual(migratedMode.legacyProviderIds, [id])
     assert.equal(config.providerSecrets[`${id}-2`], `${id}-custom-secret`)
     assert.equal(Object.hasOwn(config.providerSecrets, id), false)
+    assert.equal(config[legacyKey], '')
     assert.ok(config.completedBuiltinProviderIdMigrations.includes(id))
 
     const resolved = resolveOpenAICompatibleRequest(config, {
@@ -1835,6 +2090,7 @@ test('getUserConfig migrates custom providers that collide with newly reserved I
       }),
     })
     assert.equal(resolved?.providerId, `${id}-2`)
+    assert.equal(resolved?.requestUrl, customUrl)
     assert.equal(resolved?.apiKey, `${id}-custom-secret`)
 
     const snapshot = JSON.stringify(globalThis.__TEST_BROWSER_SHIM__.getStorage())
@@ -1863,6 +2119,89 @@ test('getUserConfig migrates custom providers that collide with newly reserved I
     assert.equal(rawIdConfig.providerSecrets[`${id}-2`], `${id}-raw-secret`)
     assert.equal(rawIdConfig.providerSecrets[id], `${id}-normalized-secret`)
     assert.equal(Object.hasOwn(rawIdConfig.providerSecrets, rawId), false)
+  }
+})
+
+test('getUserConfig keeps a reserved provider from taking an existing ID and secret', async () => {
+  for (const { id } of newlyReservedBuiltinProviders) {
+    const firstUrl = 'https://first.example.com/v1/chat/completions'
+    const secondUrl = 'https://second.example.com/v1/chat/completions'
+    const secondId = `${id}-2`
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 2,
+      providerSecrets: { [secondId]: 'second-provider-secret' },
+      customOpenAIProviders: [
+        { id, name: 'First proxy', chatCompletionsUrl: firstUrl },
+        { id: secondId, name: 'Second proxy', chatCompletionsUrl: secondUrl },
+      ],
+    })
+
+    const config = await getUserConfig()
+    const first = resolveOpenAICompatibleRequest(config, {
+      apiMode: createCustomApiMode({ providerId: id }),
+    })
+    assert.equal(first?.requestUrl, firstUrl)
+    assert.equal(first?.apiKey, '')
+    assert.equal(first?.providerId, `${id}-3`)
+    const second = resolveOpenAICompatibleRequest(config, {
+      apiMode: createCustomApiMode({ providerId: secondId }),
+    })
+    assert.equal(second?.requestUrl, secondUrl)
+    assert.equal(second?.providerId, secondId)
+    assert.equal(second?.apiKey, 'second-provider-secret')
+  }
+})
+
+test('migrating a builtin collision preserves saved sessions that use a retained alias', async () => {
+  const oldUrl = 'https://archived.example.com/v1/chat/completions'
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    providerSecrets: { archived: 'archived-key' },
+    customOpenAIProviders: [
+      { id: 'xindu', name: 'Proxy', baseUrl: 'https://proxy.example.com' },
+      { id: 'archived', name: 'Old', legacyProviderIds: ['XINDU_2'], chatCompletionsUrl: oldUrl },
+    ],
+  })
+
+  const savedSession = { apiMode: createCustomApiMode({ providerId: 'xindu-2' }) }
+  for (let read = 0; read < 2; read++) {
+    const config = await getUserConfig()
+    const request = resolveOpenAICompatibleRequest(config, savedSession)
+    assert.equal(request?.requestUrl, oldUrl)
+    assert.equal(request?.apiKey, 'archived-key')
+    assert.deepEqual(
+      config.customOpenAIProviders.map((provider) => provider.id),
+      ['xindu-3', 'archived'],
+    )
+  }
+})
+
+test('renaming duplicate and builtin IDs leaves a later suffixed ID with its owner', async () => {
+  for (const ids of [
+    ['proxy', 'proxy', 'proxy-2'],
+    ['openai', 'openai-2'],
+  ]) {
+    globalThis.__TEST_BROWSER_SHIM__.clearStorage()
+    const owner = ids.at(-1)
+    const providers = ids.map((id, i) => ({
+      id,
+      name: `Provider ${i}`,
+      chatCompletionsUrl: `https://provider-${i}.example.com/v1/chat/completions`,
+    }))
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      configSchemaVersion: 2,
+      providerSecrets: { [owner]: 'owner-key' },
+      customOpenAIProviders: providers,
+    })
+
+    const config = await getUserConfig()
+    const request = resolveOpenAICompatibleRequest(config, {
+      apiMode: createCustomApiMode({ providerId: owner }),
+    })
+    assert.equal(request?.requestUrl, providers.at(-1).chatCompletionsUrl)
+    assert.equal(request?.apiKey, 'owner-key')
+    assert.equal(config.customOpenAIProviders.at(-2).id, `${ids[0]}-3`)
+    assert.equal(config.providerSecrets[`${ids[0]}-3`], undefined)
   }
 })
 

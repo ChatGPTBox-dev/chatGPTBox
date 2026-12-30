@@ -61,6 +61,15 @@ const BUILTIN_PROVIDER_TEMPLATE = [
     enabled: true,
   },
   {
+    id: 'xindu',
+    name: 'Xindu',
+    baseUrl: 'https://xindu.xyz/v1',
+    chatCompletionsPath: '/chat/completions',
+    requiresApiKey: true,
+    builtin: true,
+    enabled: true,
+  },
+  {
     id: 'aiml',
     name: 'AI/ML',
     baseUrl: 'https://api.aimlapi.com/v1',
@@ -139,6 +148,7 @@ function resolveProviderIdFromLegacyModelName(modelName) {
   if (/^mistral(?:Medium|Small|Large)/.test(preset) || preset === 'mistralApiModelKeys')
     return 'mistral'
   if (preset.startsWith('openRouter_') || preset === 'openRouterApiModelKeys') return 'openrouter'
+  if (preset.startsWith('xindu_') || preset === 'xinduApiModelKeys') return 'xindu'
   if (preset.startsWith('aiml_') || preset === 'aimlModelKeys' || preset === 'aimlApiModelKeys') {
     return 'aiml'
   }
@@ -740,7 +750,7 @@ export function resolveOpenAICompatibleRequest(config, session) {
   let useLegacyCustomUrlFallback = false
   let recoveredProviderId = ''
   if (session?.apiMode?.groupName === 'customApiModelKeys') {
-    const customProviders = getCustomOpenAIProviders(config)
+    let customProviders = getCustomOpenAIProviders(config)
     const normalizedProviderId = normalizeProviderId(providerId)
     let matchedByProviderId = []
     let matchedByLegacyProviderId = []
@@ -769,6 +779,38 @@ export function resolveOpenAICompatibleRequest(config, session) {
         provider = providerIdCandidates[0]
         resolvedProviderId = provider.id
       }
+    }
+    // A mode-specific copy must not take over an older conversation that used
+    // its parent or a different account at the same endpoint.
+    let keepSavedUrl = false
+    if (!providerIdCandidates.length && session.apiMode.customUrl) {
+      const savedKey = toStringOrEmpty(session.apiMode.apiKey).trim()
+      const matches = getCustomProvidersMatchedByLegacySessionUrl(customProviders, session)
+      const sameUrl = new Set(matches)
+      // Older migrations from builtin IDs predate stored aliases. Those proxies
+      // use their current account key even when the session still carries an old one.
+      const legacyBuiltin =
+        normalizedProviderId !== 'legacy-custom-default' &&
+        Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, normalizedProviderId)
+      const matchKey =
+        savedKey &&
+        (!legacyBuiltin ||
+          matches.some((item) => item.sourceProviderId || item.legacyProviderIds?.length))
+      customProviders = customProviders.filter((item) => {
+        if (item.enabled === false) return true
+        if (
+          item.sourceProviderId &&
+          (item.sourceProviderId === normalizedProviderId || !sameUrl.has(item))
+        )
+          return false
+        return (
+          !matchKey ||
+          !sameUrl.has(item) ||
+          savedKey === getConfiguredProviderSecret(config, item.id)
+        )
+      })
+      // A label alone cannot overrule an explicit URL with conflicting ownership.
+      keepSavedUrl = sameUrl.size > 0 && !customProviders.some((item) => sameUrl.has(item))
     }
     const recoveryProviders =
       providerIdCandidates.length > 0 ? providerIdCandidates : customProviders
@@ -800,6 +842,7 @@ export function resolveOpenAICompatibleRequest(config, session) {
       hasStableSessionModeLabel && providerIdCandidates.length > 1
     if (
       !provider &&
+      !keepSavedUrl &&
       ((providerIdCandidates.length <= 1 && !hasDisabledRecoveryProviderMatchByUrl) ||
         canUseStableLabelToDisambiguateCandidates)
     ) {
@@ -921,14 +964,26 @@ export function resolveOpenAICompatibleRequest(config, session) {
     useLegacyCustomUrlFallback,
   )
   if (!requestUrl) return null
+  let apiKey = recoveredProviderId
+    ? resolveRecoveredCustomUrlApiKey(config, recoveredProviderId, resolvedProviderId, session)
+    : getProviderSecret(config, resolvedProviderId, session)
+  if (useLegacyCustomUrlFallback && !toStringOrEmpty(session.apiMode.providerId).trim()) {
+    // Keep the archived key with its URL. Never carry a global default key to another endpoint.
+    const savedKey = toStringOrEmpty(session.apiMode.apiKey).trim()
+    if (
+      savedKey ||
+      normalizeEndpointUrlForCompare(requestUrl) !==
+        normalizeEndpointUrlForCompare(provider.chatCompletionsUrl)
+    ) {
+      apiKey = savedKey
+    }
+  }
   return {
     providerId: resolvedProviderId,
     secretProviderId: resolveSecretProviderId(config, recoveredProviderId || resolvedProviderId),
     provider,
     endpointType,
     requestUrl,
-    apiKey: recoveredProviderId
-      ? resolveRecoveredCustomUrlApiKey(config, recoveredProviderId, resolvedProviderId, session)
-      : getProviderSecret(config, resolvedProviderId, session),
+    apiKey,
   }
 }

@@ -6,6 +6,7 @@ import { getUserConfig } from '../config/index.mjs'
 import { applyApiModeListEdit } from '../popup/api-mode-config-utils.mjs'
 import { getApiModesFromConfig } from '../utils/model-name-convert.mjs'
 import {
+  areProviderIdsEquivalent,
   getConfiguredCustomApiModesForSessionRecovery,
   getReferencedCustomProviderIdsFromSessions,
   isProviderReferencedByApiModes,
@@ -15,7 +16,11 @@ import {
   hashSessionContentRevision,
 } from '../components/ConversationCard/session.mjs'
 import { getGeminiContinuationRevision } from './apis/gemini-web-continuation.mjs'
-import { getAllOpenAIProviders, getProviderById } from './apis/provider-registry.mjs'
+import {
+  getAllOpenAIProviders,
+  getProviderById,
+  resolveOpenAICompatibleRequest,
+} from './apis/provider-registry.mjs'
 import { canonicalizeSessionModelFields } from '../config/model-key-migrations.mjs'
 import {
   buildProviderOverrideFinalConfigUpdate,
@@ -268,6 +273,47 @@ async function loadStoredSessions() {
   return Array.isArray(sessions) ? sessions : []
 }
 
+// Only migrate history that belonged to this account before the edit. Older sessions
+// can retain a custom URL and key without a current provider ID.
+function getOverrideSessions(sessions, config, selectedRequest) {
+  const targetId = resolveProviderSecretTargetId(selectedRequest)
+  const currentIds = new Set(config.customOpenAIProviders.map((provider) => provider.id))
+  const owner = config.customOpenAIProviders.find((provider) => provider.id === targetId)
+  const ownerIds = owner ? [owner.id, ...(owner.legacyProviderIds || [])] : []
+  const endpoint = selectedRequest.requestUrl.replace(/\/+$/, '')
+  const matches = []
+  for (const [index, session] of sessions.entries()) {
+    const mode = session?.apiMode
+    if (mode?.groupName !== 'customApiModelKeys') continue
+    if (currentIds.has(mode.providerId)) {
+      if (mode.providerId !== targetId) continue
+      if (!mode.apiKey) {
+        matches.push({ index, session })
+        continue
+      }
+    }
+    const recovered = resolveOpenAICompatibleRequest(config, session)
+    if (resolveProviderSecretTargetId(recovered) !== targetId) continue
+    const savedUrl = String(mode.customUrl || recovered.requestUrl)
+      .trim()
+      .replace(/\/+$/, '')
+    const savedKey = String(mode.apiKey || '').trim()
+    const matchedById =
+      ownerIds.some((id) => areProviderIdsEquivalent(id, mode.providerId)) &&
+      recovered.apiKey === selectedRequest.apiKey
+    if (
+      !matchedById &&
+      (savedUrl !== endpoint || (savedKey && savedKey !== selectedRequest.apiKey))
+    )
+      continue
+    const apiMode = { ...mode, providerId: targetId }
+    // Once the last configured mode leaves, an ignored inline key would otherwise become active again.
+    if (matchedById && savedKey && savedKey !== recovered.apiKey) apiMode.apiKey = ''
+    matches.push({ index, session: { ...session, apiMode }, matchedById })
+  }
+  return matches
+}
+
 async function commitProviderOverride(intent) {
   if (
     !intent ||
@@ -289,6 +335,8 @@ async function commitProviderOverride(intent) {
       intent.selectionSignature
   )
     throw new Error('Provider selection changed before commit')
+  const matches = getOverrideSessions(sessions, config, committedSelectedProviderRequest)
+  const boundSessions = matches.map(({ session }) => session)
   const { configUpdate, sessionMigration, cleanupCandidateProviderId } =
     buildSelectedModeProviderSecretOverrideUpdate(
       config,
@@ -296,26 +344,39 @@ async function commitProviderOverride(intent) {
       intent.apiKey,
       overrideSourceProvider,
       config.customOpenAIProviders,
+      boundSessions,
     )
+  // Pin URL-only history before a split. ID matches also need the old key
+  // cleared when reverting the last mode that used the connection.
+  const sessionsToMigrate = matches.map(({ index, session, matchedById }) =>
+    configUpdate.customOpenAIProviders || (sessionMigration && matchedById)
+      ? session
+      : sessions[index],
+  )
   const result = await resolveCommittedMigratedSessions(
-    async () => ({ ok: true, sessions }),
+    async () => ({ ok: true, sessions: sessionsToMigrate }),
     sessionMigration,
   )
   if (!result?.ok || !Array.isArray(result.migratedSessions)) {
     throw new Error('Could not migrate provider override sessions')
   }
+  const migratedSessions = sessions.slice()
+  matches.forEach(({ index }, i) => {
+    migratedSessions[index] = result.migratedSessions[i]
+  })
   const finalConfigUpdate = buildProviderOverrideFinalConfigUpdate(
     cleanupCandidateProviderId,
     config,
     configUpdate,
-    result.migratedSessions,
+    migratedSessions,
   )
   if (Object.keys(finalConfigUpdate).length === 0)
     throw new Error('Provider override produced no config update')
+  const sessionsChanged = migratedSessions.some((session, index) => session !== sessions[index])
   // A provider binding and the configuration it references must be written together.
   await Browser.storage.local.set({
     ...finalConfigUpdate,
-    ...(result.migratedSessions !== result.sessions ? { sessions: result.migratedSessions } : {}),
+    ...(sessionsChanged ? { sessions: migratedSessions } : {}),
   })
   return finalConfigUpdate
 }

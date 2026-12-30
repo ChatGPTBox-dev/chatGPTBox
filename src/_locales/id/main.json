@@ -33,6 +33,8 @@
   "Expand": "Perbesar",
   "Stop": "Berhenti",
   "Continue on official website": "Lanjutkan di situs web resmi",
+  "Enter your API key in General settings.": "Masukkan kunci API di pengaturan umum.",
+  "The API returned an error in the response stream.": "API mengembalikan kesalahan pada aliran respons.",
   "Error": "Kesalahan",
   "Copy": "Salin",
   "Question": "Pertanyaan",

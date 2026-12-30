@@ -297,12 +297,29 @@ export function buildProviderSecretUpdate(config, providerId, apiKey) {
   return payload
 }
 
+function isOverrideShared(config, identity, sessions) {
+  const { providerId } = identity
+  // Saved conversations can outlive their corresponding mode.
+  return (
+    config.customApiModes?.some(
+      (mode) => mode?.providerId === providerId && !isApiModeSelected(mode, config),
+    ) ||
+    sessions.some(
+      (session) =>
+        session?.apiMode?.groupName === 'customApiModelKeys' &&
+        session.apiMode.providerId === providerId &&
+        !isSessionApiModeIdentityMatch(session.apiMode, identity, providerId),
+    )
+  )
+}
+
 export function buildSelectedModeProviderSecretOverrideUpdate(
   config,
   providerId,
   apiKey,
   sourceProvider,
   existingProviders = [],
+  sessions = [],
 ) {
   if (!providerId) return {}
   const normalizedProviderId = normalizeText(providerId)
@@ -322,8 +339,18 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
     }
   }
 
-  const normalizedNextApiKey = normalizeText(apiKey)
   const sourceProviderId = normalizeText(selectedApiMode.sourceProviderId)
+  const baseProviders = Array.isArray(existingProviders) ? existingProviders : []
+  const isMaterializedOverride =
+    !normalizeText(selectedApiMode.apiKey) &&
+    sourceProviderId &&
+    sourceProviderId !== normalizedProviderId
+  // A custom mode would resolve this builtin ID through an unrelated provider's old alias.
+  const shadowedBuiltin =
+    isMaterializedOverride &&
+    Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, sourceProviderId) &&
+    baseProviders.some((provider) => provider.legacyProviderIds?.includes(sourceProviderId))
+  const normalizedNextApiKey = normalizeText(apiKey)
   const materializedOverrideSourceProviderId = sourceProviderId || normalizedProviderId
   const providerSecrets = getProviderSecretsRecord(config)
   const previousProviderSecret = normalizeText(providerSecrets[normalizedProviderId])
@@ -334,10 +361,6 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
     normalizeText(sourceProvider?.sourceProviderId) === normalizedProviderId &&
     normalizeText(sourceProvider?.chatCompletionsUrl) &&
     !normalizeText(sourceProvider?.baseUrl)
-  const isMaterializedOverride =
-    !normalizeText(selectedApiMode.apiKey) &&
-    sourceProviderId &&
-    sourceProviderId !== normalizedProviderId
   const inheritedSecretBaselines = isMaterializedOverride
     ? Array.from(
         new Set(
@@ -359,21 +382,23 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
         ),
       )
   const shouldClearOverride =
-    !normalizedNextApiKey || inheritedSecretBaselines.includes(normalizedNextApiKey)
+    !shadowedBuiltin &&
+    (!normalizedNextApiKey || inheritedSecretBaselines.includes(normalizedNextApiKey))
 
   const payload = {}
   const selectedModeIdentity = normalizeApiModeIdentity(selectedApiMode, normalizedProviderId)
-  const baseProviders = Array.isArray(existingProviders) ? existingProviders : []
   const source =
     (sourceProvider && typeof sourceProvider === 'object' ? sourceProvider : null) ||
     baseProviders.find((provider) => normalizeText(provider?.id) === normalizedProviderId) ||
     null
-  const revertProviderId = sourceProviderId || normalizedProviderId
+  const materializedProvider =
+    !shouldClearOverride &&
+    (!isMaterializedOverride || isOverrideShared(config, selectedModeIdentity, sessions))
+      ? buildMaterializedProvider(source, selectedApiMode, baseProviders)
+      : null
   const nextProviderId = shouldClearOverride
-    ? revertProviderId
-    : isMaterializedOverride
-    ? normalizedProviderId
-    : buildMaterializedProvider(source, selectedApiMode, baseProviders).id
+    ? materializedOverrideSourceProviderId
+    : materializedProvider?.id || normalizedProviderId
 
   if (Array.isArray(config.customApiModes)) {
     let customApiModesDirty = false
@@ -389,8 +414,8 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
       }
       if (shouldClearOverride) {
         delete nextApiMode.sourceProviderId
-      } else if (!isMaterializedOverride) {
-        nextApiMode.sourceProviderId = normalizedProviderId
+      } else if (materializedProvider) {
+        nextApiMode.sourceProviderId = materializedOverrideSourceProviderId
       }
       return nextApiMode
     })
@@ -431,7 +456,7 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
     ...providerSecrets,
     [nextProviderId]: normalizedNextApiKey,
   }
-  if (isMaterializedOverride) {
+  if (!materializedProvider) {
     payload.apiMode = {
       ...selectedApiMode,
       providerId: nextProviderId,
@@ -445,16 +470,12 @@ export function buildSelectedModeProviderSecretOverrideUpdate(
     }
   }
 
-  const materializedProvider = {
-    ...buildMaterializedProvider(source, selectedApiMode, baseProviders),
-    id: nextProviderId,
-  }
   payload.customOpenAIProviders = [...baseProviders, materializedProvider]
   payload.apiMode = {
     ...selectedApiMode,
     providerId: materializedProvider.id,
     apiKey: '',
-    sourceProviderId: normalizedProviderId,
+    sourceProviderId: materializedOverrideSourceProviderId,
   }
   return {
     configUpdate: payload,
