@@ -5,13 +5,17 @@ import {
   canonicalizeModelKeyArray,
   canonicalizeSessionModelFields,
 } from '../../config/model-key-migrations.mjs'
-import { LEGACY_API_KEY_FIELD_BY_PROVIDER_ID } from '../../config/openai-provider-mappings.mjs'
+import {
+  LEGACY_API_KEY_FIELD_BY_PROVIDER_ID,
+  OPENAI_COMPATIBLE_GROUP_TO_PROVIDER_ID,
+} from '../../config/openai-provider-mappings.mjs'
 import {
   CLEARED_TOKEN_SAVED_ON_KEY,
   RECOVERED_TOKEN_KEY,
   TOKEN_ENTRY_ID_KEY,
   queueTokenWrite,
 } from '../../config/index.mjs'
+import { getCustomOpenAIProviders } from '../../services/apis/provider-registry.mjs'
 import { isInternalStorageKey } from '../../services/storage-keys.mjs'
 
 const conflictingKeyPairs = [
@@ -21,6 +25,7 @@ const conflictingKeyPairs = [
 
 const apiModeListKeys = ['activeApiModes', 'customApiModes', 'knownApiModeDefaultIds']
 const apiModeSelectionKeys = ['modelName', 'apiMode']
+const builtinProviderIds = new Set(Object.values(OPENAI_COMPATIBLE_GROUP_TO_PROVIDER_ID))
 
 function normalizeProviderId(value) {
   return typeof value === 'string'
@@ -30,6 +35,65 @@ function normalizeProviderId(value) {
         .replace(/[^a-z0-9]+/g, '-')
         .replace(/^-+|-+$/g, '')
     : ''
+}
+
+function getImportedProviderChatUrl(provider) {
+  const [normalized] = getCustomOpenAIProviders({ customOpenAIProviders: [provider] })
+  const url =
+    normalized?.chatCompletionsUrl ||
+    (normalized?.baseUrl ? `${normalized.baseUrl}${normalized.chatCompletionsPath}` : '')
+  return url.trim().replace(/\/+$/, '')
+}
+
+function remapImportedProviderReferences(data, renames) {
+  const findMatches = (rawId) => {
+    const exactMatches = renames.filter((rename) => rename.rawId === rawId)
+    return exactMatches.length
+      ? exactMatches
+      : renames.filter((rename) => rename.originalId === normalizeProviderId(rawId))
+  }
+  const remapSource = (value) => {
+    const rawId = typeof value?.sourceProviderId === 'string' ? value.sourceProviderId.trim() : ''
+    if (!rawId) return value
+    const matches = findMatches(rawId)
+    return matches.length === 1 ? { ...value, sourceProviderId: matches[0].id } : value
+  }
+  const remapMode = (mode) => {
+    if (mode?.groupName !== 'customApiModelKeys') return mode
+    const nextMode = remapSource(mode)
+    const rawId = typeof mode.providerId === 'string' ? mode.providerId.trim() : ''
+    const matches = findMatches(rawId)
+    const customUrl =
+      typeof mode.customUrl === 'string' ? mode.customUrl.trim().replace(/\/+$/, '') : ''
+    if (matches.length === 1 && customUrl && matches[0].chatUrl !== customUrl) {
+      const urlMatches = data.customOpenAIProviders.filter(
+        (provider) =>
+          (normalizeProviderId(provider?.id) === normalizeProviderId(rawId) ||
+            (Array.isArray(provider?.legacyProviderIds) &&
+              provider.legacyProviderIds
+                .map(normalizeProviderId)
+                .includes(normalizeProviderId(rawId)))) &&
+          getImportedProviderChatUrl(provider) === customUrl,
+      )
+      // A binding overrides customUrl. Use a matching existing alias, or let the normal
+      // URL migration create an independent provider instead of rebinding through the old ID.
+      return { ...nextMode, providerId: urlMatches.length === 1 ? urlMatches[0].id : '' }
+    }
+    const matchingUrls = customUrl ? matches.filter((rename) => rename.chatUrl === customUrl) : []
+    const rename =
+      matches.length === 1 ? matches[0] : matchingUrls.length === 1 ? matchingUrls[0] : null
+    return rename ? { ...nextMode, providerId: rename.id } : nextMode
+  }
+
+  data.customOpenAIProviders = data.customOpenAIProviders.map(remapSource)
+  if (Array.isArray(data.customApiModes)) data.customApiModes = data.customApiModes.map(remapMode)
+  if (Object.hasOwn(data, 'apiMode')) data.apiMode = remapMode(data.apiMode)
+  if (Array.isArray(data.sessions)) {
+    data.sessions = data.sessions.map((session) => {
+      const apiMode = remapMode(session?.apiMode)
+      return apiMode === session?.apiMode ? session : { ...session, apiMode }
+    })
+  }
 }
 
 async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData) {
@@ -46,13 +110,13 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
     data.customOpenAIProviders.map((provider) => normalizeProviderId(provider?.id)).filter(Boolean),
   )
   const relevantProviderIds = [...importedProviderIds].filter((providerId) =>
-    Object.hasOwn(LEGACY_API_KEY_FIELD_BY_PROVIDER_ID, providerId),
+    builtinProviderIds.has(providerId),
   )
   if (relevantProviderIds.length === 0) return
 
-  const legacyKeys = relevantProviderIds.map(
-    (providerId) => LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId],
-  )
+  const legacyKeys = relevantProviderIds
+    .map((providerId) => LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId])
+    .filter(Boolean)
   const stored = await storageArea.get([
     'completedBuiltinProviderIdMigrations',
     'customOpenAIProviders',
@@ -73,6 +137,26 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
     stored.providerSecrets && typeof stored.providerSecrets === 'object'
       ? stored.providerSecrets
       : {}
+  const usedProviderIds = new Set([
+    ...builtinProviderIds,
+    ...existingProviderIds,
+    ...importedProviderIds,
+    ...Object.keys(existingProviderSecrets).map(normalizeProviderId),
+    ...[
+      ...(Array.isArray(stored.customOpenAIProviders) ? stored.customOpenAIProviders : []),
+      ...data.customOpenAIProviders,
+    ]
+      .flatMap((provider) =>
+        Array.isArray(provider?.legacyProviderIds) ? provider.legacyProviderIds : [],
+      )
+      .map(normalizeProviderId)
+      .filter(Boolean),
+  ])
+  const providerIdRenames = []
+  const claimedStoredProviderIds = new Set()
+  const storedProviders = Array.isArray(stored.customOpenAIProviders)
+    ? stored.customOpenAIProviders
+    : []
 
   for (const providerId of relevantProviderIds) {
     const legacyKey = LEGACY_API_KEY_FIELD_BY_PROVIDER_ID[providerId]
@@ -81,9 +165,89 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
       !existingProviderIds.has(providerId) &&
       Object.hasOwn(existingProviderSecrets, providerId)
     ) {
-      normalizedData[legacyKey] = existingProviderSecrets[providerId]
+      if (legacyKey) {
+        normalizedData[legacyKey] = existingProviderSecrets[providerId]
+        continue
+      }
+
+      // Reserve a separate slot before migration can mistake the built-in key for a custom key.
+      normalizedData.providerSecrets ??= { ...existingProviderSecrets }
+      normalizedData.customOpenAIProviders = normalizedData.customOpenAIProviders.map(
+        (provider, index) => {
+          if (normalizeProviderId(provider?.id) !== providerId) return provider
+          const chatUrl = getImportedProviderChatUrl(provider)
+          const matchingProviders = chatUrl
+            ? storedProviders.filter(
+                (value) =>
+                  Array.isArray(value?.legacyProviderIds) &&
+                  value.legacyProviderIds.map(normalizeProviderId).includes(providerId) &&
+                  getImportedProviderChatUrl(value) === chatUrl,
+              )
+            : []
+          const reusableProvider = matchingProviders.length === 1 ? matchingProviders[0] : null
+          const reusableId = normalizeProviderId(reusableProvider?.id)
+          const canReuse =
+            reusableId &&
+            reusableProvider.id.trim() === reusableId &&
+            !builtinProviderIds.has(reusableId) &&
+            !claimedStoredProviderIds.has(reusableId) &&
+            storedProviders.filter((value) => normalizeProviderId(value?.id) === reusableId)
+              .length === 1 &&
+            !data.customOpenAIProviders.some(
+              (value, otherIndex) =>
+                otherIndex !== index &&
+                [
+                  normalizeProviderId(value?.id),
+                  ...(Array.isArray(value?.legacyProviderIds)
+                    ? value.legacyProviderIds.map(normalizeProviderId)
+                    : []),
+                ].includes(reusableId),
+            )
+          let id = canReuse ? reusableId : ''
+          if (id) {
+            claimedStoredProviderIds.add(id)
+          } else {
+            let suffix = 2
+            while (usedProviderIds.has(`${providerId}-${suffix}`)) suffix += 1
+            id = `${providerId}-${suffix}`
+            normalizedData.providerSecrets[id] = ''
+          }
+          usedProviderIds.add(id)
+          providerIdRenames.push({
+            rawId: provider.id.trim(),
+            originalId: providerId,
+            id,
+            chatUrl,
+          })
+          return {
+            ...provider,
+            id,
+            legacyProviderIds: [
+              ...(canReuse && Array.isArray(reusableProvider.legacyProviderIds)
+                ? reusableProvider.legacyProviderIds.filter(
+                    (alias) =>
+                      !data.customOpenAIProviders.some(
+                        (value, otherIndex) =>
+                          otherIndex !== index &&
+                          [
+                            normalizeProviderId(value?.id),
+                            ...(Array.isArray(value?.legacyProviderIds)
+                              ? value.legacyProviderIds.map(normalizeProviderId)
+                              : []),
+                          ].includes(normalizeProviderId(alias)),
+                      ),
+                  )
+                : []),
+              ...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []),
+              providerId,
+            ],
+          }
+        },
+      )
     }
   }
+  if (providerIdRenames.length > 0)
+    remapImportedProviderReferences(normalizedData, providerIdRenames)
 }
 
 function invalidateImportedGeminiContinuation(session) {

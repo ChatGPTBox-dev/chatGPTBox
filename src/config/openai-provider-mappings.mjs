@@ -30,6 +30,7 @@ export const OPENAI_COMPATIBLE_GROUP_TO_PROVIDER_ID = {
   openRouterApiModelKeys: 'openrouter',
   aimlModelKeys: 'aiml',
   aimlApiModelKeys: 'aiml',
+  protofaceApiModelKeys: 'protoface',
   chatglmApiModelKeys: 'chatglm',
   ollamaApiModelKeys: 'ollama',
   googleApiModelKeys: 'google',

@@ -43,7 +43,7 @@ export const ModelMode = {
 }
 
 // Provider IDs added after custom providers became configurable need one-time secret migration.
-const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral'])
+const NEWLY_RESERVED_BUILTIN_PROVIDER_IDS = new Set(['xai', 'nvidia-nim', 'mistral', 'protoface'])
 
 export const chatgptWebModelKeys = [
   'chatgptFree35',
@@ -252,6 +252,12 @@ export const googleApiModelKeys = [
   'googleGemini2_5Flash',
   'googleGemini2_5FlashLite',
 ]
+export const protofaceApiModelKeys = [
+  'protoface_deepseek_v4_1_flash',
+  'protoface_kimi_k3_1_pro',
+  'protoface_glm_5_3',
+  'protoface_glm_5_3_flash',
+]
 export const xaiApiModelKeys = ['xaiGrok4_6', 'xaiGrok4_5', 'xaiGrok4_3']
 
 export const AlwaysCustomGroups = [
@@ -334,6 +340,10 @@ export const ModelGroups = {
   aimlModelKeys: {
     value: aimlApiModelKeys,
     desc: 'AI/ML (API)',
+  },
+  protofaceApiModelKeys: {
+    value: protofaceApiModelKeys,
+    desc: 'Protoface (API)',
   },
   googleApiModelKeys: {
     value: googleApiModelKeys,
@@ -831,6 +841,22 @@ export const Models = {
     value: 'openai/gpt-6.1-sol',
     desc: 'AI/ML (GPT-6.1 Sol)',
   },
+  protoface_deepseek_v4_1_flash: {
+    value: 'deepseek/deepseek-v4.1-flash-1214',
+    desc: 'Protoface (DeepSeek V4.1 Flash)',
+  },
+  protoface_kimi_k3_1_pro: {
+    value: 'moonshotai/kimi-k3.1-pro',
+    desc: 'Protoface (Kimi K3.1 Pro)',
+  },
+  protoface_glm_5_3: {
+    value: 'z-ai/glm-5.3',
+    desc: 'Protoface (GLM 5.3)',
+  },
+  protoface_glm_5_3_flash: {
+    value: 'z-ai/glm-5.3-flash',
+    desc: 'Protoface (GLM 5.3 Flash)',
+  },
   aiml_openai_gpt_5_5: {
     value: 'openai/gpt-5-5',
     desc: 'AIML (GPT-5.5)',
@@ -1001,6 +1027,7 @@ export const defaultApiModeIds = [
   'openRouter_auto',
   'openRouter_free',
   'aiml_openai_gpt_6_1_sol',
+  'protoface_deepseek_v4_1_flash',
   'nvidiaNim_nemotron_3_super',
 ]
 
@@ -1242,6 +1269,10 @@ export function isUsingOpenRouterApiModel(configOrSession) {
 
 export function isUsingAimlApiModel(configOrSession) {
   return isInApiModeGroup(aimlApiModelKeys, configOrSession)
+}
+
+export function isUsingProtofaceApiModel(configOrSession) {
+  return isInApiModeGroup(protofaceApiModelKeys, configOrSession)
 }
 
 export function isUsingGoogleApiModel(configOrSession) {
