@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { before, beforeEach, test } from 'node:test'
 import i18n from 'i18next'
+import { deferChanges, failCallback, warmConfigCache } from '../helpers/config-cache.mjs'
 import { createFakePort } from '../helpers/port.mjs'
 
 // ---------------------------------------------------------------------------
@@ -128,6 +129,47 @@ test('registerPortListener calls executor with session, port, and config', async
   assert.ok(result.config)
   // Session should be posted back before executor runs
   assert.equal(port.postedMessages[0].session, result.session)
+})
+
+test('registerPortListener observes settings written before their storage event', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  setStorage({ modelName: 'chatgptApi6_1Sol' })
+  await warmConfigCache(t)
+
+  deferChanges(t)
+  shim.setStorage({ modelName: 'claudeSonnet55Api', preferredLanguage: 'fr' })
+
+  let resolveExec
+  const execDone = new Promise((resolve) => {
+    resolveExec = resolve
+  })
+  registerPortListener(async (session, _port, config) => {
+    resolveExec({ session, config })
+  })
+  const port = createFakePort()
+  triggerConnect(port)
+  port.emitMessage({ session: { conversationRecords: [] } })
+  const { session, config } = await execDone
+
+  assert.equal(session.modelName, 'claudeSonnet55Api')
+  assert.equal(config.preferredLanguage, 'fr')
+})
+
+test('registerPortListener reports config-read errors before execution', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  t.mock.method(console, 'error', () => {})
+  t.mock.method(globalThis.chrome.storage.local, 'get', failCallback('storage unavailable'))
+  const executor = t.mock.fn(async () => {})
+  registerPortListener(executor)
+  const port = createFakePort()
+  triggerConnect(port)
+  const errorPosted = waitForPortError(port)
+
+  port.emitMessage({ session: { conversationRecords: [] } })
+
+  assert.match(await errorPosted, /storage unavailable/)
+  assert.equal(executor.mock.callCount(), 0)
 })
 
 test('replacement provider inherits uncertainty from a submitted Gemini continuation', async (t) => {

@@ -2,7 +2,7 @@ import {
   CLEARED_TOKEN_SAVED_ON_KEY,
   RECOVERED_TOKEN_KEY,
   TOKEN_ENTRY_ID_KEY,
-} from '../config/index.mjs'
+} from '../config/storage-keys.mjs'
 
 export const GEMINI_CONTINUATION_STORAGE_PREFIX = 'geminiWebContinuation:'
 export const LOCAL_SESSION_IMPORT_STORAGE_PREFIX = 'localSessionImport:'

@@ -16,7 +16,7 @@ const sources = {
   `,
   'test:use-config-config': `
     export const defaultConfig = { status: 'default' }
-    export const getUserConfig = () => globalThis.__USE_CONFIG_TEST__.getUserConfig()
+    export const getUserConfig = (options) => globalThis.__USE_CONFIG_TEST__.getUserConfig(options)
   `,
   'test:use-config-browser': `
     const state = globalThis.__USE_CONFIG_TEST__
@@ -35,16 +35,12 @@ const sources = {
       },
     }
   `,
-  'test:use-config-listener': `
-    export const createConfigStorageListener = () => () => {}
-  `,
 }
 
 const stubs = new Map([
   ['react', 'test:use-config-react'],
   ['../config/index.mjs', 'test:use-config-config'],
   ['webextension-polyfill', 'test:use-config-browser'],
-  ['./config-storage-listener.mjs', 'test:use-config-listener'],
 ])
 
 export async function resolve(specifier, context, nextResolve) {

@@ -7,7 +7,8 @@ export function useConfig(initFn, ignoreSession = true) {
   const [config, setConfig] = useState(defaultConfig)
   useEffect(() => {
     let cancelled = false
-    getUserConfig().then((config) => {
+    // A shared read may predate this mount and miss a completed settings change.
+    getUserConfig({ fresh: true }).then((config) => {
       if (cancelled) return
       setConfig(config)
       if (initFn) initFn()

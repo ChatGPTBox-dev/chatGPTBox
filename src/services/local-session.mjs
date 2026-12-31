@@ -36,7 +36,11 @@ import {
 } from './storage-keys.mjs'
 
 export const initDefaultSession = async () => {
-  const config = await getUserConfig()
+  // Fresh, because this names the model a new conversation starts with, and the
+  // panel holding it can have been open since before the user changed the model in
+  // another context. A cached read here would name the previous model permanently,
+  // where before this cache every call read the completed write.
+  const config = await getUserConfig({ fresh: true })
   return initSession({
     sessionName: new Date().toLocaleString(),
     modelName: config.modelName,
@@ -278,7 +282,7 @@ async function commitProviderOverride(intent) {
     throw new Error('Invalid provider override configuration')
   // Recompute the override from the current configuration, never from a popup's stale maps.
   const sessions = await loadStoredSessions()
-  const config = await getUserConfig()
+  const config = await getUserConfig({ fresh: true })
   const { committedSelectedProviderRequest, overrideSourceProvider } =
     resolveCommittedOverrideSourceProvider(config, intent.providerId)
   if (
@@ -335,7 +339,7 @@ async function savePopupConfig(configUpdate, expectedConfig = {}, apiModeEdit) {
     Object.keys(expectedConfig).length > 0 ||
     Object.hasOwn(configUpdate, 'customOpenAIProviders')
   ) {
-    const config = await getUserConfig()
+    const config = await getUserConfig({ fresh: true })
     // Full provider/list snapshots have no safe merge for conflicting changes.
     // Explicit row edits, however, can be reapplied to the latest mode list.
     if (Object.entries(expectedConfig).some(([key, value]) => !isEqual(config[key], value))) {
@@ -514,7 +518,7 @@ export function resolveStoredProviderMode(session, baselineMode) {
 }
 
 async function resolveStoredProviderContext(session, baselineMode) {
-  const config = await getUserConfig()
+  const config = await getUserConfig({ fresh: true })
   // Request routing needs only the selected record, not a full-list migration.
   const storedSession = canonicalizeSessionModelFields(
     (await loadStoredSessions()).find((item) => item?.sessionId === session.sessionId),
