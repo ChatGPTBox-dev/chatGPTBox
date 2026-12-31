@@ -1326,8 +1326,6 @@ test('a conflicting explicit mode URL stays on its own endpoint after raw ID col
     { apiMode: config.apiMode },
     globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
   ]) {
-    assert.equal(session.apiMode.providerId.toLowerCase(), 'protoface')
-    assert.equal(session.apiMode.customUrl, url)
     const request = resolveOpenAICompatibleRequest(config, session)
     assert.equal(request.requestUrl, url)
     assert.equal(request.apiKey, 'mode-key')
@@ -1381,6 +1379,105 @@ test('source remapping requires a unique imported custom provider', async (t) =>
       assert.equal(stored.apiMode.sourceProviderId, 'PROTOFACE')
       assert.equal(stored.sessions[0].apiMode.sourceProviderId, 'PROTOFACE')
       assert.equal(stored.providerSecrets.protoface, 'builtin-key')
+    })
+  }
+})
+
+test('retained stored aliases cannot shadow another imported provider binding', async () => {
+  const oldUrl = 'https://stored.example.com/v1/chat/completions'
+  const newUrl = 'https://imported.example.com/v1/chat/completions'
+  const mode = {
+    groupName: 'customApiModelKeys',
+    itemName: 'customModel',
+    isCustom: true,
+    customName: 'Imported separate provider',
+    providerId: 'old-id',
+    active: true,
+  }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    completedBuiltinProviderIdMigrations: ['protoface'],
+    providerSecrets: { protoface: 'builtin-key', 'protoface-2': 'stored-key' },
+    customOpenAIProviders: [
+      {
+        id: 'protoface-2',
+        legacyProviderIds: ['protoface', 'old-id', 'safe-id'],
+        chatCompletionsUrl: oldUrl,
+      },
+    ],
+  })
+  await importDataIntoStorage(Browser.storage.local, {
+    customOpenAIProviders: [
+      { id: 'protoface', chatCompletionsUrl: oldUrl },
+      { id: 'old-id', chatCompletionsUrl: newUrl },
+    ],
+    customApiModes: [mode],
+    apiMode: mode,
+    sessions: [{ apiMode: mode }],
+  })
+  const config = await getUserConfig()
+  assert.deepEqual(
+    new Set(config.customOpenAIProviders.find((p) => p.id === 'protoface-2').legacyProviderIds),
+    new Set(['protoface', 'safe-id']),
+  )
+  for (const session of [
+    { apiMode: config.apiMode },
+    globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+  ]) {
+    const request = resolveOpenAICompatibleRequest(config, session)
+    assert.equal(request.requestUrl, newUrl)
+    assert.equal(request.apiKey, '')
+  }
+  const oldRequest = resolveOpenAICompatibleRequest(config, {
+    apiMode: { ...mode, providerId: 'safe-id' },
+  })
+  assert.equal(oldRequest.requestUrl, oldUrl)
+  assert.equal(oldRequest.apiKey, 'stored-key')
+  assert.equal(config.providerSecrets.protoface, 'builtin-key')
+})
+
+test('a single renamed provider cannot replace an explicit mode URL', async (t) => {
+  for (const id of ['protoface', 'Protoface']) {
+    await t.test(id, async () => {
+      const url = 'https://mode.example.com/v1/chat/completions'
+      const mode = {
+        groupName: 'customApiModelKeys',
+        itemName: 'customModel',
+        isCustom: true,
+        customName: 'Explicit URL',
+        providerId: id,
+        customUrl: url,
+        apiKey: 'mode-key',
+        active: true,
+      }
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        completedBuiltinProviderIdMigrations: ['protoface'],
+        providerSecrets: { protoface: 'builtin-key' },
+        customOpenAIProviders: [],
+      })
+      await importDataIntoStorage(Browser.storage.local, {
+        customOpenAIProviders: [
+          { id, chatCompletionsUrl: 'https://provider.example.com/v1/chat/completions' },
+        ],
+        customApiModes: [mode],
+        apiMode: mode,
+        sessions: [{ apiMode: mode }],
+      })
+      for (let reload = 0; reload < 2; reload += 1) {
+        const config = await getUserConfig()
+        for (const session of [
+          { apiMode: config.apiMode },
+          { apiMode: config.customApiModes.find((m) => m.customName === 'Explicit URL') },
+          globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+        ]) {
+          const request = resolveOpenAICompatibleRequest(config, session)
+          assert.equal(request.requestUrl, url)
+          assert.equal(request.apiKey, 'mode-key')
+        }
+        assert.equal(config.providerSecrets.protoface, 'builtin-key')
+        assert.equal(config.providerSecrets['protoface-2'], '')
+      }
     })
   }
 })

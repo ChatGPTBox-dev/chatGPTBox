@@ -65,9 +65,20 @@ function remapImportedProviderReferences(data, renames) {
     const matches = findMatches(rawId)
     const customUrl =
       typeof mode.customUrl === 'string' ? mode.customUrl.trim().replace(/\/+$/, '') : ''
-    // A provider binding overrides customUrl at runtime. Keep an explicit different endpoint
-    // on the existing URL fallback rather than silently sending it to the renamed provider.
-    if (matches.length === 1 && customUrl && matches[0].chatUrl !== customUrl) return nextMode
+    if (matches.length === 1 && customUrl && matches[0].chatUrl !== customUrl) {
+      const urlMatches = data.customOpenAIProviders.filter(
+        (provider) =>
+          (normalizeProviderId(provider?.id) === normalizeProviderId(rawId) ||
+            (Array.isArray(provider?.legacyProviderIds) &&
+              provider.legacyProviderIds
+                .map(normalizeProviderId)
+                .includes(normalizeProviderId(rawId)))) &&
+          getImportedProviderChatUrl(provider) === customUrl,
+      )
+      // A binding overrides customUrl. Use a matching existing alias, or let the normal
+      // URL migration create an independent provider instead of rebinding through the old ID.
+      return { ...nextMode, providerId: urlMatches.length === 1 ? urlMatches[0].id : '' }
+    }
     const matchingUrls = customUrl ? matches.filter((rename) => rename.chatUrl === customUrl) : []
     const rename =
       matches.length === 1 ? matches[0] : matchingUrls.length === 1 ? matchingUrls[0] : null
@@ -213,7 +224,19 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
             id,
             legacyProviderIds: [
               ...(canReuse && Array.isArray(reusableProvider.legacyProviderIds)
-                ? reusableProvider.legacyProviderIds
+                ? reusableProvider.legacyProviderIds.filter(
+                    (alias) =>
+                      !data.customOpenAIProviders.some(
+                        (value, otherIndex) =>
+                          otherIndex !== index &&
+                          [
+                            normalizeProviderId(value?.id),
+                            ...(Array.isArray(value?.legacyProviderIds)
+                              ? value.legacyProviderIds.map(normalizeProviderId)
+                              : []),
+                          ].includes(normalizeProviderId(alias)),
+                      ),
+                  )
                 : []),
               ...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []),
               providerId,
