@@ -897,3 +897,21 @@ test('a mounted panel receives stored Gemini uncertainty only for the matching r
     assert.equal((await ready).geminiWeb_conversationUnsafe === true, unsafe)
   }
 })
+
+test('a proxy request rejects an endpoint change before dispatch', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  t.mock.method(console, 'error', () => {})
+  setStorage({ customChatGptWebApiUrl: 'https://changed.example' })
+  const executor = t.mock.fn()
+  registerPortListener(executor)
+  const port = createFakePort()
+  triggerConnect(port)
+  const error = waitForPortError(port)
+  port.emitMessage({
+    session: { conversationRecords: [] },
+    proxyGenerationId: 3,
+    chatGptEndpoint: { customChatGptWebApiUrl: 'https://chatgpt.com' },
+  })
+  assert.match(await error, /Check the API endpoint URL/)
+  assert.equal(executor.mock.callCount(), 0)
+})

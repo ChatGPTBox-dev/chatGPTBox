@@ -64,6 +64,8 @@ function mockChatgptFetch(
     conversation = () => jsonResponse(tokenExpiredBody, 401),
     session = () => jsonResponse({ accessToken: 'session-token' }),
     websocket = false,
+    beforeRegister,
+    stop,
   } = {},
 ) {
   t.mock.method(console, 'debug', () => {})
@@ -73,18 +75,21 @@ function mockChatgptFetch(
   t.mock.method(globalThis, 'fetch', async (input, init) => {
     const url = String(input)
     requests.push(url)
+    if (stop && url.endsWith('/stop_conversation')) return stop()
     if (url === SESSION_URL) return session(init)
     if (url.endsWith('/backend-api/conversation')) {
       bearers.push(init?.headers?.Authorization?.replace('Bearer ', ''))
-      return conversation()
+      return conversation(init)
     }
     if (url.endsWith('/backend-api/accounts/check/v4-2023-04-27'))
       return new Response(websocket ? 'shared_websocket' : '{}')
-    if (url.endsWith('/backend-api/register-websocket'))
+    if (url.endsWith('/backend-api/register-websocket')) {
+      await beforeRegister?.(url)
       return jsonResponse({
         wss_url: 'wss://ws.chatgpt.example',
         expires_at: new Date(Date.now() + 3600000).toISOString(),
       })
+    }
     return jsonResponse({})
   })
   return {
@@ -141,14 +146,24 @@ test('any 401 from chatgpt.com refreshes the cached token', async (t) => {
 
 function mockWebSocket(t) {
   const OriginalWebSocket = globalThis.WebSocket
+  let socket
   globalThis.WebSocket = class {
+    static OPEN = 1
+    static CLOSING = 2
     constructor() {
-      setTimeout(() => this.onopen?.(), 0)
+      socket = this
+      this.close = t.mock.fn(() => this.onclose())
+      setTimeout(() => {
+        this.readyState = WebSocket.OPEN
+        this.onopen?.()
+      }, 0)
     }
   }
   t.after(() => {
+    socket?.close()
     globalThis.WebSocket = OriginalWebSocket
   })
+  return () => socket
 }
 
 test('a token_expired 401 in WebSocket mode refreshes the cached token', async (t) => {
@@ -1073,5 +1088,325 @@ for (const outcome of ['success', 'failure']) {
     })
     assert.equal(fetchMock.sessionRequests(), 1)
     assert.equal(globalThis.__TEST_BROWSER_SHIM__.getStorage().accessToken, 'old-backup')
+  })
+}
+
+test('a restore during token lookup cannot pair a new token with an old endpoint', async (t) => {
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  shim.setStorage({ accessToken: '', customChatGptWebApiUrl: 'https://old.example' })
+  mockChatgptFetch(t, {
+    session: async () => {
+      shim.setStorage({
+        customChatGptWebApiUrl: 'https://new.example',
+        accessToken: 'restored',
+        tokenSavedOn: Date.now(),
+      })
+      return jsonResponse({ accessToken: 'late' })
+    },
+  })
+  await assert.rejects(
+    getChatGptAccessTokenEntry({ customChatGptWebApiUrl: 'https://old.example' }),
+    /Check the API endpoint URL/,
+  )
+  const entry = await getChatGptAccessTokenEntry({ customChatGptWebApiUrl: 'https://new.example' })
+  assert.equal(entry.token, 'restored')
+  shim.setStorage({ customChatGptWebApiPath: '/another-path' })
+  await assert.rejects(
+    getChatGptAccessTokenEntry({
+      customChatGptWebApiUrl: 'https://new.example',
+      customChatGptWebApiPath: '/backend-api/conversation',
+    }),
+    /Check the API endpoint URL/,
+  )
+})
+
+test('a closed WebSocket ends its active request and releases listeners once', async (t) => {
+  const socket = mockWebSocket(t)
+  mockChatgptFetch(t, {
+    websocket: true,
+    conversation: () => jsonResponse({ conversation_id: 'test', websocket_request_id: 'request' }),
+  })
+  const port = createFakePort()
+  await generateAnswersWithChatgptWebApi(
+    port,
+    'Question',
+    { conversationRecords: [], autoClean: true },
+    'close-test',
+  )
+  globalThis.__TEST_BROWSER_SHIM__.setStorage({ customChatGptWebApiUrl: 'https://new.example' })
+  socket().onclose()
+  assert.ok(!port.postedMessages.some((message) => message.error))
+  socket().onclose()
+  assert.ok(!globalThis.fetch.mock.calls.some((call) => call.arguments[1]?.method === 'PATCH'))
+  await new Promise((resolve) => globalThis.setImmediate(resolve))
+  const stops = globalThis.fetch.mock.calls.filter((call) =>
+    call.arguments[0].endsWith('/stop_conversation'),
+  )
+  assert.equal(stops.length, 1)
+  assert.equal(stops[0].arguments[0], 'https://chatgpt.com/backend-api/stop_conversation')
+  assert.deepEqual(JSON.parse(stops[0].arguments[1].body), {
+    conversation_id: 'test',
+    websocket_request_id: 'request',
+  })
+  const cleanup = globalThis.fetch.mock.calls.filter(
+    (call) => call.arguments[1]?.method === 'PATCH',
+  )
+  assert.equal(cleanup.length, 1)
+  assert.equal(cleanup[0].arguments[0], 'https://chatgpt.com/backend-api/conversation/test')
+  assert.deepEqual(JSON.parse(cleanup[0].arguments[1].body), { is_visible: false })
+  assert.deepEqual(port.listenerCounts(), { onMessage: 0, onDisconnect: 0 })
+  assert.equal(port.postedMessages.filter((message) => message.error).length, 1)
+})
+
+for (const cancel of ['stop', 'stop existing', 'stop rejected', 'disconnect', 'close then stop']) {
+  test(`pending POST recovers only the current turn IDs on ${cancel}`, async (t) => {
+    const port = createFakePort()
+    const socket = mockWebSocket(t)
+    let sent
+    let rejectStop = cancel === 'stop rejected'
+    mockChatgptFetch(t, {
+      websocket: true,
+      stop: () => {
+        const response = jsonResponse({}, rejectStop ? 409 : 200)
+        rejectStop = false
+        return response
+      },
+      conversation: ({ signal, body }) => {
+        if (cancel.startsWith('stop ')) sent = JSON.parse(body)
+        if (cancel === 'close then stop') socket().onclose()
+        if (cancel === 'disconnect') port.emitDisconnect()
+        else port.emitMessage({ stop: true })
+        signal.throwIfAborted()
+        return jsonResponse({ conversation_id: 'new', websocket_request_id: 'current' })
+      },
+    })
+    const session = { conversationRecords: [], autoClean: true }
+    if (cancel !== 'stop') session.conversationId = 'previous'
+    await generateAnswersWithChatgptWebApi(port, 'Question', session, 'pending-test')
+    assert.deepEqual(port.postedMessages, cancel === 'disconnect' ? [] : [{ done: true }])
+    const actions = globalThis.fetch.mock.calls.filter(
+      ({ arguments: [url, init] }) => url.endsWith('/stop_conversation') || init.method === 'PATCH',
+    )
+    const stopOnly = cancel.startsWith('stop')
+    assert.equal(actions.length, stopOnly && cancel !== 'stop rejected' ? 1 : 2)
+    const [stop, cleanup] = actions
+    assert.ok(stop.arguments[0].endsWith('/stop_conversation'))
+    assert.deepEqual(JSON.parse(stop.arguments[1].body), {
+      conversation_id: sent?.conversation_id ?? 'new',
+      websocket_request_id: sent?.websocket_request_id ?? 'current',
+    })
+    if (cancel === 'stop rejected') {
+      assert.ok(cleanup.arguments[0].endsWith('/stop_conversation'))
+      assert.deepEqual(JSON.parse(cleanup.arguments[1].body), {
+        conversation_id: 'new',
+        websocket_request_id: 'current',
+      })
+    }
+    if (stopOnly) return
+    assert.equal(cleanup.arguments[1].method, 'PATCH')
+    assert.equal(cleanup.arguments[0], 'https://chatgpt.com/backend-api/conversation/new')
+  })
+}
+
+test('token lookup tolerates an unpersisted legacy endpoint migration', async (t) => {
+  const { getUserConfig } = await import('../../../../src/config/index.mjs')
+  const shim = globalThis.__TEST_BROWSER_SHIM__
+  shim.setStorage({ customChatGptWebApiUrl: 'https://chat.openai.com' })
+  t.mock.method(globalThis.chrome.storage.local, 'set', (_items, callback) => {
+    globalThis.chrome.runtime.lastError = { message: 'quota exceeded' }
+    try {
+      callback()
+    } finally {
+      delete globalThis.chrome.runtime.lastError
+    }
+  })
+  const config = await getUserConfig()
+  assert.equal(config.customChatGptWebApiUrl, 'https://chatgpt.com')
+  assert.equal(shim.getStorage().customChatGptWebApiUrl, 'https://chat.openai.com')
+  assert.equal((await getChatGptAccessTokenEntry(config)).token, 'expired-token')
+})
+
+test('requests and cleanup reuse the supplied endpoint without storage reads', async (t) => {
+  const {
+    getModels,
+    getRequirements,
+    isNeedWebsocket,
+    sendWebsocketConversation,
+    stopWebsocketConversation,
+    deleteConversation,
+  } = await import('../../../../src/services/apis/chatgpt-web.mjs')
+  const config = { customChatGptWebApiUrl: 'https://snapshot.example' }
+  const reads = t.mock.method(globalThis.chrome.storage.local, 'get')
+  const fetch = t.mock.method(globalThis, 'fetch', async () => jsonResponse({}))
+  t.mock.method(console, 'debug', () => {})
+  await getModels('test', config)
+  await getRequirements('test', config)
+  await isNeedWebsocket('test', config)
+  await sendWebsocketConversation('test', { method: 'POST' }, undefined, config)
+  await stopWebsocketConversation('test', 'id', 'ws', config)
+  await deleteConversation('test', 'id', config)
+  assert.equal(reads.mock.callCount(), 0)
+  assert.deepEqual(
+    fetch.mock.calls.map((call) => call.arguments[0]),
+    [
+      'models',
+      'sentinel/chat-requirements',
+      'accounts/check/v4-2023-04-27',
+      'conversation',
+      'stop_conversation',
+      'conversation/id',
+    ].map((path) => config.customChatGptWebApiUrl + '/backend-api/' + path),
+  )
+})
+
+test('a delayed request registers on its own endpoint after another opens', async (t) => {
+  const { registerWebsocket } = await import('../../../../src/services/apis/chatgpt-web.mjs')
+  mockWebSocket(t)
+  let release
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  mockChatgptFetch(t, {
+    beforeRegister: (url) => (url.startsWith('https://old.example/') ? pending : undefined),
+  })
+  const first = { customChatGptWebApiUrl: 'https://old.example' }
+  const second = { customChatGptWebApiUrl: 'https://new.example' }
+  const receive = t.mock.fn()
+  const waiting = registerWebsocket('TEST_TOKEN', first)
+  const active = await registerWebsocket('TEST_TOKEN', second, receive)
+  release()
+  const delayed = await waiting
+  assert.equal(active.socket.close.mock.callCount(), 0)
+  await registerWebsocket('TEST_TOKEN', first)
+  delayed.socket.onmessage({})
+  assert.equal(receive.mock.callCount(), 0)
+  active.socket.onmessage({})
+  assert.equal(receive.mock.callCount(), 1)
+  active.socket.onclose()
+  assert.equal(await registerWebsocket('TEST_TOKEN', first), delayed)
+  delayed.socket.readyState = WebSocket.CLOSING
+  assert.notEqual(await registerWebsocket('TEST_TOKEN', first), delayed)
+  assert.equal(delayed.socket.close.mock.callCount(), 1)
+  await registerWebsocket('ANOTHER_TOKEN', first)
+  assert.deepEqual(
+    globalThis.fetch.mock.calls.map((call) => call.arguments[0]),
+    [
+      'https://old.example/backend-api/register-websocket',
+      'https://new.example/backend-api/register-websocket',
+      'https://old.example/backend-api/register-websocket',
+      'https://old.example/backend-api/register-websocket',
+    ],
+  )
+})
+
+test('a stalled POST is aborted after the socket closes', async (t) => {
+  const socket = mockWebSocket(t)
+  let pendingSignal
+  mockChatgptFetch(t, {
+    websocket: true,
+    conversation: ({ signal }) => {
+      pendingSignal = signal
+      t.mock.timers.enable({ apis: ['setTimeout'] })
+      socket().onclose()
+      t.mock.timers.tick(10_000)
+      signal.throwIfAborted()
+      return jsonResponse({})
+    },
+  })
+  const port = createFakePort()
+  await generateAnswersWithChatgptWebApi(port, 'Question', { conversationRecords: [] }, 'stalled')
+  assert.equal(pendingSignal.aborted, true)
+  assert.equal(port.postedMessages.filter((message) => message.error).length, 1)
+})
+
+test('stop and cleanup report HTTP failures', async (t) => {
+  const { stopWebsocketConversation, deleteConversation } = await import(
+    '../../../../src/services/apis/chatgpt-web.mjs'
+  )
+  t.mock.method(globalThis, 'fetch', async () => new Response(null, { status: 503 }))
+  await assert.rejects(stopWebsocketConversation('test', 'id', 'request'), /HTTP 503/)
+  await assert.rejects(deleteConversation('test', 'id'), /HTTP 503/)
+})
+
+test('disconnect during initial settings lookup starts no requests', async (t) => {
+  const port = createFakePort()
+  const fetch = t.mock.method(globalThis, 'fetch', async () => jsonResponse({}))
+  const session = { autoClean: true, conversationId: 'previous', conversationRecords: [] }
+  const pending = generateAnswersWithChatgptWebApi(port, 'Question', session, 'test')
+  port.emitDisconnect()
+  await pending
+  assert.equal(fetch.mock.callCount(), 0)
+  assert.deepEqual(port.listenerCounts(), { onMessage: 0, onDisconnect: 0 })
+})
+
+test('Stop acknowledges once and a retry waits for interrupted cleanup', async (t) => {
+  const socket = mockWebSocket(t)
+  let release
+  const pending = new Promise((resolve) => {
+    release = resolve
+  })
+  mockChatgptFetch(t, {
+    websocket: true,
+    stop: () => pending,
+    conversation: () => {
+      return jsonResponse({ conversation_id: 'id', websocket_request_id: 'request' })
+    },
+  })
+  const port = createFakePort()
+  const session = { conversationRecords: [], autoClean: true }
+  const send = () => generateAnswersWithChatgptWebApi(port, 'Question', session, 'stop')
+  await send()
+  socket().onclose()
+  port.emitMessage({ stop: true })
+  assert.deepEqual(port.postedMessages.slice(1), [{ done: true }])
+  const beforeRetry = globalThis.fetch.mock.callCount()
+  const retry = send()
+  const closed = createFakePort()
+  const abandoned = generateAnswersWithChatgptWebApi(closed, 'Question', session, 'stop')
+  await new Promise((resolve) => globalThis.setImmediate(resolve))
+  closed.emitDisconnect()
+  const whileStopping = globalThis.fetch.mock.callCount()
+  release(jsonResponse({}))
+  assert.equal(whileStopping, beforeRetry)
+  await Promise.all([retry, abandoned])
+  const calls = globalThis.fetch.mock.calls.map((call) => call.arguments[0].split('/').at(-1))
+  assert.deepEqual(
+    calls.filter((path) => ['conversation', 'stop_conversation', 'id'].includes(path)),
+    ['conversation', 'stop_conversation', 'id', 'conversation'],
+  )
+  assert.equal(port.postedMessages.filter((message) => message.error).length, 0)
+  port.emitMessage({ stop: true })
+})
+
+test('a failed stop leaves the interrupted conversation visible', async (t) => {
+  const socket = mockWebSocket(t)
+  mockChatgptFetch(t, {
+    websocket: true,
+    stop: () => jsonResponse({}, 503),
+    conversation: () => jsonResponse({ conversation_id: 'id', websocket_request_id: 'request' }),
+  })
+  const port = createFakePort()
+  const session = { conversationRecords: [], autoClean: true }
+  await generateAnswersWithChatgptWebApi(port, 'Question', session, 'failed-stop')
+  socket().onclose()
+  await new Promise((resolve) => globalThis.setImmediate(resolve))
+  assert.ok(port.postedMessages.at(-1).error)
+  assert.ok(globalThis.fetch.mock.calls.at(-1).arguments[0].endsWith('/stop_conversation'))
+  assert.ok(!globalThis.fetch.mock.calls.some((call) => call.arguments[1]?.method === 'PATCH'))
+})
+
+for (const error of [null, new TypeError('Session request failed')]) {
+  test(`socket interruption preserves ${error?.message ?? 'UNAUTHORIZED'}`, async (t) => {
+    const socket = mockWebSocket(t)
+    mockChatgptFetch(t, {
+      websocket: true,
+      conversation: () => jsonResponse(tokenExpiredBody, 401),
+      session: () => {
+        socket().onclose()
+        if (error) throw error
+        return jsonResponse({ accessToken: 'new-token' })
+      },
+    })
+    await assert.rejects(generate(), error ?? { message: 'UNAUTHORIZED' })
   })
 }

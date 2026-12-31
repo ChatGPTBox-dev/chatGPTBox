@@ -1,6 +1,8 @@
 import {
   CLEARED_TOKEN_SAVED_ON_KEY,
+  canonicalChatGptWebApiUrl,
   clearOldAccessToken,
+  defaultConfig,
   getUserConfig,
   isUsingBingWebModel,
   isUsingClaudeWebModel,
@@ -67,6 +69,8 @@ const SESSION_REFRESH_TIMEOUT = 10 * 1000
 async function readCachedChatGptAccessToken() {
   const {
     accessToken,
+    customChatGptWebApiUrl = defaultConfig.customChatGptWebApiUrl,
+    customChatGptWebApiPath = defaultConfig.customChatGptWebApiPath,
     tokenSavedOn: storedSavedOn,
     [CLEARED_TOKEN_SAVED_ON_KEY]: clearedSavedOn,
     [TOKEN_ENTRY_ID_KEY]: entryId,
@@ -74,6 +78,8 @@ async function readCachedChatGptAccessToken() {
   } = await Browser.storage.local.get([
     'accessToken',
     'tokenSavedOn',
+    'customChatGptWebApiUrl',
+    'customChatGptWebApiPath',
     CLEARED_TOKEN_SAVED_ON_KEY,
     TOKEN_ENTRY_ID_KEY,
     RECOVERED_TOKEN_KEY,
@@ -93,6 +99,8 @@ async function readCachedChatGptAccessToken() {
   const isReplaced = !!replacement && now - recovered.savedOn <= TOKEN_DURATION
   return {
     accessToken,
+    customChatGptWebApiUrl,
+    customChatGptWebApiPath,
     tokenSavedOn,
     entryId,
     cleared,
@@ -161,30 +169,43 @@ export async function updateChatGptToken(data) {
   if (ok !== true) throw new Error('UNAUTHORIZED')
 }
 
-function tokenEntry({ token, tokenSavedOn, entryId }) {
+function checkChatGptEndpoint(expected, current) {
+  if (!expected) return
+  if (
+    expected.customChatGptWebApiUrl !== canonicalChatGptWebApiUrl(current.customChatGptWebApiUrl) ||
+    (expected.customChatGptWebApiPath ?? defaultConfig.customChatGptWebApiPath) !==
+      current.customChatGptWebApiPath
+  )
+    throw new Error('Check the API endpoint URL and service availability, then try again.')
+}
+
+function tokenEntry(entry, config) {
+  // A restore may replace both settings while authentication is pending.
+  checkChatGptEndpoint(config, entry)
+  const { token, tokenSavedOn, entryId } = entry
   return { token, tokenSavedOn, entryId }
 }
 
-export async function getChatGptAccessTokenEntry() {
+export async function getChatGptAccessTokenEntry(config) {
   const cached = await readCachedChatGptAccessToken()
-  if (cached.isReplaced && !cached.primaryExpired) return tokenEntry(cached)
+  if (cached.isReplaced && !cached.primaryExpired) return tokenEntry(cached, config)
   if (cached.primaryExpired) {
     await updateChatGptToken({ action: 'clear' })
   }
   const before = await readCachedChatGptAccessToken()
-  if (before.token) return tokenEntry(before)
+  if (before.token) return tokenEntry(before, config)
   let token
   try {
     token = await fetchChatGptSessionAccessToken()
   } catch (error) {
     const latest = await readCachedChatGptAccessToken()
-    if (latest.token) return tokenEntry(latest)
+    if (latest.token) return tokenEntry(latest, config)
     throw error
   }
   await updateChatGptToken({ action: 'fill', before, token })
   const latest = await readCachedChatGptAccessToken()
   if (!latest.token) throw new Error('UNAUTHORIZED')
-  return tokenEntry(latest)
+  return tokenEntry(latest, config)
 }
 
 export async function getChatGptAccessToken() {
@@ -461,6 +482,7 @@ export function registerPortListener(executor, resolveStoredProviderMode) {
         const language =
           config.preferredLanguage === 'auto' ? config.userLanguage : config.preferredLanguage
         translate = getFixedT(language)
+        checkChatGptEndpoint(msg.chatGptEndpoint, config)
         const requestedModelName = session.modelName
         if (!requestedModelName) session.modelName = config.modelName
         if (!session.apiMode && session.modelName !== 'customModel') {
