@@ -41,12 +41,15 @@ import {
   registerPortListener,
   claimLatestPortSessionRequest,
   getChatGptAccessToken,
-  getBingAccessToken,
   getClaudeSessionKey,
 } from '../../../src/services/wrappers.mjs'
 import Browser from 'webextension-polyfill'
-import { normalizeApiMode } from '../../../src/utils/model-name-convert.mjs'
-import { resolveStoredProviderMode } from '../../../src/services/local-session.mjs'
+import { getModelValue, normalizeApiMode } from '../../../src/utils/model-name-convert.mjs'
+import { getSessions, resolveStoredProviderMode } from '../../../src/services/local-session.mjs'
+import {
+  createConversationPortMessage,
+  createRetrySession,
+} from '../../../src/components/ConversationCard/session.mjs'
 import { FETCH_REQUEST_FAILED } from '../../../src/utils/fetch-sse.mjs'
 import { formatErrorMessage } from '../../../src/utils/error-text.mjs'
 
@@ -103,6 +106,86 @@ beforeEach(() => {
 // ---------------------------------------------------------------------------
 // registerPortListener
 // ---------------------------------------------------------------------------
+
+async function retryStoredConversation() {
+  const [session] = await getSessions()
+  const { promise, resolve } = Promise.withResolvers()
+  registerPortListener(
+    async (request, port, config) => resolve({ request, config }),
+    resolveStoredProviderMode,
+  )
+  const port = createFakePort()
+  triggerConnect(port)
+  const retry = createRetrySession(session, [...session.conversationRecords], null)
+  port.emitMessage(
+    createConversationPortMessage({
+      session: retry,
+      storedSession: true,
+      persistedApiMode: session.apiMode,
+    }),
+  )
+
+  return promise
+}
+
+test('a saved Bing conversation with only a model name keeps its migrated Web route', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  const saved = {
+    sessionId: 'old-chat',
+    modelName: 'bingFreeSydney-first',
+    conversationRecords: [{ question: 'question', answer: 'answer' }],
+  }
+  setStorage({
+    sessions: [saved],
+    modelName: 'chatgptApi4oMini',
+    apiMode: { groupName: 'chatgptApiModelKeys', itemName: 'chatgptApi4oMini' },
+  })
+  const { request } = await retryStoredConversation()
+  assert.equal(request.modelName, 'chatgptFree35')
+  assert.equal(request.apiMode.itemName, 'chatgptFree35')
+  assert.deepEqual(request.conversationRecords, saved.conversationRecords)
+})
+
+test('a migrated Bing default keeps a model-only conversation on its original provider', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  const saved = {
+    sessionId: 'old-chat',
+    modelName: 'waylaidwandererApi',
+    apiMode: null,
+    conversationRecords: [{ question: 'question', answer: 'answer' }],
+  }
+  setStorage({ sessions: [saved], modelName: 'bingFree4', apiMode: null })
+
+  const { request, config } = await retryStoredConversation()
+  assert.equal(config.apiMode.itemName, 'chatgptFree35')
+  assert.equal(request.modelName, saved.modelName)
+  assert.equal(request.apiMode, null)
+  assert.deepEqual(request.conversationRecords, saved.conversationRecords)
+})
+
+test('retrying a model-only Ollama chat after Bing migration supplies the configured model', async (t) => {
+  t.mock.method(console, 'debug', () => {})
+  for (const [modelName, expected] of [
+    ['ollama', 'configured-model'],
+    ['ollamaModel', 'configured-model'],
+    ['ollamaModel-saved-model', 'saved-model'],
+  ]) {
+    onConnectListeners.clear()
+    const saved = {
+      sessionId: 'old-chat',
+      modelName,
+      conversationRecords: [{ question: 'question', answer: 'answer' }],
+    }
+    setStorage({
+      sessions: [saved],
+      modelName: 'bingFree4',
+      ollamaModelName: 'configured-model',
+    })
+    const { request, config } = await retryStoredConversation()
+    assert.equal(config.apiMode.itemName, 'chatgptFree35')
+    assert.equal(getModelValue(request), expected)
+  }
+})
 
 test('registerPortListener calls executor with session, port, and config', async (t) => {
   t.mock.method(console, 'debug', () => {})
@@ -653,24 +736,6 @@ test('getChatGptAccessToken omits Cookie header when Browser.cookies is undefine
   assert.equal(token, 'token-no-cookies-api')
   assert.equal(observedHasCookieHeader, false)
   assert.equal(observedCredentials, 'include')
-})
-
-// ---------------------------------------------------------------------------
-// getBingAccessToken
-// ---------------------------------------------------------------------------
-
-test('getBingAccessToken returns _U cookie value', async () => {
-  cookieJar['https://bing.com/'] = [{ name: '_U', value: 'bing-token' }]
-
-  const token = await getBingAccessToken()
-  assert.equal(token, 'bing-token')
-})
-
-test('getBingAccessToken returns undefined when cookie missing', async () => {
-  cookieJar['https://bing.com/'] = []
-
-  const token = await getBingAccessToken()
-  assert.equal(token, undefined)
 })
 
 // ---------------------------------------------------------------------------

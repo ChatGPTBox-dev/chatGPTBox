@@ -11,7 +11,6 @@ import {
   isFirefox,
   isMobile,
   isSafari,
-  isUsingModelName,
   modelNameToDesc,
 } from '../../utils'
 import {
@@ -26,12 +25,7 @@ import FileSaver from 'file-saver'
 import { render } from 'preact'
 import FloatingToolbar from '../FloatingToolbar'
 import { useClampWindowSize } from '../../hooks/use-clamp-window-size'
-import {
-  getUserConfig,
-  isUsingBingWebModel,
-  isUsingGeminiWebModel,
-  Models,
-} from '../../config/index.mjs'
+import { getUserConfig, isUsingGeminiWebModel, Models } from '../../config/index.mjs'
 import { useTranslation } from 'react-i18next'
 import DeleteButton from '../DeleteButton'
 import { useConfig } from '../../hooks/use-config.mjs'
@@ -39,8 +33,6 @@ import { createSession } from '../../services/local-session-client.mjs'
 import { v4 as uuidv4 } from 'uuid'
 import { initSession } from '../../services/init-session.mjs'
 import { findLastIndex } from 'lodash-es'
-import { generateAnswersWithBingWebApi } from '../../services/apis/bing-web.mjs'
-import { handlePortError } from '../../services/wrappers.mjs'
 import { getGeminiContinuationRevision } from '../../services/apis/gemini-web-continuation.mjs'
 import {
   getApiModeDisplayLabel,
@@ -101,10 +93,7 @@ function ConversationCard(props) {
   const sessionRef = useRef(session)
   const onUpdateRef = useRef(props.onUpdate)
   const conversationItemDataRef = useRef([])
-  const foregroundMessageListeners = useRef([])
-  const foregroundPortsRef = useRef(new Set())
   const completeDraggable = useMemo(() => !isSafari() && !isFirefox() && !isMobile(), [])
-  const activeForegroundFetchRef = useRef(isUsingBingWebModel(session))
   const [apiModes, setApiModes] = useState([])
 
   /**
@@ -137,10 +126,7 @@ function ConversationCard(props) {
     ? '-1'
     : UNMATCHED_API_MODE_VALUE
 
-  const markRuntimeGeminiContinuationUnsafe = ({
-    updateState = true,
-    restoreRetry = true,
-  } = {}) => {
+  const markRuntimeGeminiContinuationUnsafe = ({ updateState = true } = {}) => {
     const pending = runtimeGeminiContinuationInFlightRef.current
     if (!pending) return
     runtimeGeminiContinuationInFlightRef.current = false
@@ -149,7 +135,7 @@ function ConversationCard(props) {
       currentSession.geminiWeb_conversation ?? currentSession.bard_conversationObj,
     )
     if (pending.revision !== revision) return
-    const retryRecord = restoreRetry ? retryRecordRef.current : null
+    const retryRecord = retryRecordRef.current
     const restoredSession = retryRecord
       ? finalizeInterruptedSession(currentSession, '', retryRecord)
       : currentSession
@@ -172,11 +158,6 @@ function ConversationCard(props) {
     disposedRef.current = true
     requestGenerationIdRef.current += 1
     retryGenerationIdRef.current += 1
-
-    const foregroundPorts = Array.from(foregroundPortsRef.current)
-    foregroundPortsRef.current.clear()
-    for (const foregroundPort of foregroundPorts) foregroundPort.disconnect()
-    foregroundMessageListeners.current = []
 
     try {
       portRef.current?.disconnect()
@@ -499,130 +480,31 @@ function ConversationCard(props) {
    */
   const postMessage = async ({ session, stop, stopGenerationId }) => {
     if (disposedRef.current) return
-    const useForegroundFetch = session
-      ? isUsingBingWebModel(session)
-      : activeForegroundFetchRef.current
     // Ordinary Stop can still receive queued output from this request. Retry and
     // Clear invalidate the generation before issuing their stop message.
     if (session) {
-      activeForegroundFetchRef.current = useForegroundFetch
       ++requestGenerationIdRef.current
       requestRecordCountRef.current = session.conversationRecords.length
       selectionChangedRef.current = false
       activeGeminiRequestRef.current = isUsingGeminiWebModel(session)
     }
     const requestGenerationId = requestGenerationIdRef.current
-    if (useForegroundFetch) {
-      if (stop && stopGenerationId === undefined) {
-        const foregroundPorts = Array.from(foregroundPortsRef.current)
-        foregroundPortsRef.current.clear()
-        for (const foregroundPort of foregroundPorts) foregroundPort.disconnect()
-        foregroundMessageListeners.current = []
-        portMessageListener({ done: true, requestGenerationId })
-        requestGenerationIdRef.current += 1
-        return
-      }
-      for (const listener of [...foregroundMessageListeners.current]) {
-        listener({ session, stop, stopGenerationId, requestGenerationId })
-      }
+    try {
+      port.postMessage(
+        createConversationPortMessage({
+          session,
+          stop,
+          stopGenerationId,
+          requestGenerationId,
+          persistedApiMode: session ? props.getPersistedApiMode?.(session.sessionId) : null,
+          storedSession: Boolean(session && props.pageMode),
+        }),
+      )
+    } catch (error) {
       if (session) {
-        let disconnected = false
-        const messageListeners = new Set()
-        const disconnectListeners = new Set()
-        const removeForegroundMessageListener = (listener) => {
-          const index = foregroundMessageListeners.current.indexOf(listener)
-          if (index !== -1) foregroundMessageListeners.current.splice(index, 1)
-        }
-        const fakePort = {
-          postMessage: (msg) => {
-            if (disconnected || disposedRef.current) return
-            portMessageListener({ ...msg, requestGenerationId })
-          },
-          onMessage: {
-            addListener: (listener) => {
-              if (disconnected) return
-              messageListeners.add(listener)
-              foregroundMessageListeners.current.push(listener)
-            },
-            removeListener: (listener) => {
-              messageListeners.delete(listener)
-              removeForegroundMessageListener(listener)
-            },
-          },
-          onDisconnect: {
-            addListener: (listener) => {
-              if (disconnected) {
-                listener()
-                return
-              }
-              disconnectListeners.add(listener)
-            },
-            removeListener: (listener) => {
-              disconnectListeners.delete(listener)
-            },
-          },
-          disconnect: () => {
-            if (disconnected) return
-            disconnected = true
-            for (const listener of messageListeners) removeForegroundMessageListener(listener)
-            messageListeners.clear()
-            const listeners = Array.from(disconnectListeners)
-            disconnectListeners.clear()
-            for (const listener of listeners) {
-              try {
-                listener()
-              } catch (error) {
-                console.warn('[ConversationCard] Foreground disconnect listener failed:', error)
-              }
-            }
-          },
-        }
-        foregroundPortsRef.current.add(fakePort)
-        try {
-          const bingToken = (await getUserConfig()).bingAccessToken
-          if (
-            disposedRef.current ||
-            disconnected ||
-            requestGenerationId !== requestGenerationIdRef.current
-          ) {
-            return
-          }
-          // The foreground transport mutates records in place. Keep earlier queued saves intact.
-          await generateAnswersWithBingWebApi(
-            fakePort,
-            session.question,
-            {
-              ...session,
-              conversationRecords: session.conversationRecords.map((record) => ({ ...record })),
-            },
-            bingToken,
-            isUsingModelName('bingFreeSydney', session),
-          )
-        } catch (err) {
-          if (!disposedRef.current && !disconnected) handlePortError(session, fakePort, err, t)
-        } finally {
-          fakePort.disconnect()
-          foregroundPortsRef.current.delete(fakePort)
-        }
+        activeGeminiRequestRef.current = false
       }
-    } else {
-      try {
-        port.postMessage(
-          createConversationPortMessage({
-            session,
-            stop,
-            stopGenerationId,
-            requestGenerationId,
-            persistedApiMode: session ? props.getPersistedApiMode?.(session.sessionId) : null,
-            storedSession: Boolean(session && props.pageMode),
-          }),
-        )
-      } catch (error) {
-        if (session) {
-          activeGeminiRequestRef.current = false
-        }
-        throw error
-      }
+      throw error
     }
   }
 
@@ -633,11 +515,9 @@ function ConversationCard(props) {
         return
       }
       if (disposedRef.current) return
-      const backgroundOwnsRequest = !activeForegroundFetchRef.current
-      const retryRecord = backgroundOwnsRequest ? retryRecordRef.current : null
-      // A pending Gemini safety marker can outlive the active foreground request.
-      markRuntimeGeminiContinuationUnsafe({ restoreRetry: backgroundOwnsRequest })
-      if (backgroundOwnsRequest) activeGeminiRequestRef.current = false
+      const retryRecord = retryRecordRef.current
+      markRuntimeGeminiContinuationUnsafe()
+      activeGeminiRequestRef.current = false
       if (retryRecord) {
         // A disconnect can also interrupt a replacement before submission.
         setSession((currentSession) => finalizeInterruptedSession(currentSession, '', retryRecord))
@@ -649,7 +529,7 @@ function ConversationCard(props) {
       const nextPort = Browser.runtime.connect()
       portRef.current = nextPort
       setPort(nextPort)
-      if (backgroundOwnsRequest) setIsReady(true)
+      setIsReady(true)
     }
 
     const closeChatsMessageListener = (message) => {
@@ -683,8 +563,6 @@ function ConversationCard(props) {
     }
   }, [port])
   useEffect(() => {
-    // A previous background request can still deliver a revision-scoped safety notice
-    // after the selected provider changes to a foreground transport.
     port.onMessage.addListener(portMessageListener)
     return () => {
       port.onMessage.removeListener(portMessageListener)
@@ -914,13 +792,11 @@ function ConversationCard(props) {
               runtimeGeminiContinuationInFlightRef.current = false
               activeGeminiRequestRef.current = false
               archiveNavigationPendingRef.current = null
-              if (!activeForegroundFetchRef.current) {
-                replacedPortRef.current = port
-                port.disconnect()
-                const nextPort = Browser.runtime.connect()
-                portRef.current = nextPort
-                setPort(nextPort)
-              }
+              replacedPortRef.current = port
+              port.disconnect()
+              const nextPort = Browser.runtime.connect()
+              portRef.current = nextPort
+              setPort(nextPort)
               partialAnswerRef.current = ''
               retryRecordRef.current = null
               retryTargetIndexRef.current = -1

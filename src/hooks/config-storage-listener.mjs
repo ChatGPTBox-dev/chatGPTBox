@@ -3,7 +3,10 @@ import { isInternalStorageKey } from '../services/storage-keys.mjs'
 export function createConfigStorageListener(setConfig, ignoreSession = true) {
   return (changes) => {
     const changedKeys = Object.keys(changes).filter(
-      (key) => !isInternalStorageKey(key) && (!ignoreSession || key !== 'sessions'),
+      (key) =>
+        key !== 'unresolvedBingProviderSecrets' &&
+        !isInternalStorageKey(key) &&
+        (!ignoreSession || key !== 'sessions'),
     )
     if (changedKeys.length === 0) return
 

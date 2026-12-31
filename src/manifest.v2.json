@@ -20,7 +20,6 @@
     "https://*.chatgpt.com/*",
     "https://*.openai.com/",
     "https://*.bing.com/",
-    "wss://*.bing.com/*",
     "https://*.google.com/",
     "https://claude.ai/",
     "https://*.moonshot.cn/*",

@@ -105,6 +105,7 @@
   "Open Conversation Window": "開啟獨立對話視窗",
   "Store to Independent Conversation Page": "收納到獨立對話頁面",
   "This conversation changed elsewhere. Reopen it before sending a request.": "這個對話已在其他位置變更。請重新開啟後再送出請求。",
+  "Import canceled. Check provider addresses and API keys before importing a partial backup.": "已取消匯入。匯入部分備份前，請先確認服務提供者的網址和 API 金鑰。",
   "Backup imported, but some old settings could not be removed.": "備份已匯入，但部分舊設定無法移除。",
   "Could not access local conversations": "無法存取本機對話",
   "Could not open conversation page": "無法開啟對話頁面",

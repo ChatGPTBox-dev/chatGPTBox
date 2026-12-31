@@ -110,6 +110,7 @@
   "Open Conversation Window": "Открыть окно бесед",
   "Store to Independent Conversation Page": "Хранить на странице независимых разговоров",
   "This conversation changed elsewhere. Reopen it before sending a request.": "Этот разговор был изменён в другом месте. Откройте его заново перед отправкой запроса.",
+  "Import canceled. Check provider addresses and API keys before importing a partial backup.": "Импорт отменён. Перед импортом частичной резервной копии проверьте адреса поставщиков и ключи API.",
   "Backup imported, but some old settings could not be removed.": "Резервная копия импортирована, но некоторые старые настройки не удалось удалить.",
   "Could not access local conversations": "Не удалось получить доступ к локальным беседам",
   "Could not open conversation page": "Не удалось открыть страницу беседы",

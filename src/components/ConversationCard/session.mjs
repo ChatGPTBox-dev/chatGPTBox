@@ -9,6 +9,12 @@ export function getSessionContentRevision(session) {
     session.question ?? null,
     session.conversationRecords ?? [],
     getGeminiContinuationRevision(session.geminiWeb_conversation ?? session.bard_conversationObj),
+    // A Waylaidwanderer retry can advance the conversation without changing the answer.
+    session.thirdPartyConversationId ?? null,
+    session.thirdPartyParentMessageId ?? null,
+    session.thirdPartySignature ?? null,
+    session.thirdPartyClientId ?? null,
+    session.thirdPartyInvocationId ?? null,
   ])
 }
 

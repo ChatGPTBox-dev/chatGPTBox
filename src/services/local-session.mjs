@@ -2,7 +2,7 @@ import Browser from 'webextension-polyfill'
 import { isEqual } from 'lodash-es'
 import { v4 as uuidv4 } from 'uuid'
 import { initSession } from './init-session.mjs'
-import { getUserConfig } from '../config/index.mjs'
+import { getUserConfig, withConfigUpdate } from '../config/index.mjs'
 import { applyApiModeListEdit } from '../popup/api-mode-config-utils.mjs'
 import { getApiModesFromConfig } from '../utils/model-name-convert.mjs'
 import {
@@ -32,6 +32,8 @@ import {
   getStagedImportTimestamp,
   isInternalStorageKey,
   LOCAL_SESSION_IMPORT_STORAGE_PREFIX,
+  PROVIDER_CONFIG_KEYS,
+  RETIRED_BING_STORAGE_KEYS,
   STAGED_IMPORT_MAX_AGE,
 } from './storage-keys.mjs'
 
@@ -251,16 +253,29 @@ export const resetSessions = async () => {
   return currentSessions
 }
 
-export const getSessions = async () => {
-  const { sessions } = await Browser.storage.local.get('sessions')
-  if (Array.isArray(sessions) && sessions.length > 0) {
-    const migratedSessions = sessions.map(canonicalizeSessionModelFields)
-    if (JSON.stringify(migratedSessions) !== JSON.stringify(sessions)) {
-      await Browser.storage.local.set({ sessions: migratedSessions })
-    }
-    return migratedSessions
+async function migrateStoredSessions() {
+  const sessions = await loadStoredSessions()
+  const migrated = sessions.map(canonicalizeSessionModelFields)
+  if (migrated.some((session, index) => session !== sessions[index])) {
+    await Browser.storage.local.set({ sessions: migrated })
   }
-  return await resetSessions()
+  return migrated
+}
+
+export const getSessions = async () => {
+  const sessions = await migrateStoredSessions()
+  return sessions.length ? sessions : resetSessions()
+}
+
+// Upgrade cleanup must run even for profiles that never open the panel.
+// Use the same queue as session writes, without creating a default session.
+async function cleanupRetiredBingData() {
+  await Browser.storage.local.remove(RETIRED_BING_STORAGE_KEYS)
+  await migrateStoredSessions()
+}
+
+export function cleanupRetiredBingStorage() {
+  return runLocalSessionOperation('cleanupRetiredBingData')
 }
 
 async function loadStoredSessions() {
@@ -268,7 +283,7 @@ async function loadStoredSessions() {
   return Array.isArray(sessions) ? sessions : []
 }
 
-async function commitProviderOverride(intent) {
+async function commitProviderOverride(readConfig, intent) {
   if (
     !intent ||
     typeof intent.providerId !== 'string' ||
@@ -278,7 +293,7 @@ async function commitProviderOverride(intent) {
     throw new Error('Invalid provider override configuration')
   // Recompute the override from the current configuration, never from a popup's stale maps.
   const sessions = await loadStoredSessions()
-  const config = await getUserConfig()
+  const config = await readConfig()
   const { committedSelectedProviderRequest, overrideSourceProvider } =
     resolveCommittedOverrideSourceProvider(config, intent.providerId)
   if (
@@ -321,7 +336,7 @@ async function commitProviderOverride(intent) {
 }
 
 // Settings writes from other popup instances share the same queue as provider migrations.
-async function savePopupConfig(configUpdate, expectedConfig = {}, apiModeEdit) {
+async function savePopupConfig(readConfig, configUpdate, expectedConfig = {}, apiModeEdit) {
   if (
     !configUpdate ||
     typeof configUpdate !== 'object' ||
@@ -333,9 +348,13 @@ async function savePopupConfig(configUpdate, expectedConfig = {}, apiModeEdit) {
   if (
     apiModeEdit ||
     Object.keys(expectedConfig).length > 0 ||
-    Object.hasOwn(configUpdate, 'customOpenAIProviders')
+    // Directly selecting the legacy custom model clears the old selection
+    // without an expected snapshot. Migrate its key before clearing it.
+    ['apiMode', 'customApiModes', ...PROVIDER_CONFIG_KEYS].some((key) =>
+      Object.hasOwn(configUpdate, key),
+    )
   ) {
-    const config = await getUserConfig()
+    const config = await readConfig()
     // Full provider/list snapshots have no safe merge for conflicting changes.
     // Explicit row edits, however, can be reapplied to the latest mode list.
     if (Object.entries(expectedConfig).some(([key, value]) => !isEqual(config[key], value))) {
@@ -460,9 +479,10 @@ const sessionOperations = {
   resetSessions,
   updateSession,
   updateSessionWithReceipt,
-  commitProviderOverride,
-  savePopupConfig,
+  commitProviderOverride: withConfigUpdate(commitProviderOverride),
+  savePopupConfig: withConfigUpdate(savePopupConfig),
   cleanupStagedImports,
+  cleanupRetiredBingData,
   resolveStoredProviderContext,
 }
 let sessionQueue = Promise.resolve()
@@ -487,7 +507,11 @@ export async function handleLocalSessionMessage(data, sender) {
   const sameExtension = Boolean(sender?.id) && sender.id === Browser.runtime.id
   if (!sameExtension && (sender?.id || !isExtensionPage)) return { ok: false }
   if (!isExtensionPage && data?.operation !== 'archiveSession') return { ok: false }
-  if (['resolveStoredProviderContext', 'cleanupStagedImports'].includes(data?.operation))
+  if (
+    ['resolveStoredProviderContext', 'cleanupStagedImports', 'cleanupRetiredBingData'].includes(
+      data?.operation,
+    )
+  )
     return { ok: false }
   if (data?.operation === 'archiveSession' && data?.args?.length !== 1) return { ok: false }
 
@@ -503,6 +527,7 @@ export async function handleLocalSessionMessage(data, sender) {
     }
     return { ok: true, value }
   } catch (error) {
+    if (error?.code === 'AMBIGUOUS_PROVIDER_RESTORE') return { ok: false, error: error.code }
     console.error('[background] Local session operation failed:', error)
     return { ok: false }
   }

@@ -88,7 +88,7 @@ Tarayıcınıza derin ChatGPT entegrasyonu, tamamen ücretsiz.
 - 📱 Mobil cihaz desteği.
 - 📓 Herhangi bir sayfayı sağ tık menüsüyle özetleme (<kbd>Alt</kbd>+<kbd>B</kbd>)
 - 📖 Bağımsız konuşma sayfası. (<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>H</kbd>)
-- 🔗 Çoklu API desteği (Ücretsiz ve Plus kullanıcıları için Web API , GPT-3.5, GPT-4, Claude, New Bing, Moonshot, Self-Hosted, Azure vs.).
+- 🔗 Çoklu API desteği (Ücretsiz ve Plus kullanıcıları için Web API , GPT-3.5, GPT-4, Claude, Moonshot, Self-Hosted, Azure vs.).
 - 📦 Çeşitli olarak yaygın kullanılan websiteler için entegrasyon (Reddit, Quora, YouTube, GitHub, GitLab, StackOverflow, Zhihu, Bilibili). ([wimdenherder](https://github.com/wimdenherder)'den esinlenilmiştir)
 - 🔍 Tüm popüler arama motorlarına entegrasyon ve ek siteleri desteklemek için özel sorgu desteği 
 - 🧰 Çeşitli görevleri yerine getirmek için, seçim aracı ve sağ tık menüsü (Çeviri, Özetleme,Polishing, Duygu Analizi, Paragraf Bölme, Kod Açıklama ve Sorgular gibi.)

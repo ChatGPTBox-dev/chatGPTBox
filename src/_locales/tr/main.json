@@ -102,6 +102,7 @@
   "Open Conversation Window": "Konuşma Penceresini Aç",
   "Store to Independent Conversation Page": "Bağımsız Konuşma Sayfasına Kaydet",
   "This conversation changed elsewhere. Reopen it before sending a request.": "Bu konuşma başka bir yerde değiştirildi. İstek göndermeden önce yeniden açın.",
+  "Import canceled. Check provider addresses and API keys before importing a partial backup.": "İçe aktarma iptal edildi. Kısmi yedeği içe aktarmadan önce sağlayıcı adreslerini ve API anahtarlarını kontrol edin.",
   "Backup imported, but some old settings could not be removed.": "Yedek içe aktarıldı ancak bazı eski ayarlar kaldırılamadı.",
   "Could not access local conversations": "Yerel konuşmalara erişilemedi",
   "Could not open conversation page": "Konuşma sayfası açılamadı",

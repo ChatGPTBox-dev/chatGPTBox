@@ -102,6 +102,7 @@
   "Open Conversation Window": "会話ウィンドウを開く",
   "Store to Independent Conversation Page": "独立した会話ページに保存",
   "This conversation changed elsewhere. Reopen it before sending a request.": "この会話は別の場所で変更されました。リクエストを送信する前に開き直してください。",
+  "Import canceled. Check provider addresses and API keys before importing a partial backup.": "インポートをキャンセルしました。部分バックアップをインポートする前に、プロバイダーのアドレスと API キーを確認してください。",
   "Backup imported, but some old settings could not be removed.": "バックアップはインポートされましたが、一部の古い設定を削除できませんでした。",
   "Could not access local conversations": "ローカルの会話にアクセスできませんでした",
   "Could not open conversation page": "会話ページを開けませんでした",

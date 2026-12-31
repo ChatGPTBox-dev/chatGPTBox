@@ -102,6 +102,7 @@
   "Open Conversation Window": "대화 창 열기",
   "Store to Independent Conversation Page": "독립적인 대화 페이지에 저장",
   "This conversation changed elsewhere. Reopen it before sending a request.": "이 대화가 다른 곳에서 변경되었습니다. 요청을 보내기 전에 다시 여세요.",
+  "Import canceled. Check provider addresses and API keys before importing a partial backup.": "가져오기가 취소되었습니다. 부분 백업을 가져오기 전에 제공업체 주소와 API 키를 확인하세요.",
   "Backup imported, but some old settings could not be removed.": "백업을 가져왔지만 일부 이전 설정을 제거하지 못했습니다.",
   "Could not access local conversations": "로컬 대화에 액세스할 수 없습니다",
   "Could not open conversation page": "대화 페이지를 열 수 없습니다",
