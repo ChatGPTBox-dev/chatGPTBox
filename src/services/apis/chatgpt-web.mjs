@@ -12,10 +12,11 @@ import { sha3_512 } from 'js-sha3'
 import randomInt from 'random-int'
 import { getModelValue } from '../../utils/model-name-convert.mjs'
 
-async function request(token, method, path, data) {
-  const apiUrl = (await getUserConfig()).customChatGptWebApiUrl
+async function request(token, method, path, data, config = null, signal) {
+  const apiUrl = (config ?? (await getUserConfig())).customChatGptWebApiUrl
   const response = await fetch(`${apiUrl}/backend-api${path}`, {
     method,
+    signal,
     headers: {
       'Content-Type': 'application/json',
       Authorization: `Bearer ${token}`,
@@ -27,16 +28,35 @@ async function request(token, method, path, data) {
   return { response, responseText }
 }
 
+const cleanupTimeout = 10_000
+
+async function cleanupRequest(token, method, path, data, config) {
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), cleanupTimeout)
+  try {
+    const { response } = await request(token, method, path, data, config, controller.signal)
+    if (!response.ok) throw new Error(`HTTP ${response.status}`)
+  } finally {
+    clearTimeout(timer)
+  }
+}
+
 export async function sendMessageFeedback(token, data) {
   await request(token, 'POST', '/conversation/message_feedback', data)
 }
 
-export async function setConversationProperty(token, conversationId, propertyObject) {
-  await request(token, 'PATCH', `/conversation/${conversationId}`, propertyObject)
+export async function setConversationProperty(
+  token,
+  conversationId,
+  propertyObject,
+  config = null,
+) {
+  await cleanupRequest(token, 'PATCH', `/conversation/${conversationId}`, propertyObject, config)
 }
 
-export async function deleteConversation(token, conversationId) {
-  if (conversationId) await setConversationProperty(token, conversationId, { is_visible: false })
+export async function deleteConversation(token, conversationId, config = null) {
+  if (conversationId)
+    await setConversationProperty(token, conversationId, { is_visible: false }, config)
 }
 
 export async function sendModerations(token, question, conversationId, messageId) {
@@ -48,14 +68,17 @@ export async function sendModerations(token, question, conversationId, messageId
   })
 }
 
-export async function getModels(token) {
-  const response = JSON.parse((await request(token, 'GET', '/models')).responseText)
+export async function getModels(token, config = null) {
+  const response = JSON.parse(
+    (await request(token, 'GET', '/models', undefined, config)).responseText,
+  )
   if (response.models) return response.models.map((m) => m.slug)
 }
 
-export async function getRequirements(accessToken) {
+export async function getRequirements(accessToken, config = null) {
   const response = JSON.parse(
-    (await request(accessToken, 'POST', '/sentinel/chat-requirements')).responseText,
+    (await request(accessToken, 'POST', '/sentinel/chat-requirements', undefined, config))
+      .responseText,
   )
   if (response) {
     return response
@@ -150,10 +173,10 @@ function generateProofToken(seed, diff, userAgent) {
   return 'gAAAAABwQ8Lk5FbGpA2NcR9dShT6gYjU7VxZ4D' + fallbackBase
 }
 
-export async function isNeedWebsocket(accessToken) {
-  return (await request(accessToken, 'GET', '/accounts/check/v4-2023-04-27')).responseText.includes(
-    'shared_websocket',
-  )
+export async function isNeedWebsocket(accessToken, config = null) {
+  return (
+    await request(accessToken, 'GET', '/accounts/check/v4-2023-04-27', undefined, config)
+  ).responseText.includes('shared_websocket')
 }
 
 function isOfficialChatGptWebUrl(apiUrl) {
@@ -182,8 +205,8 @@ async function throwIfSessionRejected(resp, readBody, apiUrl, accessToken, token
   throw new Error('UNAUTHORIZED')
 }
 
-export async function sendWebsocketConversation(accessToken, options, tokenEntry) {
-  const apiUrl = (await getUserConfig()).customChatGptWebApiUrl
+export async function sendWebsocketConversation(accessToken, options, tokenEntry, config = null) {
+  const apiUrl = (config ?? (await getUserConfig())).customChatGptWebApiUrl
   const resp = await fetch(`${apiUrl}/backend-api/conversation`, options)
   let parseError
   let body
@@ -199,47 +222,91 @@ export async function sendWebsocketConversation(accessToken, options, tokenEntry
   return { conversationId: response.conversation_id, wsRequestId: response.websocket_request_id }
 }
 
-export async function stopWebsocketConversation(accessToken, conversationId, wsRequestId) {
-  await request(accessToken, 'POST', '/stop_conversation', {
-    conversation_id: conversationId,
-    websocket_request_id: wsRequestId,
-  })
+export async function stopWebsocketConversation(
+  accessToken,
+  conversationId,
+  wsRequestId,
+  config = null,
+) {
+  await cleanupRequest(
+    accessToken,
+    'POST',
+    '/stop_conversation',
+    {
+      conversation_id: conversationId,
+      websocket_request_id: wsRequestId,
+    },
+    config,
+  )
 }
 
-/**
- * @type {WebSocket}
- */
-let websocket
-/**
- * @type {Date}
- */
-let expires_at
-let wsCallbacks = []
+// Keep one reusable connection. An older generation may still be receiving
+// messages on its own socket when another endpoint becomes active.
+let currentConnection
+const pendingCleanups = new Set()
 
-export async function registerWebsocket(accessToken) {
-  if (websocket && new Date() < expires_at - 300000) return
+export async function waitForChatGptCleanup(config, conversationId) {
+  if (!conversationId) return
+  for (const pending of pendingCleanups) {
+    if (
+      pending.endpoint === config.customChatGptWebApiUrl &&
+      pending.conversationId === conversationId
+    )
+      await pending.done
+  }
+}
+
+const connectionError = 'The browser could not complete the request to the API endpoint.'
+
+export async function registerWebsocket(accessToken, config = null, callback) {
+  config ??= await getUserConfig()
+  const endpoint = config.customChatGptWebApiUrl
+  if (
+    currentConnection &&
+    currentConnection.socket.readyState === WebSocket.OPEN &&
+    currentConnection.endpoint === endpoint &&
+    currentConnection.accessToken === accessToken &&
+    Date.now() < currentConnection.expiresAt - 300000
+  ) {
+    if (callback) currentConnection.callbacks.add(callback)
+    return currentConnection
+  }
 
   const response = JSON.parse(
-    (await request(accessToken, 'POST', '/register-websocket')).responseText,
+    (await request(accessToken, 'POST', '/register-websocket', undefined, config)).responseText,
   )
-  let resolve
-  if (response.wss_url) {
-    websocket = new WebSocket(response.wss_url)
-    websocket.onopen = () => {
-      console.debug('global websocket opened')
-      resolve()
-    }
-    websocket.onclose = () => {
-      websocket = null
-      expires_at = null
-      console.debug('global websocket closed')
-    }
-    websocket.onmessage = (event) => {
-      wsCallbacks.forEach((cb) => cb(event))
-    }
-    expires_at = new Date(response.expires_at)
+  if (!response.wss_url) throw new Error(connectionError)
+  let socket
+  try {
+    socket = new WebSocket(response.wss_url)
+  } catch {
+    throw new Error(connectionError)
   }
-  return new Promise((r) => (resolve = r))
+  const connection = {
+    endpoint,
+    accessToken,
+    socket,
+    callbacks: new Set(),
+    expiresAt: Date.parse(response.expires_at),
+  }
+  socket.onmessage = (event) => connection.callbacks.forEach((callback) => callback(event))
+  await new Promise((resolve, reject) => {
+    socket.onopen = () => resolve()
+    socket.onerror = () => reject(new Error(connectionError))
+    socket.onclose = () => {
+      connection.closed = true
+      if (currentConnection === connection) currentConnection = null
+      for (const listener of connection.callbacks) listener.onClose?.()
+      connection.callbacks.clear()
+      reject(new Error(connectionError))
+    }
+  })
+  if (connection.closed || socket.readyState !== WebSocket.OPEN) throw new Error(connectionError)
+  if (callback) connection.callbacks.add(callback)
+  const previous = currentConnection
+  currentConnection = connection
+  if (previous && !previous.callbacks.size) previous.socket.close?.()
+  return connection
 }
 
 /**
@@ -248,6 +315,7 @@ export async function registerWebsocket(accessToken) {
  * @param {Session} session
  * @param {string} accessToken
  * @param {{tokenSavedOn?: number, entryId?: string}} [tokenEntry] identity of the cached token
+ * @param {UserConfig} [config]
  */
 export async function generateAnswersWithChatgptWebApi(
   port,
@@ -255,45 +323,81 @@ export async function generateAnswersWithChatgptWebApi(
   session,
   accessToken,
   tokenEntry,
+  config = null,
 ) {
+  let connection
   let wsCallback
+  let interrupted = false
+  let cancelled = false
+  let canCleanUp = false
+  let cancelPendingPost
   let cleanController = () => {}
   const removeWebsocketCallback = () => {
     if (!wsCallback) return
-    wsCallbacks = wsCallbacks.filter((callback) => callback !== wsCallback)
+    connection.callbacks.delete(wsCallback)
+    if (!connection.closed && connection !== currentConnection && !connection.callbacks.size)
+      connection.socket.close?.()
     wsCallback = null
   }
-  const stopWebsocketRequest = (conversationId, wsRequestId) => {
-    if (!wsRequestId) return
-    stopWebsocketConversation(accessToken, conversationId, wsRequestId).catch((error) => {
+  const stopWebsocketRequest = async (conversationId, wsRequestId) => {
+    if (!conversationId || !wsRequestId) return false
+    try {
+      await stopWebsocketConversation(accessToken, conversationId, wsRequestId, config)
+      return true
+    } catch (error) {
       console.warn('[chatgpt-web] Failed to stop WebSocket conversation:', error)
+      return false
+    }
+  }
+  const autoClean = (conversationId) => {
+    if (!session.autoClean || !conversationId) return
+    return deleteConversation(accessToken, conversationId, config).catch((error) => {
+      console.warn('[chatgpt-web] Failed to clean up conversation:', error)
     })
+  }
+  const cancel = (disconnect) => {
+    cancelled = true
+    removeWebsocketCallback()
+    cleanController()
+    // An interrupted turn owns its POST and cleanup until it finishes or times out.
+    if (!canCleanUp || interrupted) return
+    if (cancelPendingPost) return cancelPendingPost(disconnect)
+    if (disconnect) autoClean(session.conversationId)
+    else stopWebsocketRequest(session.conversationId, session.wsRequestId)
   }
   const abortControllerState = setAbortController(
     port,
-    () => {
-      stopWebsocketRequest(session.conversationId, session.wsRequestId)
-      removeWebsocketCallback()
-      cleanController()
-    },
-    () => {
-      removeWebsocketCallback()
-      cleanController()
-      if (session.autoClean) deleteConversation(accessToken, session.conversationId)
-    },
+    () => cancel(false),
+    () => cancel(true),
   )
   const { controller } = abortControllerState
   cleanController = abortControllerState.cleanController
 
-  const config = await getUserConfig()
+  // Listen for cancellation during lookup, before any request needs cleanup.
+  if (!config) {
+    try {
+      config = await getUserConfig()
+    } catch (error) {
+      cleanController()
+      if (controller.signal.aborted) return
+      throw error
+    }
+    if (controller.signal.aborted) return
+  }
+  // Stop can enable retry while a previous interruption is still hiding this conversation.
+  if (session.conversationId) {
+    await waitForChatGptCleanup(config, session.conversationId)
+    if (controller.signal.aborted) return
+  }
+  canCleanUp = true
   let arkoseError
   const [models, requirements, arkoseToken, useWebsocket] = await Promise.all([
-    getModels(accessToken).catch(() => undefined),
-    getRequirements(accessToken).catch(() => undefined),
+    getModels(accessToken, config).catch(() => undefined),
+    getRequirements(accessToken, config).catch(() => undefined),
     getArkoseToken(config).catch((e) => {
       arkoseError = e
     }),
-    isNeedWebsocket(accessToken).catch(() => undefined),
+    isNeedWebsocket(accessToken, config).catch(() => undefined),
   ])
   console.debug('models', models)
   const selectedModel = getModelValue(session)
@@ -386,12 +490,7 @@ export async function generateAnswersWithChatgptWebApi(
       cleanController()
       return
     }
-    await registerWebsocket(accessToken)
-    if (controller.signal.aborted) {
-      cleanController()
-      return
-    }
-    wsCallback = async (event) => {
+    const callback = async (event) => {
       let wsData
       try {
         wsData = JSON.parse(event.data)
@@ -420,27 +519,109 @@ export async function generateAnswersWithChatgptWebApi(
         }
       }
     }
-    wsCallbacks.push(wsCallback)
+    // The session may still hold IDs from a previous turn while the POST is pending.
+    let activeRequest
+    let postController
+    let earlyStop
+    let cleanAfterStop = false
+    let responseTimer
+    let pendingCleanup
+    let releaseCleanup
+    const completeCleanup = () => {
+      if (!pendingCleanup) return
+      pendingCleanups.delete(pendingCleanup)
+      releaseCleanup()
+    }
+    const finishInterruption = async (request) => {
+      // A failed stop may leave the conversation running and available for retry.
+      const alreadyStopped = earlyStop && (await earlyStop)
+      if (request && !alreadyStopped) {
+        const stopped = await stopWebsocketRequest(request.conversationId, request.wsRequestId)
+        if (stopped && cleanAfterStop) await autoClean(request.conversationId)
+      }
+      completeCleanup()
+      cleanController()
+      if (cancelled || port._stopAcknowledged) return
+      // Reporting an error enables retry, which can reuse this conversation.
+      try {
+        port.postMessage({ error: 'The response stream from the API endpoint was interrupted.' })
+      } catch {
+        // The port may already have disconnected.
+      }
+    }
+    const interrupt = (clean) => {
+      if (interrupted) return
+      interrupted = true
+      cleanAfterStop = clean && session.autoClean
+      const conversationId = activeRequest?.conversationId ?? session.conversationId
+      if (conversationId) {
+        pendingCleanup = {
+          endpoint: config.customChatGptWebApiUrl,
+          conversationId,
+          done: new Promise((resolve) => {
+            releaseCleanup = resolve
+          }),
+        }
+        pendingCleanups.add(pendingCleanup)
+      }
+      if (activeRequest) return finishInterruption(activeRequest)
+      // Let an outstanding POST return the IDs needed to stop this turn.
+      if (postController) responseTimer = setTimeout(() => postController.abort(), cleanupTimeout)
+    }
+    callback.onClose = () => {
+      if (!controller.signal.aborted) return interrupt(true)
+    }
     try {
-      const { conversationId, wsRequestId } = await sendWebsocketConversation(
-        accessToken,
-        options,
-        tokenEntry,
-      )
-      if (controller.signal.aborted) {
+      connection = await registerWebsocket(accessToken, config, callback)
+      wsCallback = callback
+      if (controller.signal.aborted || interrupted) {
         removeWebsocketCallback()
-        cleanController()
-        stopWebsocketRequest(conversationId, wsRequestId)
+        if (interrupted) await finishInterruption()
+        else cleanController()
         return
       }
+      postController = new AbortController()
+      const submitted = { conversationId: session.conversationId, wsRequestId: session.wsRequestId }
+      cancelPendingPost = (disconnect) => {
+        interrupt(disconnect)
+        // A server may reject Stop before registering the turn. Keep the POST
+        // alive in that case so we can try once more with the confirmed IDs.
+        if (!disconnect && submitted.conversationId) {
+          earlyStop = stopWebsocketRequest(submitted.conversationId, submitted.wsRequestId)
+          earlyStop.then((stopped) => {
+            if (stopped) postController.abort()
+          })
+        }
+      }
+      const { conversationId, wsRequestId } = await sendWebsocketConversation(
+        accessToken,
+        { ...options, signal: postController.signal },
+        tokenEntry,
+        config,
+      )
+      cancelPendingPost = null
+      if (interrupted) {
+        removeWebsocketCallback()
+        clearTimeout(responseTimer)
+        return finishInterruption({ conversationId, wsRequestId })
+      }
+      activeRequest = { conversationId, wsRequestId }
       session.conversationId = conversationId
       session.wsRequestId = wsRequestId
       port.postMessage({ session: session })
     } catch (error) {
       removeWebsocketCallback()
       cleanController()
-      if (controller.signal.aborted) return
+      if (
+        earlyStop ||
+        (interrupted && postController?.signal.aborted && error?.name === 'AbortError')
+      )
+        return finishInterruption()
+      completeCleanup()
+      if (cancelled) return
       throw error
+    } finally {
+      clearTimeout(responseTimer)
     }
   } else {
     try {

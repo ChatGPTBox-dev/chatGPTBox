@@ -3,6 +3,7 @@ import {
   deleteConversation,
   generateAnswersWithChatgptWebApi,
   sendMessageFeedback,
+  waitForChatGptCleanup,
 } from '../services/apis/chatgpt-web'
 import { generateAnswersWithBingWebApi } from '../services/apis/bing-web.mjs'
 import { generateAnswersWithOpenAICompatibleApi } from '../services/apis/openai-api'
@@ -72,10 +73,14 @@ import {
   tagProxyRequestGeneration,
 } from './proxy-generation-state.mjs'
 
-function postProxySession(port, session, requestGenerationId) {
+function postProxySession(port, session, requestGenerationId, config) {
   const proxyGenerationId = (port._proxyGenerationId ?? 0) + 1
   port.proxy.postMessage({
     session,
+    chatGptEndpoint: {
+      customChatGptWebApiUrl: config.customChatGptWebApiUrl,
+      customChatGptWebApiPath: config.customChatGptWebApiPath,
+    },
     proxyGenerationId,
     ...(requestGenerationId === undefined ? {} : { requestGenerationId }),
   })
@@ -460,6 +465,9 @@ async function executeApi(
         config.chatgptTabId &&
         config.customChatGptWebApiUrl === defaultConfig.customChatGptWebApiUrl
       ) {
+        // Check the proxy tab after any direct turn has finished cleaning up.
+        await waitForChatGptCleanup(config, session.conversationId)
+        if (!isLatestSessionRequest()) return
         try {
           const tab = await Browser.tabs.get(config.chatgptTabId)
           if (tab) tabId = tab.id
@@ -494,7 +502,7 @@ async function executeApi(
           }
           console.debug('[background] Posting message to proxy tab:', { session: redactedSession })
           try {
-            postProxySession(proxyPort, session, requestGenerationId)
+            postProxySession(proxyPort, session, requestGenerationId, config)
           } catch (e) {
             console.warn(
               '[background] Error posting message to existing proxy tab in executeApi (ChatGPT Web Model):',
@@ -506,7 +514,7 @@ async function executeApi(
             if (proxyPort.proxy) {
               console.debug('[background] Proxy re-established. Attempting to post message again.')
               try {
-                postProxySession(proxyPort, session, requestGenerationId)
+                postProxySession(proxyPort, session, requestGenerationId, config)
                 console.info('[background] Successfully posted session after proxy reconnection.')
               } catch (e2) {
                 console.error(
@@ -560,7 +568,7 @@ async function executeApi(
         }
       } else {
         console.debug('[background] No valid ChatGPT Tab ID found. Using direct API call.')
-        const { token: accessToken, ...tokenEntry } = await getChatGptAccessTokenEntry()
+        const { token: accessToken, ...tokenEntry } = await getChatGptAccessTokenEntry(config)
         if (!isLatestSessionRequest()) {
           console.debug('[background] Skipping a superseded direct ChatGPT Web session request.')
           return
@@ -571,6 +579,7 @@ async function executeApi(
           session,
           accessToken,
           tokenEntry,
+          config,
         )
       }
     } else if (isUsingClaudeWebModel(session)) {

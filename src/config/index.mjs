@@ -1420,13 +1420,18 @@ function normalizeCustomProviderForStorage(provider, index, providerIdSet) {
   }
 }
 
+export function canonicalChatGptWebApiUrl(url) {
+  return url === 'https://chat.openai.com' ? 'https://chatgpt.com' : url
+}
+
 function migrateUserConfig(options) {
   const migrated = { ...options }
   let dirty = false
   const storageKeysToRemove = []
 
-  if (migrated.customChatGptWebApiUrl === 'https://chat.openai.com') {
-    migrated.customChatGptWebApiUrl = 'https://chatgpt.com'
+  const endpoint = canonicalChatGptWebApiUrl(migrated.customChatGptWebApiUrl)
+  if (endpoint !== migrated.customChatGptWebApiUrl) {
+    migrated.customChatGptWebApiUrl = endpoint
     dirty = true
   }
 

@@ -906,7 +906,7 @@ function ensureChatGptPortListenerRegistered() {
 
   try {
     console.log('[content] Attempting to register port listener for chatgpt.com.')
-    registerPortListener(async (session, port, _config, isLatestSessionRequest) => {
+    registerPortListener(async (session, port, config, isLatestSessionRequest) => {
       console.debug(
         `[content] Port listener callback triggered. Session model: ${session?.modelName}, Port: ${port.name}`,
       )
@@ -916,7 +916,7 @@ function ensureChatGptPortListenerRegistered() {
             '[content] Session is for ChatGPT Web Model, processing request for question:',
             session.question,
           )
-          const { token: accessToken, ...tokenEntry } = await getChatGptAccessTokenEntry()
+          const { token: accessToken, ...tokenEntry } = await getChatGptAccessTokenEntry(config)
           if (!isLatestSessionRequest()) {
             console.debug('[content] Skipping a superseded ChatGPT Web session request.')
             return
@@ -932,6 +932,7 @@ function ensureChatGptPortListenerRegistered() {
             session,
             accessToken,
             tokenEntry,
+            config,
           )
           console.log('[content] generateAnswersWithChatgptWebApi call completed.')
         } else {
