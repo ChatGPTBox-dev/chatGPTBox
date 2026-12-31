@@ -7,6 +7,7 @@ import {
   prepareImportData,
   prepareExportData,
 } from '../../../src/popup/sections/import-data-cleanup.mjs'
+import { buildSelectedModeProviderSecretOverrideUpdate } from '../../../src/popup/sections/provider-secret-utils.mjs'
 import { createGeminiContinuationGuard } from '../../../src/services/apis/gemini-web-continuation.mjs'
 import { resolveOpenAICompatibleRequest } from '../../../src/services/apis/provider-registry.mjs'
 
@@ -1181,4 +1182,205 @@ test('restoring an old backup cannot reopen a superseded remote revision', async
   await assert.rejects(guard.begin(old, old), /previous Gemini request/)
   const next = await guard.begin(current, current)
   await next.release({ safe: true })
+})
+
+test('reusing a provider preserves stored aliases absent from the backup', async () => {
+  const url = 'https://custom.example.com/v1/chat/completions'
+  const mode = {
+    groupName: 'customApiModelKeys',
+    itemName: 'customModel',
+    isCustom: true,
+    customName: 'Saved alias',
+    providerId: 'old-id',
+    active: true,
+  }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    completedBuiltinProviderIdMigrations: ['protoface'],
+    providerSecrets: { protoface: 'builtin-key', 'protoface-2': 'stored-key' },
+    customOpenAIProviders: [
+      { id: 'protoface-2', legacyProviderIds: ['protoface', 'old-id'], chatCompletionsUrl: url },
+    ],
+    customApiModes: [mode],
+    apiMode: mode,
+    sessions: [{ apiMode: mode }],
+  })
+  await importDataIntoStorage(Browser.storage.local, {
+    customOpenAIProviders: [
+      { id: 'protoface', legacyProviderIds: ['backup-id'], chatCompletionsUrl: url },
+    ],
+  })
+  const config = await getUserConfig()
+  assert.deepEqual(
+    new Set(config.customOpenAIProviders[0].legacyProviderIds),
+    new Set(['protoface', 'old-id', 'backup-id']),
+  )
+  for (const session of [
+    { apiMode: config.apiMode },
+    { apiMode: config.customApiModes.find((value) => value.customName === 'Saved alias') },
+    globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+  ]) {
+    const request = resolveOpenAICompatibleRequest(config, session)
+    assert.equal(request.requestUrl, url)
+    assert.equal(request.apiKey, 'stored-key')
+  }
+  assert.equal(config.providerSecrets.protoface, 'builtin-key')
+})
+
+test('provider-only imports remap custom override sources and preserve builtin sources', async () => {
+  const url = 'https://custom.example.com/v1/chat/completions'
+  const mode = {
+    groupName: 'customApiModelKeys',
+    itemName: 'customModel',
+    isCustom: true,
+    customName: 'Override',
+    providerId: 'override',
+    sourceProviderId: 'protoface',
+    active: true,
+  }
+  const builtinMode = {
+    groupName: 'protofaceApiModelKeys',
+    itemName: 'protoface_deepseek_v4_1_flash',
+    sourceProviderId: 'protoface',
+    active: true,
+  }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    completedBuiltinProviderIdMigrations: ['protoface'],
+    providerSecrets: {
+      protoface: 'builtin-key',
+      'protoface-2': 'stored-key',
+      override: 'override-key',
+    },
+    customOpenAIProviders: [
+      { id: 'protoface-2', legacyProviderIds: ['protoface'], chatCompletionsUrl: url },
+    ],
+  })
+  const backup = {
+    customOpenAIProviders: [
+      { id: 'protoface', chatCompletionsUrl: url },
+      { id: 'override', sourceProviderId: 'protoface', chatCompletionsUrl: url },
+    ],
+    customApiModes: [mode, builtinMode],
+    apiMode: mode,
+    sessions: [{ apiMode: mode }, { apiMode: builtinMode }],
+  }
+  const snapshot = JSON.stringify(backup)
+  await importDataIntoStorage(Browser.storage.local, backup)
+  const config = await getUserConfig()
+  const stored = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+  assert.equal(
+    config.customOpenAIProviders.find((p) => p.id === 'override').sourceProviderId,
+    'protoface-2',
+  )
+  assert.equal(
+    config.customApiModes.find((m) => m.customName === 'Override').sourceProviderId,
+    'protoface-2',
+  )
+  assert.equal(config.apiMode.sourceProviderId, 'protoface-2')
+  assert.equal(stored.sessions[0].apiMode.sourceProviderId, 'protoface-2')
+  assert.equal(stored.sessions[1].apiMode.sourceProviderId, 'protoface')
+  const override = config.customOpenAIProviders.find((p) => p.id === 'override')
+  const update = buildSelectedModeProviderSecretOverrideUpdate(
+    config,
+    'override',
+    'stored-key',
+    override,
+    config.customOpenAIProviders,
+  )
+  assert.equal(update.configUpdate.apiMode.providerId, 'protoface-2')
+  assert.equal(update.configUpdate.apiMode.sourceProviderId, undefined)
+  assert.equal(config.providerSecrets.protoface, 'builtin-key')
+  assert.equal(JSON.stringify(backup), snapshot)
+})
+
+test('a conflicting explicit mode URL stays on its own endpoint after raw ID collisions', async () => {
+  const url = 'https://mode.example.com/v1/chat/completions'
+  const mode = {
+    groupName: 'customApiModelKeys',
+    itemName: 'customModel',
+    isCustom: true,
+    customName: 'Explicit URL',
+    providerId: 'Protoface',
+    customUrl: url,
+    apiKey: 'mode-key',
+    active: true,
+  }
+  globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+    configSchemaVersion: 2,
+    completedBuiltinProviderIdMigrations: ['protoface'],
+    providerSecrets: { protoface: 'builtin-key' },
+    customOpenAIProviders: [],
+  })
+  await importDataIntoStorage(Browser.storage.local, {
+    customOpenAIProviders: [
+      { id: 'Protoface', chatCompletionsUrl: 'https://one.example.com/v1/chat/completions' },
+      { id: 'protoface', chatCompletionsUrl: 'https://two.example.com/v1/chat/completions' },
+    ],
+    customApiModes: [mode],
+    apiMode: mode,
+    sessions: [{ apiMode: mode }],
+  })
+  const config = await getUserConfig()
+  for (const session of [
+    { apiMode: config.apiMode },
+    globalThis.__TEST_BROWSER_SHIM__.getStorage().sessions[0],
+  ]) {
+    assert.equal(session.apiMode.providerId.toLowerCase(), 'protoface')
+    assert.equal(session.apiMode.customUrl, url)
+    const request = resolveOpenAICompatibleRequest(config, session)
+    assert.equal(request.requestUrl, url)
+    assert.equal(request.apiKey, 'mode-key')
+  }
+  assert.equal(config.providerSecrets.protoface, 'builtin-key')
+})
+
+test('source remapping requires a unique imported custom provider', async (t) => {
+  for (const ids of [
+    ['protoface', 'protoface'],
+    ['Protoface', 'protoface'],
+  ]) {
+    await t.test(ids.join(', '), async () => {
+      globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+        configSchemaVersion: 2,
+        completedBuiltinProviderIdMigrations: ['protoface'],
+        providerSecrets: { protoface: 'builtin-key' },
+        customOpenAIProviders: [],
+      })
+      const mode = {
+        groupName: 'customApiModelKeys',
+        itemName: 'customModel',
+        isCustom: true,
+        customName: 'Ambiguous source',
+        providerId: 'override',
+        sourceProviderId: 'PROTOFACE',
+        active: true,
+      }
+      await importDataIntoStorage(Browser.storage.local, {
+        customOpenAIProviders: [
+          ...ids.map((id, index) => ({
+            id,
+            chatCompletionsUrl: `https://provider${index}.example.com/v1/chat/completions`,
+          })),
+          {
+            id: 'override',
+            sourceProviderId: 'PROTOFACE',
+            chatCompletionsUrl: 'https://override.example.com/v1/chat/completions',
+          },
+        ],
+        customApiModes: [mode],
+        apiMode: mode,
+        sessions: [{ apiMode: mode }],
+      })
+      const stored = globalThis.__TEST_BROWSER_SHIM__.getStorage()
+      assert.equal(
+        stored.customOpenAIProviders.find((p) => p.id === 'override').sourceProviderId,
+        'PROTOFACE',
+      )
+      assert.equal(stored.customApiModes[0].sourceProviderId, 'PROTOFACE')
+      assert.equal(stored.apiMode.sourceProviderId, 'PROTOFACE')
+      assert.equal(stored.sessions[0].apiMode.sourceProviderId, 'PROTOFACE')
+      assert.equal(stored.providerSecrets.protoface, 'builtin-key')
+    })
+  }
 })

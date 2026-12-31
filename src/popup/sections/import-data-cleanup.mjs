@@ -46,22 +46,35 @@ function getImportedProviderChatUrl(provider) {
 }
 
 function remapImportedProviderReferences(data, renames) {
-  const remapMode = (mode) => {
-    if (mode?.groupName !== 'customApiModelKeys') return mode
-    const rawId = typeof mode.providerId === 'string' ? mode.providerId.trim() : ''
+  const findMatches = (rawId) => {
     const exactMatches = renames.filter((rename) => rename.rawId === rawId)
-    const matches = exactMatches.length
+    return exactMatches.length
       ? exactMatches
       : renames.filter((rename) => rename.originalId === normalizeProviderId(rawId))
+  }
+  const remapSource = (value) => {
+    const rawId = typeof value?.sourceProviderId === 'string' ? value.sourceProviderId.trim() : ''
+    if (!rawId) return value
+    const matches = findMatches(rawId)
+    return matches.length === 1 ? { ...value, sourceProviderId: matches[0].id } : value
+  }
+  const remapMode = (mode) => {
+    if (mode?.groupName !== 'customApiModelKeys') return mode
+    const nextMode = remapSource(mode)
+    const rawId = typeof mode.providerId === 'string' ? mode.providerId.trim() : ''
+    const matches = findMatches(rawId)
     const customUrl =
       typeof mode.customUrl === 'string' ? mode.customUrl.trim().replace(/\/+$/, '') : ''
-    if (matches.length === 1 && customUrl && matches[0].chatUrl !== customUrl) return mode
+    // A provider binding overrides customUrl at runtime. Keep an explicit different endpoint
+    // on the existing URL fallback rather than silently sending it to the renamed provider.
+    if (matches.length === 1 && customUrl && matches[0].chatUrl !== customUrl) return nextMode
     const matchingUrls = customUrl ? matches.filter((rename) => rename.chatUrl === customUrl) : []
     const rename =
       matches.length === 1 ? matches[0] : matchingUrls.length === 1 ? matchingUrls[0] : null
-    return rename ? { ...mode, providerId: rename.id } : mode
+    return rename ? { ...nextMode, providerId: rename.id } : nextMode
   }
 
+  data.customOpenAIProviders = data.customOpenAIProviders.map(remapSource)
   if (Array.isArray(data.customApiModes)) data.customApiModes = data.customApiModes.map(remapMode)
   if (Object.hasOwn(data, 'apiMode')) data.apiMode = remapMode(data.apiMode)
   if (Array.isArray(data.sessions)) {
@@ -199,6 +212,9 @@ async function preserveExistingBuiltinSecrets(storageArea, data, normalizedData)
             ...provider,
             id,
             legacyProviderIds: [
+              ...(canReuse && Array.isArray(reusableProvider.legacyProviderIds)
+                ? reusableProvider.legacyProviderIds
+                : []),
               ...(Array.isArray(provider.legacyProviderIds) ? provider.legacyProviderIds : []),
               providerId,
             ],
