@@ -1301,10 +1301,7 @@ function ensureLeadingSlash(value, fallback = '') {
   return normalized.startsWith('/') ? normalized : `/${normalized}`
 }
 
-function getProviderChatCompletionsUrlForCompare(provider) {
-  const directUrl = normalizeEndpointUrlForCompare(provider?.chatCompletionsUrl)
-  if (directUrl) return directUrl
-
+function getDerivedChatUrl(provider, collapseLeadingSlashes = false) {
   let baseUrl = normalizeEndpointUrlForCompare(provider?.baseUrl)
   const path = ensureLeadingSlash(provider?.chatCompletionsPath)
   if (!baseUrl || !path) return ''
@@ -1314,7 +1311,15 @@ function getProviderChatCompletionsUrlForCompare(provider) {
   if (!normalizeText(provider?.completionsUrl) && usesDefaultV1Paths) {
     baseUrl = baseUrl.replace(/\/v1$/i, '')
   }
-  return normalizeEndpointUrlForCompare(`${baseUrl}/${path.replace(/^\/+/, '')}`)
+  return collapseLeadingSlashes
+    ? baseUrl + path.replace(/^\/+/, '/')
+    : normalizeEndpointUrlForCompare(baseUrl) + path
+}
+
+function getProviderChatCompletionsUrlForCompare(provider) {
+  const directUrl = normalizeEndpointUrlForCompare(provider?.chatCompletionsUrl)
+  if (directUrl) return directUrl
+  return normalizeEndpointUrlForCompare(getDerivedChatUrl(provider, true))
 }
 
 function isPlainObject(value) {
@@ -1420,7 +1425,7 @@ function normalizeCustomProviderForStorage(provider, index, providerIdSet) {
   }
 }
 
-function migrateUserConfig(options) {
+function migrateUserConfig(options, sessions) {
   const migrated = { ...options }
   let dirty = false
   const storageKeysToRemove = []
@@ -1930,6 +1935,69 @@ function migrateUserConfig(options) {
     dirty = true
     return reassignedProviderId
   }
+  // Snapshot canonical IDs after provider renames, before any model can promote its key.
+  const savedProviderKeys = new Map(
+    customOpenAIProviders.map(({ id }) => [id, normalizeText(providerSecrets[id])]),
+  )
+  let needsSessions = false
+  const findLegacyUrlProvider = (customUrl, mode) => {
+    const apiKey = normalizeText(mode.apiKey)
+    const normalizedUrl = normalizeEndpointUrlForCompare(customUrl)
+    const explicit = customOpenAIProviders.find(
+      (item) =>
+        normalizeEndpointUrlForCompare(item.chatCompletionsUrl) === normalizedUrl &&
+        isProviderSecretCompatibleForCustomMode(apiKey, normalizeText(providerSecrets[item.id])),
+    )
+    // A derived URL alone cannot establish account ownership. Require an
+    // exact endpoint and a key already stored before migrating any models.
+    if (explicit || !apiKey) return explicit
+    const candidates = customOpenAIProviders.filter(
+      (item) =>
+        item.enabled &&
+        item.allowLegacyResponseField &&
+        !item.chatCompletionsUrl &&
+        normalizeEndpointUrlForCompare(getDerivedChatUrl(item)) === normalizedUrl &&
+        savedProviderKeys.get(item.id) === apiKey,
+    )
+    if (candidates.length !== 1 || getDerivedChatUrl(candidates[0]) !== customUrl) return
+    const [match] = candidates
+    // Avoid aliases and accounts that another model may split during this migration.
+    if (
+      match.legacyProviderIds ||
+      customOpenAIProviders.some((item) => item.legacyProviderIds?.includes(match.id))
+    )
+      return
+    if (
+      [...customApiModes, migrated.apiMode].some(
+        (mode) =>
+          mode?.groupName === 'customApiModelKeys' &&
+          normalizeProviderId(mode.providerId) === match.id &&
+          normalizeText(mode.apiKey) &&
+          normalizeText(mode.apiKey) !== apiKey,
+      )
+    )
+      return
+    // Reuse can turn an ambiguous archive lookup into a unique match.
+    // Leave existing bindings alone if any recovery field overlaps.
+    if (sessions === undefined) {
+      needsSessions = true
+      return
+    }
+    if (
+      Array.isArray(sessions) &&
+      sessions.some((session) => {
+        const apiMode = session?.apiMode
+        return (
+          apiMode?.groupName === 'customApiModelKeys' &&
+          (normalizeEndpointUrlForCompare(apiMode.customUrl) === normalizedUrl ||
+            normalizeProviderId(apiMode.providerId) === match.id ||
+            normalizeText(apiMode.customName) === normalizeText(mode.customName))
+        )
+      })
+    )
+      return
+    return match
+  }
   for (const apiMode of customApiModes) {
     if (!apiMode || typeof apiMode !== 'object') continue
     if (apiMode.groupName !== 'customApiModelKeys') {
@@ -1976,15 +2044,8 @@ function migrateUserConfig(options) {
 
     if (!normalizeText(apiMode.providerId)) {
       const customUrl = normalizeText(apiMode.customUrl)
-      const normalizedCustomUrl = normalizeEndpointUrlForCompare(customUrl)
       if (customUrl) {
-        const apiModeKeyForMatch = normalizeText(apiMode.apiKey)
-        let provider = customOpenAIProviders.find((item) => {
-          if (normalizeEndpointUrlForCompare(item.chatCompletionsUrl) !== normalizedCustomUrl)
-            return false
-          const existingSecret = normalizeText(providerSecrets[item.id])
-          return isProviderSecretCompatibleForCustomMode(apiModeKeyForMatch, existingSecret)
-        })
+        let provider = findLegacyUrlProvider(customUrl, apiMode)
         if (!provider) {
           customProviderCounter += 1
           const preferredId =
@@ -2127,15 +2188,8 @@ function migrateUserConfig(options) {
 
     if (selectedIsCustom && !normalizeText(selectedApiMode.providerId)) {
       const customUrl = normalizeText(selectedApiMode.customUrl)
-      const normalizedCustomUrl = normalizeEndpointUrlForCompare(customUrl)
       if (customUrl) {
-        const selectedApiModeKeyForMatch = normalizeText(selectedApiMode.apiKey)
-        let provider = customOpenAIProviders.find((item) => {
-          if (normalizeEndpointUrlForCompare(item.chatCompletionsUrl) !== normalizedCustomUrl)
-            return false
-          const existingSecret = normalizeText(providerSecrets[item.id])
-          return isProviderSecretCompatibleForCustomMode(selectedApiModeKeyForMatch, existingSecret)
-        })
+        let provider = findLegacyUrlProvider(customUrl, selectedApiMode)
         if (!provider) {
           customProviderCounter += 1
           const preferredId =
@@ -2228,6 +2282,7 @@ function migrateUserConfig(options) {
     }
   }
 
+  if (needsSessions) return { needsSessions: true }
   const currentDefaultIds = canonicalizeModelKeyArray([...defaultApiModeIds])
   const migrationConfig = {
     ...defaultConfig,
@@ -2357,9 +2412,14 @@ function migrateUserConfig(options) {
  * @returns {Promise<UserConfig>}
  */
 export async function getUserConfig() {
+  return readUserConfig(false)
+}
+
+async function readUserConfig(includeSessions) {
   // Also fetch old keys for migration
-  const options = await Browser.storage.local.get([
+  const { sessions, ...options } = await Browser.storage.local.get([
     ...Object.keys(defaultConfig),
+    ...(includeSessions ? ['sessions'] : []),
     'claudeApiKey',
     'customClaudeApiUrl',
   ])
@@ -2394,7 +2454,11 @@ export async function getUserConfig() {
     }
   }
 
-  const { migrated, dirty, storageKeysToRemove } = migrateUserConfig(options)
+  // Read history together with fresh settings only when the migration needs it.
+  const migration = migrateUserConfig(options, includeSessions ? sessions ?? [] : undefined)
+  if (migration.needsSessions) return readUserConfig(true)
+
+  const { migrated, dirty, storageKeysToRemove } = migration
   const hasStoredPreferredLanguage = Object.hasOwn(options, 'preferredLanguage')
   const hasStoredUserLanguage = Object.hasOwn(options, 'userLanguage')
   const userLanguage = getNavigatorLanguage()

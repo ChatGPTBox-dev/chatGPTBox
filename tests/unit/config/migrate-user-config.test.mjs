@@ -1014,6 +1014,118 @@ test('getUserConfig reuses existing custom provider for selected mode when legac
   assert.equal(config.apiMode.customUrl, '')
 })
 
+test('legacy chat URLs reuse a unique derived endpoint with the same saved key', async () => {
+  const baseUrl = 'https://proxy.example/v1'
+  const customUrl = baseUrl + '/chat/completions'
+  const mode = createCustomApiMode({ customUrl, apiKey: 'account-key' })
+  for (const selected of [false, true]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      customOpenAIProviders: [{ id: 'proxy', baseUrl }],
+      providerSecrets: { proxy: 'account-key' },
+      ...(selected ? { apiMode: mode } : { customApiModes: [mode] }),
+    })
+
+    for (let i = 0; i < 2; i++) {
+      const config = await getUserConfig()
+      const apiMode = selected
+        ? config.apiMode
+        : config.customApiModes.find((row) => row.customName === mode.customName)
+      assert.equal(config.customOpenAIProviders.length, 1)
+      assert.equal(apiMode.providerId, 'proxy')
+      assert.equal(apiMode.customUrl, '')
+      const request = resolveOpenAICompatibleRequest(config, { apiMode })
+      assert.equal(request.requestUrl, customUrl)
+      assert.equal(request.apiKey, 'account-key')
+    }
+  }
+})
+
+test('an existing chat keeps its route and account when a model is imported', async () => {
+  const baseUrl = 'https://proxy.example/v1'
+  const customUrl = baseUrl + '/chat/completions'
+  const imported = createCustomApiMode({ customName: 'Team', customUrl, apiKey: 'A' })
+  for (const [url, apiKey, customName] of [
+    [customUrl, 'B', 'Archived'],
+    [customUrl + '/', 'A', 'Archived'],
+    [customUrl, '', 'Archived'],
+    ['https://old.example/chat', 'B', 'Team'],
+  ]) {
+    const apiMode = createCustomApiMode({ customName, customUrl: url, apiKey })
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      customOpenAIProviders: [{ id: 'proxy', baseUrl }],
+      providerSecrets: { proxy: 'A', 'legacy-custom-default': 'C' },
+      customApiModes: [{ ...imported, providerId: 'proxy', customUrl: '' }, imported],
+      sessions: [{ apiMode }],
+    })
+
+    for (let i = 0; i < 2; i++) {
+      const config = await getUserConfig()
+      const request = resolveOpenAICompatibleRequest(config, { apiMode })
+      assert.equal(request.requestUrl, url)
+      assert.equal(request.apiKey, apiKey || 'C')
+      assert.equal(config.providerSecrets.proxy, 'A')
+    }
+  }
+})
+
+test('derived endpoints cannot displace explicit bindings or change accounts', async () => {
+  const baseUrl = 'https://proxy.example'
+  const customUrl = baseUrl + '/v1/chat/completions'
+  const proxy = { id: 'proxy', baseUrl }
+  for (const [providers, expectedId] of [
+    [[proxy, { id: 'other', chatCompletionsUrl: customUrl }], 'other'],
+    [[proxy, { id: 'Other', baseUrl }], 'team'],
+    [[{ ...proxy, legacyProviderIds: ['old'] }], 'team'],
+    [[{ ...proxy, enabled: false }], 'team'],
+    [[{ ...proxy, allowLegacyResponseField: false }], 'team'],
+    [[{ ...proxy, chatCompletionsPath: '//v1/chat/completions' }], 'team'],
+    [[{ id: 'different', baseUrl }], 'team'],
+    [[{ id: 'unkeyed', baseUrl }], 'team'],
+    [[proxy, { id: 'other', legacyProviderIds: ['proxy'] }], 'team'],
+  ]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      customOpenAIProviders: providers,
+      providerSecrets: { proxy: 'A', Other: 'A', different: 'B' },
+      apiMode: createCustomApiMode({ customName: 'Team', customUrl, apiKey: 'A' }),
+    })
+    const config = await getUserConfig()
+    assert.equal(config.apiMode.providerId, expectedId)
+    if (expectedId === 'team') {
+      const team = config.customOpenAIProviders.find((provider) => provider.id === 'team')
+      assert.equal(team.chatCompletionsUrl, customUrl)
+      assert.equal(team.legacyProviderIds, undefined)
+    }
+    const request = resolveOpenAICompatibleRequest(config, { apiMode: config.apiMode })
+    assert.equal(request.requestUrl, customUrl)
+    assert.equal(request.apiKey, 'A')
+  }
+})
+
+test('a pending provider key override keeps a same-name URL import separate', async () => {
+  const baseUrl = 'https://proxy.example'
+  const customUrl = baseUrl + '/v1/chat/completions'
+  const imported = createCustomApiMode({ customUrl, apiKey: 'A' })
+  const override = createCustomApiMode({ providerId: 'proxy', apiKey: 'B' })
+  for (const rows of [
+    [imported, override],
+    [override, imported],
+  ]) {
+    globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
+      customOpenAIProviders: [{ id: 'proxy', baseUrl }],
+      providerSecrets: { proxy: 'A' },
+      customApiModes: rows,
+    })
+    for (let i = 0; i < 2; i++) {
+      const config = await getUserConfig()
+      const modes = config.customApiModes.filter((m) => m.customName === imported.customName)
+      assert.deepEqual(
+        modes.map((apiMode) => resolveOpenAICompatibleRequest(config, { apiMode })?.apiKey),
+        rows.map((row) => row.apiKey),
+      )
+    }
+  }
+})
+
 test('getUserConfig defaults custom provider allowLegacyResponseField to true when absent', async () => {
   globalThis.__TEST_BROWSER_SHIM__.replaceStorage({
     configSchemaVersion: 0,
