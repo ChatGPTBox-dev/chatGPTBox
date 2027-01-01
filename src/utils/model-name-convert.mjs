@@ -1,3 +1,4 @@
+import { normalizeEndpointUrlForCompare as normalizeProviderEndpointUrl } from '../services/apis/provider-registry.mjs'
 import {
   AlwaysCustomGroups,
   defaultConfig,
@@ -24,12 +25,6 @@ function areProviderIdsEquivalent(firstProviderId, secondProviderId) {
     return String(firstProviderId || '').trim() === String(secondProviderId || '').trim()
   }
   return normalizedFirstProviderId === normalizedSecondProviderId
-}
-
-function normalizeProviderEndpointUrl(value) {
-  return String(value || '')
-    .trim()
-    .replace(/\/+$/, '')
 }
 
 export function modelNameToDesc(modelName, t, extraCustomModelName = '') {

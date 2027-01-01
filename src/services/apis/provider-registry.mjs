@@ -170,8 +170,13 @@ function normalizeProviderId(value) {
     .replace(/^-+|-+$/g, '')
 }
 
-function normalizeEndpointUrlForCompare(value) {
-  return toStringOrEmpty(value).trim().replace(/\/+$/, '')
+export function normalizeEndpointUrlForCompare(value) {
+  const url = toStringOrEmpty(value).trim().split('#', 1)[0]
+  return url.includes('?') ? url : url.replace(/\/+$/, '')
+}
+
+function matchesSavedEndpoint(requestUrl, savedUrl) {
+  return normalizeEndpointUrlForCompare(requestUrl) === normalizeEndpointUrlForCompare(savedUrl)
 }
 
 function normalizeStableCustomApiModeIdentity(apiMode, providerId = apiMode?.providerId) {
@@ -185,25 +190,29 @@ function normalizeStableCustomApiModeIdentity(apiMode, providerId = apiMode?.pro
   }
 }
 
-function getConfiguredCustomApiModes(config) {
+function getCustomApiModeRows(config) {
   const customApiModes = Array.isArray(config?.customApiModes) ? config.customApiModes : []
   const selectedApiMode =
     config?.apiMode && typeof config.apiMode === 'object' ? [config.apiMode] : []
+  return [...customApiModes, ...selectedApiMode].filter(
+    (apiMode) => apiMode?.groupName === 'customApiModelKeys',
+  )
+}
+
+function getConfiguredCustomApiModes(config) {
   const seen = new Set()
-  return [...customApiModes, ...selectedApiMode]
-    .filter((apiMode) => apiMode?.groupName === 'customApiModelKeys')
-    .filter((apiMode) => {
-      const signature = JSON.stringify({
-        groupName: toStringOrEmpty(apiMode.groupName).trim(),
-        itemName: toStringOrEmpty(apiMode.itemName).trim(),
-        isCustom: Boolean(apiMode.isCustom),
-        customName: toStringOrEmpty(apiMode.customName).trim(),
-        providerId: toStringOrEmpty(apiMode.providerId).trim(),
-      })
-      if (seen.has(signature)) return false
-      seen.add(signature)
-      return true
+  return getCustomApiModeRows(config).filter((apiMode) => {
+    const signature = JSON.stringify({
+      groupName: toStringOrEmpty(apiMode.groupName).trim(),
+      itemName: toStringOrEmpty(apiMode.itemName).trim(),
+      isCustom: Boolean(apiMode.isCustom),
+      customName: toStringOrEmpty(apiMode.customName).trim(),
+      providerId: toStringOrEmpty(apiMode.providerId).trim(),
     })
+    if (seen.has(signature)) return false
+    seen.add(signature)
+    return true
+  })
 }
 
 function getConfiguredCustomApiModesForProvider(config, providerId) {
@@ -506,43 +515,62 @@ export function getProviderSecret(config, providerId, session) {
   return ''
 }
 
-function resolveRecoveredCustomUrlApiKey(config, recoveredProviderId, fallbackProviderId, session) {
-  const normalizedRecoveredProviderId = normalizeProviderId(recoveredProviderId)
-  const normalizedFallbackProviderId = normalizeProviderId(fallbackProviderId)
-  if (!normalizedRecoveredProviderId) return ''
-  const sessionApiKey = toStringOrEmpty(session?.apiMode?.apiKey).trim()
-  const shouldIgnoreRecoveredConfiguredSecret =
-    session?.apiMode?.groupName === 'customApiModelKeys' &&
-    normalizedFallbackProviderId === 'legacy-custom-default'
+function resolveRecoveredCustomUrlApiKey(
+  config,
+  recoveredProviderId,
+  provider,
+  session,
+  requestUrl,
+) {
+  const defaultUrl = resolveUrlFromProvider(provider, 'chat', config, session)
+  const savedKey = toStringOrEmpty(session.apiMode.apiKey).trim()
+  const atDefault = matchesSavedEndpoint(defaultUrl, requestUrl)
   if (
-    !normalizedFallbackProviderId ||
-    normalizedFallbackProviderId === normalizedRecoveredProviderId
-  ) {
-    return getProviderSecret(config, normalizedRecoveredProviderId, session)
-  }
-
-  const hasRecoveredConfiguredSecretEntry = hasConfiguredProviderSecretEntry(
-    config,
-    normalizedRecoveredProviderId,
+    !recoveredProviderId &&
+    toStringOrEmpty(session.apiMode.providerId).trim() &&
+    hasConfiguredProviderSecretEntry(config, provider.id) &&
+    !getConfiguredProviderSecret(config, provider.id)
   )
-  if (shouldIgnoreRecoveredConfiguredSecret) {
-    const configuredCustomApiMode = findConfiguredCustomApiMode(
-      config,
-      session?.apiMode,
-      normalizedRecoveredProviderId,
+    return ''
+  if (!recoveredProviderId && atDefault) {
+    if (!hasConfiguredProviderSecretEntry(config, provider.id))
+      return getProviderSecret(config, provider.id, session)
+    const configured = getConfiguredProviderSecret(config, provider.id)
+    if (configured && savedKey && configured !== savedKey) {
+      // Only a still-configured default binding can follow a rotated key.
+      const identity = JSON.stringify(normalizeStableCustomApiModeIdentity(session.apiMode))
+      const bound = getCustomApiModeRows(config).some(
+        (mode) =>
+          JSON.stringify(normalizeStableCustomApiModeIdentity(mode)) === identity &&
+          (!mode.customUrl || matchesSavedEndpoint(mode.customUrl, requestUrl)),
+      )
+      if (!bound) return null
+    }
+    return configured
+  }
+  const mode =
+    recoveredProviderId &&
+    findConfiguredCustomApiMode(config, session.apiMode, normalizeProviderId(recoveredProviderId))
+  const modeKey = toStringOrEmpty(mode?.apiKey).trim()
+  if (modeKey && (!mode.customUrl || matchesSavedEndpoint(mode.customUrl, requestUrl)))
+    return modeKey
+  if (savedKey) return savedKey
+  // Only an unclaimed slot with one configured endpoint can supply a custom URL key.
+  if (
+    mode &&
+    hasConfiguredProviderSecretEntry(config, recoveredProviderId) &&
+    !getProviderById(config, recoveredProviderId)
+  ) {
+    const rows = Array.isArray(config.customApiModes) ? config.customApiModes : []
+    const sameAccount = [...rows, config.apiMode].filter(
+      (row) => normalizeProviderId(row?.providerId) === normalizeProviderId(recoveredProviderId),
     )
-    const configuredModeApiKey = toStringOrEmpty(configuredCustomApiMode?.apiKey).trim()
-    if (configuredModeApiKey) return configuredModeApiKey
-    if (sessionApiKey) return sessionApiKey
-    return getProviderSecret(config, normalizedFallbackProviderId, session)
+    if (!sameAccount.every((row) => matchesSavedEndpoint(row.customUrl, requestUrl))) return null
+    return getConfiguredProviderSecret(config, recoveredProviderId)
   }
 
-  const recoveredSecret = getProviderSecret(config, normalizedRecoveredProviderId, session)
-  if (recoveredSecret) return recoveredSecret
-  if (hasRecoveredConfiguredSecretEntry) return recoveredSecret
-  if (sessionApiKey) return sessionApiKey
-
-  return getProviderSecret(config, normalizedFallbackProviderId, session)
+  // A saved URL can only use the default account's key at its configured endpoint.
+  return atDefault ? getProviderSecret(config, provider.id) : ''
 }
 
 function getCustomProvidersMatchedByLegacySessionUrl(customProviders, session) {
@@ -739,6 +767,11 @@ export function resolveOpenAICompatibleRequest(config, session) {
   let provider = null
   let useLegacyCustomUrlFallback = false
   let recoveredProviderId = ''
+  // Do not let a session credential override the account being checked.
+  const candidateKey = (id) =>
+    getProviderSecret(config, id, { apiMode: { ...session.apiMode, apiKey: '' } })
+  let orphanUrl = ''
+  let orphanKey = null
   if (session?.apiMode?.groupName === 'customApiModelKeys') {
     const customProviders = getCustomOpenAIProviders(config)
     const normalizedProviderId = normalizeProviderId(providerId)
@@ -746,7 +779,7 @@ export function resolveOpenAICompatibleRequest(config, session) {
     let matchedByLegacyProviderId = []
     let matchedByNormalizedProviderId = []
     let providerIdCandidates = []
-    if (normalizedProviderId) {
+    if (normalizedProviderId && toStringOrEmpty(session.apiMode.providerId).trim()) {
       matchedByProviderId = customProviders.filter((item) => item.id === providerId)
       matchedByLegacyProviderId = customProviders.filter(
         (item) =>
@@ -770,8 +803,16 @@ export function resolveOpenAICompatibleRequest(config, session) {
         resolvedProviderId = provider.id
       }
     }
-    const recoveryProviders =
-      providerIdCandidates.length > 0 ? providerIdCandidates : customProviders
+    const savedKey = toStringOrEmpty(session.apiMode.apiKey).trim()
+    // A name alone must not move a legacy default chat to a different account.
+    const savedId = toStringOrEmpty(session.apiMode.providerId).trim()
+    const savedUrl = toStringOrEmpty(session.apiMode.customUrl).trim()
+    const defaultAccount =
+      normalizedProviderId === 'legacy-custom-default'
+        ? getProviderById(config, normalizedProviderId)
+        : null
+    const urlOnly = !savedId && savedUrl
+    const recoveryProviders = providerIdCandidates.length ? providerIdCandidates : customProviders
     const hasDisabledRecoveryProviderMatchByUrl = hasDisabledCustomProviderMatchByLegacySessionUrl(
       recoveryProviders,
       session,
@@ -781,6 +822,190 @@ export function resolveOpenAICompatibleRequest(config, session) {
       config,
       session,
     )
+    if (
+      urlOnly &&
+      savedKey &&
+      defaultAccount &&
+      matchesSavedEndpoint(defaultAccount.chatCompletionsUrl, savedUrl) &&
+      candidateKey(defaultAccount.id) === savedKey &&
+      !hasDisabledRecoveryProviderMatchByUrl &&
+      !getCustomProvidersMatchedByLegacySessionUrl(customProviders, session).some(
+        (p) => candidateKey(p.id) === savedKey,
+      )
+    )
+      provider = defaultAccount
+    const slot = hasConfiguredProviderSecretEntry(config, providerId)
+      ? providerId
+      : normalizedProviderId
+    const hasAliasSlot =
+      matchedByLegacyProviderId.length > 0 &&
+      hasConfiguredProviderSecretEntry(config, slot) &&
+      !getAllOpenAIProviders(config).some((p) => p.id === slot)
+    if (
+      matchedByLegacyProviderId.length &&
+      !hasDisabledRecoveryProviderMatchByUrl &&
+      matchedByProviderId.length === 1 &&
+      matchedByProviderId[0].enabled !== false &&
+      (!savedKey || candidateKey(savedId) === savedKey) &&
+      findConfiguredCustomApiMode(config, session.apiMode, savedId)
+    ) {
+      const byUrl = getCustomProvidersMatchedByLegacySessionUrl(matchedByLegacyProviderId, session)
+      const exact = getCustomProvidersMatchedByLegacySessionUrl(matchedByProviderId, session)
+      if (!byUrl.length || exact.length) {
+        provider = matchedByProviderId[0]
+      } else if (!byUrl.some((p) => findConfiguredCustomApiMode(config, session.apiMode, p.id))) {
+        // The saved URL and the only live binding disagree.
+        return null
+      }
+    }
+    if (!defaultAccount && !matchedByProviderId.length && matchedByLegacyProviderId.length) {
+      if (
+        provider &&
+        savedUrl &&
+        !matchesSavedEndpoint(resolveUrlFromProvider(provider, 'chat', config, session), savedUrl)
+      )
+        return null
+      if (
+        provider &&
+        hasAliasSlot &&
+        !savedKey &&
+        candidateKey(provider.id) !== getConfiguredProviderSecret(config, slot)
+      )
+        return null
+      if (!savedUrl && matchedByLegacyProviderId.length > 1) {
+        const key = savedKey || (hasAliasSlot && getConfiguredProviderSecret(config, slot))
+        if (!key) return null
+        const owners = providerIdCandidates.filter((p) => candidateKey(p.id) === key)
+        if (owners.length !== 1 || owners[0].enabled === false) return null
+        provider = owners[0]
+        resolvedProviderId = provider.id
+      }
+    }
+    if (defaultAccount && (savedId || (savedKey && !savedUrl)) && !matchedByProviderId.length) {
+      const endpoint = savedUrl || defaultAccount.chatCompletionsUrl
+      // A legacy archive may lack itemName. Apply the same identity rule to both accounts.
+      const rows = getCustomApiModeRows(config)
+      const modes = rows.filter(
+        (mode) =>
+          toStringOrEmpty(mode.customName).trim() ===
+            toStringOrEmpty(session.apiMode.customName).trim() &&
+          (!session.apiMode.itemName ||
+            (mode.itemName === session.apiMode.itemName &&
+              Boolean(mode.isCustom) === Boolean(session.apiMode.isCustom))),
+      )
+      const live = findConfiguredCustomApiMode(config, session.apiMode, savedId)
+      const splitKey = live && savedKey === candidateKey(defaultAccount.id) ? '' : savedKey
+      const splitIds = new Set(
+        rows
+          .filter(
+            (mode) =>
+              Array.isArray(mode.legacyProviderIds) &&
+              mode.legacyProviderIds.includes(normalizedProviderId) &&
+              (modes.includes(mode) || (splitKey && candidateKey(mode.providerId) === splitKey)),
+          )
+          .map((mode) => mode.providerId),
+      )
+      const splits = customProviders.filter(
+        (p) =>
+          splitIds.has(p.id) &&
+          matchesSavedEndpoint(resolveUrlFromProvider(p, 'chat', config, session), endpoint),
+      )
+      if (
+        savedKey &&
+        splitIds.size &&
+        !splits.length &&
+        candidateKey(defaultAccount.id) !== savedKey &&
+        (!savedUrl || [...splitIds].some((id) => candidateKey(id) === savedKey))
+      )
+        return null
+      if (
+        splits.length &&
+        matchesSavedEndpoint(defaultAccount.chatCompletionsUrl, endpoint) &&
+        (savedUrl || savedKey || modes.some((mode) => mode.providerId === normalizedProviderId))
+      )
+        splits.push(defaultAccount)
+      if (
+        !live &&
+        !savedUrl &&
+        !splits.length &&
+        (splitIds.size || matchedByLegacyProviderId.length)
+      )
+        return null
+      const bound =
+        live &&
+        (!live.customUrl || matchesSavedEndpoint(live.customUrl, defaultAccount.chatCompletionsUrl))
+      const accounts = savedKey
+        ? splits.filter((p) => p.enabled !== false && candidateKey(p.id) === savedKey)
+        : bound
+        ? [defaultAccount]
+        : splits
+      if (splits.length && (accounts.length !== 1 || accounts[0].enabled === false)) return null
+      if (
+        savedUrl &&
+        !savedKey &&
+        accounts.length &&
+        accounts[0] !== defaultAccount &&
+        !matchesSavedEndpoint(defaultAccount.chatCompletionsUrl, savedUrl)
+      )
+        return null
+      provider = accounts[0] || defaultAccount
+      useLegacyCustomUrlFallback = provider === defaultAccount && !live
+      if (
+        live &&
+        provider === defaultAccount &&
+        savedKey &&
+        savedUrl &&
+        !matchesSavedEndpoint(savedUrl, defaultAccount.chatCompletionsUrl) &&
+        !candidateKey(provider.id)
+      )
+        return null
+      resolvedProviderId = provider.id
+    }
+    const sharedAlias =
+      savedUrl &&
+      !defaultAccount &&
+      (!matchedByNormalizedProviderId.length || (hasAliasSlot && slot === savedId)) &&
+      providerIdCandidates.length > 1 &&
+      matchedByLegacyProviderId.length > 0 &&
+      (hasAliasSlot || hasAmbiguousLegacyCustomUrlMatch || savedKey)
+    if (
+      (!provider && hasAmbiguousLegacyCustomUrlMatch && savedKey) ||
+      (!provider && sharedAlias) ||
+      (!provider &&
+        !providerIdCandidates.length &&
+        normalizedProviderId &&
+        (!getProviderById(config, providerId) || urlOnly))
+    ) {
+      orphanUrl = savedUrl
+      if (!normalizeEndpointUrlForCompare(orphanUrl)) return null
+      orphanKey =
+        savedKey ||
+        (savedId && (!sharedAlias || hasAliasSlot) && hasConfiguredProviderSecretEntry(config, slot)
+          ? getConfiguredProviderSecret(config, slot)
+          : null)
+      if (
+        !savedKey &&
+        urlOnly &&
+        defaultAccount &&
+        matchesSavedEndpoint(defaultAccount.chatCompletionsUrl, savedUrl)
+      )
+        orphanKey = getConfiguredProviderSecret(config, defaultAccount.id) || null
+      // A label alone cannot select an account at a shared endpoint.
+      // Use a saved key only to verify a unique configured account.
+      if (hasAmbiguousLegacyCustomUrlMatch || hasDisabledRecoveryProviderMatchByUrl) {
+        if (!orphanKey) return null
+        const matches = getCustomProvidersMatchedByLegacySessionUrl(
+          recoveryProviders,
+          session,
+        ).filter((item) => candidateKey(item.id) === orphanKey)
+        provider = matches.find(
+          (p) => p.id === savedId && findConfiguredCustomApiMode(config, session.apiMode, savedId),
+        )
+        if (!provider && matches.length === 1) provider = matches[0]
+        if (!provider) return null
+        resolvedProviderId = provider.id
+      }
+    }
     if (!provider && !hasDisabledRecoveryProviderMatchByUrl && !hasAmbiguousLegacyCustomUrlMatch) {
       const matchedByCustomUrl = resolveCustomProviderByLegacySessionUrl(
         recoveryProviders,
@@ -800,6 +1025,8 @@ export function resolveOpenAICompatibleRequest(config, session) {
       hasStableSessionModeLabel && providerIdCandidates.length > 1
     if (
       !provider &&
+      savedId &&
+      (!savedUrl || orphanUrl || providerIdCandidates.length) &&
       ((providerIdCandidates.length <= 1 && !hasDisabledRecoveryProviderMatchByUrl) ||
         canUseStableLabelToDisambiguateCandidates)
     ) {
@@ -833,7 +1060,31 @@ export function resolveOpenAICompatibleRequest(config, session) {
               canonicalConfiguredProviderMatches.length === 1
             ? canonicalConfiguredProviderMatches[0]
             : null
-        if (matchedConfiguredProvider) {
+        if (matchedConfiguredProvider && !orphanUrl) {
+          if (
+            matchedByNormalizedProviderId.length &&
+            matchedByLegacyProviderId.includes(matchedConfiguredProvider)
+          ) {
+            const key = savedKey || getConfiguredProviderSecret(config, slot)
+            if (
+              (savedUrl &&
+                !matchesSavedEndpoint(
+                  resolveUrlFromProvider(matchedConfiguredProvider, 'chat', config, session),
+                  savedUrl,
+                )) ||
+              ((key || hasConfiguredProviderSecretEntry(config, slot)) &&
+                candidateKey(matchedConfiguredProvider.id) !== key)
+            )
+              return null
+          }
+          if (
+            !savedUrl &&
+            savedId &&
+            !providerIdCandidates.length &&
+            matchedConfiguredProvider.legacyProviderIds?.length &&
+            candidateKey(matchedConfiguredProvider.id) !== savedKey
+          )
+            return null
           provider = matchedConfiguredProvider
           resolvedProviderId = matchedConfiguredProvider.id
         } else if (normalizedMatchedConfiguredProviderId === 'legacy-custom-default') {
@@ -899,7 +1150,7 @@ export function resolveOpenAICompatibleRequest(config, session) {
       } else if (canRecoverByLegacyCustomUrl) {
         provider = getProviderById(config, 'legacy-custom-default')
         if (provider) {
-          recoveredProviderId = resolvedProviderId
+          recoveredProviderId = slot
           resolvedProviderId = 'legacy-custom-default'
           useLegacyCustomUrlFallback = true
         }
@@ -907,6 +1158,58 @@ export function resolveOpenAICompatibleRequest(config, session) {
         return null
       }
     }
+    if (
+      !matchedByProviderId.length &&
+      matchedByNormalizedProviderId.includes(provider) &&
+      slot === savedId &&
+      hasConfiguredProviderSecretEntry(config, slot) &&
+      (candidateKey(provider.id) !== getConfiguredProviderSecret(config, slot) ||
+        (savedUrl && !getCustomProvidersMatchedByLegacySessionUrl([provider], session).length))
+    )
+      return null
+    if (
+      savedId &&
+      savedKey &&
+      !providerIdCandidates.length &&
+      !defaultAccount &&
+      provider &&
+      !provider.builtin &&
+      (provider.legacyProviderIds?.length ||
+        findConfiguredCustomApiMode(config, session.apiMode, savedId)) &&
+      candidateKey(provider.id) !== savedKey
+    )
+      return null
+    if (
+      savedKey &&
+      provider &&
+      matchedByLegacyProviderId.includes(provider) &&
+      candidateKey(provider.id) !== savedKey
+    )
+      return null
+    // An import may have moved to another account while the old ID remains in use.
+    if (
+      provider &&
+      (!provider.builtin || !savedUrl) &&
+      savedKey &&
+      normalizeProviderId(provider.id) === normalizedProviderId &&
+      candidateKey(provider.id) !== savedKey &&
+      !findConfiguredCustomApiMode(config, session.apiMode, provider.id) &&
+      customProviders.some((p) => {
+        if (p.id === provider.id) return false
+        const sameKey = candidateKey(p.id) === savedKey
+        const alias = p.legacyProviderIds?.includes(normalizedProviderId)
+        if (!savedUrl && sameKey && alias) return true
+        if (sameKey || alias) {
+          if (findConfiguredCustomApiMode(config, session.apiMode, p.id)) return true
+        }
+        return (
+          sameKey &&
+          savedUrl &&
+          matchesSavedEndpoint(resolveUrlFromProvider(p, 'chat', config, session), savedUrl)
+        )
+      })
+    )
+      return null
   }
   if (!provider) {
     provider = getProviderById(config, providerId)
@@ -921,14 +1224,45 @@ export function resolveOpenAICompatibleRequest(config, session) {
     useLegacyCustomUrlFallback,
   )
   if (!requestUrl) return null
+  const usesDefaultAccount =
+    session?.apiMode?.groupName === 'customApiModelKeys' &&
+    provider.builtin &&
+    resolvedProviderId === 'legacy-custom-default' &&
+    normalizeProviderId(providerId) === resolvedProviderId
+  const apiKey =
+    usesDefaultAccount || useLegacyCustomUrlFallback
+      ? resolveRecoveredCustomUrlApiKey(config, recoveredProviderId, provider, session, requestUrl)
+      : orphanUrl
+      ? candidateKey(resolvedProviderId)
+      : getProviderSecret(config, resolvedProviderId, session)
+  if (apiKey === null) return null
+  // A name alone cannot authorize a different endpoint or account.
+  if (orphanUrl) {
+    if (!matchesSavedEndpoint(requestUrl, orphanUrl)) return null
+    if (orphanKey === null && apiKey && !provider.builtin) return null
+    // A legacy URL fallback without a live mode ignores abandoned secret slots.
+    const legacyFallback =
+      recoveredProviderId &&
+      !toStringOrEmpty(session.apiMode.apiKey).trim() &&
+      !findConfiguredCustomApiMode(config, session.apiMode, providerId)
+    if (
+      orphanKey !== null &&
+      orphanKey !== apiKey &&
+      !(legacyFallback && !apiKey) &&
+      !(
+        usesDefaultAccount &&
+        !apiKey &&
+        matchesSavedEndpoint(requestUrl, provider.chatCompletionsUrl)
+      )
+    )
+      return null
+  }
   return {
     providerId: resolvedProviderId,
     secretProviderId: resolveSecretProviderId(config, recoveredProviderId || resolvedProviderId),
     provider,
     endpointType,
     requestUrl,
-    apiKey: recoveredProviderId
-      ? resolveRecoveredCustomUrlApiKey(config, recoveredProviderId, resolvedProviderId, session)
-      : getProviderSecret(config, resolvedProviderId, session),
+    apiKey,
   }
 }
