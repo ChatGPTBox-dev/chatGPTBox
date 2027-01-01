@@ -721,7 +721,7 @@ test('resolveOpenAICompatibleRequest does not send missing provider secret to se
   assert.equal(resolved.apiKey, '')
 })
 
-test('resolveOpenAICompatibleRequest uses legacy custom secret instead of stale provider slot for session customUrl', () => {
+test('a cleared provider slot cannot inherit the default key', () => {
   const config = {
     customOpenAIProviders: [],
     customApiModes: [],
@@ -743,15 +743,12 @@ test('resolveOpenAICompatibleRequest uses legacy custom secret instead of stale 
     },
   }
 
-  const resolved = resolveOpenAICompatibleRequest(config, session)
-
-  assert.equal(resolved.providerId, 'legacy-custom-default')
-  assert.equal(resolved.requestUrl, 'https://proxy.example.com/v1/chat/completions')
-  assert.equal(resolved.secretProviderId, 'missing-provider')
-  assert.equal(resolved.apiKey, 'legacy-provider-key')
+  assert.equal(resolveOpenAICompatibleRequest(config, session).apiKey, '')
+  config.customModelApiUrl = session.apiMode.customUrl
+  assert.equal(resolveOpenAICompatibleRequest(config, session), null)
 })
 
-test('resolveOpenAICompatibleRequest falls back to legacy custom provider secret when missing provider has no secret', () => {
+test('a missing provider can use the default key only at the configured endpoint', () => {
   const config = {
     customOpenAIProviders: [],
     customApiModes: [],
@@ -772,6 +769,8 @@ test('resolveOpenAICompatibleRequest falls back to legacy custom provider secret
     },
   }
 
+  assert.equal(resolveOpenAICompatibleRequest(config, session).apiKey, '')
+  config.customModelApiUrl = session.apiMode.customUrl
   const resolved = resolveOpenAICompatibleRequest(config, session)
 
   assert.equal(resolved.providerId, 'legacy-custom-default')
@@ -1236,7 +1235,7 @@ test('resolveOpenAICompatibleRequest does not fall back when customUrl points at
   assert.equal(resolved, null)
 })
 
-test('resolveOpenAICompatibleRequest uses recovered provider url instead of stale legacy customUrl', () => {
+test('a label alone cannot change a saved URL and key', () => {
   const config = {
     customOpenAIProviders: [
       {
@@ -1277,9 +1276,9 @@ test('resolveOpenAICompatibleRequest uses recovered provider url instead of stal
 
   const resolved = resolveOpenAICompatibleRequest(config, session)
 
-  assert.equal(resolved.providerId, 'myproxy')
-  assert.equal(resolved.requestUrl, 'https://new.example.com/v1/chat/completions')
-  assert.equal(resolved.apiKey, 'provider-key')
+  assert.equal(resolved.providerId, 'legacy-custom-default')
+  assert.equal(resolved.requestUrl, session.apiMode.customUrl)
+  assert.equal(resolved.apiKey, session.apiMode.apiKey)
 })
 
 test('resolveOpenAICompatibleRequest preserves per-session customUrl for unrecovered legacy custom sessions', () => {
@@ -1326,7 +1325,7 @@ test('resolveOpenAICompatibleRequest uses global customModelApiUrl for direct le
   assert.equal(resolved.requestUrl, 'https://global-default.example.com/v1/chat/completions')
 })
 
-test('resolveOpenAICompatibleRequest uses recovered provider url when configured provider reuses legacy-custom-default id', () => {
+test('an inferred default ID cannot claim a provider with the same ID', () => {
   const config = {
     customOpenAIProviders: [
       {
@@ -1368,11 +1367,11 @@ test('resolveOpenAICompatibleRequest uses recovered provider url when configured
   const resolved = resolveOpenAICompatibleRequest(config, session)
 
   assert.equal(resolved.providerId, 'legacy-custom-default')
-  assert.equal(resolved.requestUrl, 'https://new.example.com/v1/chat/completions')
-  assert.equal(resolved.apiKey, 'provider-key')
+  assert.equal(resolved.requestUrl, session.apiMode.customUrl)
+  assert.equal(resolved.apiKey, session.apiMode.apiKey)
 })
 
-test('resolveOpenAICompatibleRequest uses global legacy custom url when label recovery lands on legacy-custom-default', () => {
+test('a default label cannot replace a URL-only account', () => {
   const config = {
     customModelApiUrl: 'https://global-default.example.com/v1/chat/completions',
     providerSecrets: {
@@ -1406,8 +1405,8 @@ test('resolveOpenAICompatibleRequest uses global legacy custom url when label re
   const resolved = resolveOpenAICompatibleRequest(config, session)
 
   assert.equal(resolved.providerId, 'legacy-custom-default')
-  assert.equal(resolved.requestUrl, 'https://global-default.example.com/v1/chat/completions')
-  assert.equal(resolved.apiKey, 'legacy-key')
+  assert.equal(resolved.requestUrl, session.apiMode.customUrl)
+  assert.equal(resolved.apiKey, session.apiMode.apiKey)
 })
 
 test('resolveOpenAICompatibleRequest falls back to provider secret when custom mode label changes', () => {
@@ -1987,7 +1986,9 @@ test('resolveOpenAICompatibleRequest recovers orphaned custom session with built
   assert.equal(resolved.secretProviderId, 'openai')
   assert.equal(resolved.provider.id, 'legacy-custom-default')
   assert.equal(resolved.requestUrl, 'https://proxy.example.com/v1/chat/completions/')
-  assert.equal(resolved.apiKey, 'legacy-key')
+  assert.equal(resolved.apiKey, '')
+  config.customModelApiUrl = session.apiMode.customUrl
+  assert.equal(resolveOpenAICompatibleRequest(config, session).apiKey, 'legacy-key')
 })
 
 test('resolveOpenAICompatibleRequest keeps configured mode key during builtin-like customUrl recovery', () => {
@@ -2054,7 +2055,9 @@ test('resolveOpenAICompatibleRequest does not send builtin secret to recovered c
   assert.equal(resolved.providerId, 'legacy-custom-default')
   assert.equal(resolved.secretProviderId, 'openai')
   assert.equal(resolved.requestUrl, 'https://proxy.example.com/v1/chat/completions/')
-  assert.equal(resolved.apiKey, 'legacy-key')
+  assert.equal(resolved.apiKey, '')
+  config.customModelApiUrl = session.apiMode.customUrl
+  assert.equal(resolveOpenAICompatibleRequest(config, session).apiKey, 'legacy-key')
 })
 
 test('resolveOpenAICompatibleRequest uses session key for recovered customUrl before builtin secret', () => {
@@ -2134,7 +2137,9 @@ test('resolveOpenAICompatibleRequest uses legacy custom key when builtin secret 
   assert.equal(resolved.providerId, 'legacy-custom-default')
   assert.equal(resolved.requestUrl, 'https://proxy.example.com/v1/chat/completions/')
   assert.equal(resolved.secretProviderId, 'openai')
-  assert.equal(resolved.apiKey, 'legacy-key')
+  assert.equal(resolved.apiKey, '')
+  config.customModelApiUrl = session.apiMode.customUrl
+  assert.equal(resolveOpenAICompatibleRequest(config, session).apiKey, 'legacy-key')
 })
 
 test('resolveOpenAICompatibleRequest matches legacy customUrl session by mode-level apiKey', () => {
@@ -2329,7 +2334,9 @@ test('resolveOpenAICompatibleRequest recovers orphaned custom session when enabl
 
   assert.equal(resolved.providerId, 'legacy-custom-default')
   assert.equal(resolved.requestUrl, 'https://old-proxy.example.com/v1/chat/completions')
-  assert.equal(resolved.apiKey, 'legacy-key')
+  assert.equal(resolved.apiKey, '')
+  config.customModelApiUrl = session.apiMode.customUrl
+  assert.equal(resolveOpenAICompatibleRequest(config, session).apiKey, 'legacy-key')
 })
 
 test('resolveOpenAICompatibleRequest recovers orphaned custom session when disabled provider direct url changed but derived url still matches', () => {
@@ -2363,7 +2370,9 @@ test('resolveOpenAICompatibleRequest recovers orphaned custom session when disab
 
   assert.equal(resolved.providerId, 'legacy-custom-default')
   assert.equal(resolved.requestUrl, 'https://old-proxy.example.com/v1/chat/completions')
-  assert.equal(resolved.apiKey, 'legacy-key')
+  assert.equal(resolved.apiKey, '')
+  config.customModelApiUrl = session.apiMode.customUrl
+  assert.equal(resolveOpenAICompatibleRequest(config, session).apiKey, 'legacy-key')
 })
 
 test('resolveOpenAICompatibleRequest recovers legacy custom default provider from label-matched configured mode', () => {
@@ -2405,7 +2414,7 @@ test('resolveOpenAICompatibleRequest recovers legacy custom default provider fro
   assert.equal(resolved.apiKey, 'legacy-key')
 })
 
-test('resolveOpenAICompatibleRequest uses global legacy custom url when label recovery hits legacy-custom-default with stale session customUrl', () => {
+test('a default label cannot override the saved URL or key of a missing account', () => {
   const config = {
     customApiModes: [
       {
@@ -2437,15 +2446,12 @@ test('resolveOpenAICompatibleRequest uses global legacy custom url when label re
     },
   }
 
-  const resolved = resolveOpenAICompatibleRequest(config, session)
-
-  assert.equal(resolved.providerId, 'legacy-custom-default')
-  assert.equal(resolved.requestUrl, 'https://new-legacy-proxy.example.com/v1/chat/completions')
-  assert.notEqual(resolved.requestUrl, session.apiMode.customUrl)
-  assert.equal(resolved.apiKey, 'legacy-key')
+  assert.equal(resolveOpenAICompatibleRequest(config, session), null)
+  config.customModelApiUrl = session.apiMode.customUrl
+  assert.equal(resolveOpenAICompatibleRequest(config, session), null)
 })
 
-test('resolveOpenAICompatibleRequest prefers label recovery when multiple providers share a legacy custom url', () => {
+test('missing IDs need account evidence at a shared URL', () => {
   const sharedUrl = 'https://shared-proxy.example.com/v1/chat/completions'
   const config = {
     customOpenAIProviders: [
@@ -2493,11 +2499,27 @@ test('resolveOpenAICompatibleRequest prefers label recovery when multiple provid
     },
   }
 
+  assert.equal(resolveOpenAICompatibleRequest(config, session), null)
+  config.providerSecrets['missing-provider'] = 'proxy-b-key'
+  assert.equal(resolveOpenAICompatibleRequest(config, session).providerId, 'proxy-b')
+  config.customOpenAIProviders[1].legacyProviderIds = ['old-proxy']
   const resolved = resolveOpenAICompatibleRequest(config, session)
 
   assert.equal(resolved.providerId, 'proxy-b')
   assert.equal(resolved.requestUrl, sharedUrl)
   assert.equal(resolved.apiKey, 'proxy-b-key')
+
+  config.providerSecrets['proxy-a'] = 'proxy-b-key'
+  assert.equal(resolveOpenAICompatibleRequest(config, session), null)
+  config.customOpenAIProviders[0].chatCompletionsUrl = sharedUrl + '?route=blue/'
+  config.customOpenAIProviders[1].chatCompletionsUrl = sharedUrl + '?route=blue'
+  session.apiMode.customUrl = sharedUrl + '?route=blue'
+  delete config.providerSecrets['missing-provider']
+  assert.equal(resolveOpenAICompatibleRequest(config, session), null)
+  session.apiMode.apiKey = 'proxy-b-key'
+  assert.equal(resolveOpenAICompatibleRequest(config, session).providerId, 'proxy-b')
+  config.customOpenAIProviders[0].enabled = false
+  assert.equal(resolveOpenAICompatibleRequest(config, session).providerId, 'proxy-b')
 })
 
 test('resolveOpenAICompatibleRequest recovers renamed custom provider for legacy session without itemName and isCustom', () => {

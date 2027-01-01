@@ -1,3 +1,4 @@
+import { normalizeEndpointUrlForCompare } from '../../services/apis/provider-registry.mjs'
 import { AlwaysCustomGroups } from '../../config/index.mjs'
 import { getGeminiWebModelLabel, resolveGeminiWebPreset } from '../../utils/gemini-web-preset.mjs'
 import {
@@ -475,18 +476,18 @@ function getProvidersMatchingLegacySessionUrl(
   session = null,
   { includeDisabled = false } = {},
 ) {
-  const customUrl = normalizeProviderEndpointUrl(session?.apiMode?.customUrl)
+  const customUrl = normalizeEndpointUrlForCompare(session?.apiMode?.customUrl)
   if (!customUrl) return []
 
   return (Array.isArray(providers) ? providers : []).filter((provider) => {
     if (!includeDisabled && provider?.enabled === false) return false
 
-    const directChatCompletionsUrl = normalizeProviderEndpointUrl(provider?.chatCompletionsUrl)
+    const directChatCompletionsUrl = normalizeEndpointUrlForCompare(provider?.chatCompletionsUrl)
     if (directChatCompletionsUrl && directChatCompletionsUrl === customUrl) return true
     if (directChatCompletionsUrl) return false
 
     const derivedChatCompletionsUrl = resolveProviderChatEndpointFromBaseUrl(provider)
-    return normalizeProviderEndpointUrl(derivedChatCompletionsUrl) === customUrl
+    return normalizeEndpointUrlForCompare(derivedChatCompletionsUrl) === customUrl
   })
 }
 
