@@ -77,7 +77,10 @@
   // Some pages force a direction or an alignment on every element, which beats dir="auto".
   // :dir() follows the text itself, so it brings back what dir="auto" resolved to.
   [dir='auto'] {
-    text-align: start;
+    &,
+    :is(p, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6) {
+      text-align: start !important;
+    }
 
     &:dir(rtl),
     :dir(rtl) {
