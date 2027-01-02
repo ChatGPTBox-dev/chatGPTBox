@@ -74,6 +74,35 @@
   flex-grow: 1;
   margin-bottom: 20px;
 
+  // Some pages force a direction or an alignment on every element, which beats dir="auto".
+  // :dir() follows the text itself, so it brings back what dir="auto" resolved to.
+  [dir='auto'] {
+    &,
+    :is(p, ul, ol, li, blockquote, h1, h2, h3, h4, h5, h6) {
+      text-align: start !important;
+    }
+
+    &:dir(rtl),
+    :dir(rtl) {
+      direction: rtl !important;
+    }
+
+    &:dir(ltr),
+    :dir(ltr) {
+      direction: ltr !important;
+    }
+
+    // Code and formulas are read left to right in every language.
+    :is(pre, code, math, .katex) {
+      unicode-bidi: isolate;
+
+      &,
+      * {
+        direction: ltr !important;
+      }
+    }
+  }
+
   .gpt-inner {
     height: 100%;
     display: flex;
